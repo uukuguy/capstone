@@ -4314,6 +4314,16 @@ def test_resume_an_unresolved_replacement_requires_a_new_choice(tmp_path, numeri
         tickets.append(view["previous_scope"]["scope_ref"])
         previous_ticket = stopped["scope"]["replacement"]
         reply = stopped["result"]["text"]
+        assert "换入的附件" in reply and "继续" in reply and "重新核对" in reply
+        assert not stopped["result"]["references"] and "0.75 Hz" not in reply
+        assert "已重新计算" not in reply and "Private invalid" not in reply
+        from capstone_agent.native_work import _bound_receipt
+        forged = deepcopy(stopped)
+        wrong = "已完成计算。"
+        forged["result"]["text"] = wrong
+        with pytest.raises(InvalidPlan):
+            _bound_receipt(forged, request.task_id, request.managed_workspace, request.parent_attempt_id,
+                           request.instruction, wrong, native=request.native_context)
         previous = request.parent_attempt_id
         storage.save(vars(request), dict(task_id=request.task_id, parent_attempt_id=previous,
                      status="completed", answer=reply, work_receipt=delivery_receipt(tmp_path, request, reply)))
@@ -4546,6 +4556,9 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
             assert not any(r.get("tool") == "agent_series_analyze" for r in state["nodes"].values())
             if passive == "declined":
                 assert state["repair"]["stage"] == "held"
+                assert "previous checked answer" in answers[0] and "recalculate" in answers[0]
+                assert "1.25 Hz" not in answers[0] and not state["result"]["references"]
+                assert "Private invalid" not in answers[0]
             if passive == "raw":
                 assert ["agent_resource_read" in [item["function"]["name"] for item in req["tools"]]
                         for req in sent[:3]] == [False, False, True]

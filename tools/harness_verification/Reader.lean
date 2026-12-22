@@ -214,6 +214,30 @@ theorem keepOtherResult (b c : Bool) : staging b true c = .unchanged := by
 
 theorem noStagedBytes (o c : Bool) : staging false o c = .unchanged := by rfl
 
+-- A stopped turn can point to an earlier result or a pending choice.
+-- This type has no branch that can start a read or authorize a calculation.
+inductive Recovery where
+  | keep | previous | pending
+  deriving DecidableEq, Repr
+
+def recovery (held passive saved offer : Bool) : Recovery :=
+  if !held || !passive || saved == offer then .keep
+  else if offer then .pending else .previous
+
+theorem pendingIff (h p s o : Bool) :
+    recovery h p s o = .pending ↔ h = true ∧ p = true ∧ s = false ∧ o = true := by
+  cases h <;> cases p <;> cases s <;> cases o <;> decide
+
+theorem savedHintIff (h p s o : Bool) :
+    recovery h p s o = .previous ↔ h = true ∧ p = true ∧ s = true ∧ o = false := by
+  cases h <;> cases p <;> cases s <;> cases o <;> decide
+
+theorem preserveOtherWork (h s o : Bool) : recovery h false s o = .keep := by
+  cases h <;> rfl
+
+theorem ambiguousHint (h p s : Bool) : recovery h p s s = .keep := by
+  cases h <;> cases p <;> cases s <;> rfl
+
 end Reader
 
 #print axioms Reader.noObjectFallback
@@ -243,6 +267,10 @@ end Reader
 #print axioms Reader.stagedLimited
 #print axioms Reader.keepOtherResult
 #print axioms Reader.noStagedBytes
+#print axioms Reader.pendingIff
+#print axioms Reader.savedHintIff
+#print axioms Reader.preserveOtherWork
+#print axioms Reader.ambiguousHint
 
 open Reader
 
@@ -273,3 +301,8 @@ def main : IO Unit := do
     for b in [false, true] do
       for k in [Literal.layout, .definition, .value] do
         IO.println s!"{i} {b} {repr k} {needsBasis i b k}"
+  for h in [false, true] do
+    for p in [false, true] do
+      for s in [false, true] do
+        for o in [false, true] do
+          IO.println s!"{h} {p} {s} {o} {repr (recovery h p s o)}"

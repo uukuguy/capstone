@@ -2992,3 +2992,4 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-22 11:46 [3c45a7f6a] Prove explicit read settlement and block model wakeups during commit and replay. Lean checked 256 routes. Kernel passed 468 tests.
 - 2026-12-22 12:03 [a494aa271] Bound report-only selections and parameter updates to the kernel. Verified 302 scoped tests, 75 SDK checks and 28 numerical cases.
 - 2026-12-22 12:11 [908d48d84] Checked selected output after restart. Offline TLC rejected nine altered deliveries and accepted five real SDK traces.
+- 2026-12-22 12:17 [c030e7b71] Recorded output authorization, first two complete WAMS observation sets and the remaining semantic limits.

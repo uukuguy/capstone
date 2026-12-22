@@ -102,3 +102,23 @@ NEEDS_BASIS = {
     (True, True, 'definition'): True,
     (True, True, 'value'): True,
 }
+
+# Held, passive, saved result, pending choice. This table grants no execution.
+RECOVERY_HINTS = {
+    (False, False, False, False): 'keep',
+    (False, False, False, True): 'keep',
+    (False, False, True, False): 'keep',
+    (False, False, True, True): 'keep',
+    (False, True, False, False): 'keep',
+    (False, True, False, True): 'keep',
+    (False, True, True, False): 'keep',
+    (False, True, True, True): 'keep',
+    (True, False, False, False): 'keep',
+    (True, False, False, True): 'keep',
+    (True, False, True, False): 'keep',
+    (True, False, True, True): 'keep',
+    (True, True, False, False): 'keep',
+    (True, True, False, True): 'pending',
+    (True, True, True, False): 'previous',
+    (True, True, True, True): 'keep',
+}

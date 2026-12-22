@@ -832,6 +832,47 @@ def planning_sample(root, jar):
     print("WorkTrace rejected a repeated archived plan and a forged plan reset.")
 
 
+def recovery_hint_sample(root, jar):
+    from capstone_agent.native_series_report import recovery_notice
+
+    access = Access("session", "run", "owner", "access", "source", {})
+    parent = dict(work_id="private-work", run="prior", revision=1, through=3, digest="c"*64)
+    for pending in (True, False):
+        path = root / f"notice-{pending}.sqlite3"
+        work = Work(WorkJournal(path, "ws", "work"), lambda: access)
+        scope = dict(recovery_policy="work-recovery-notice/1",
+                     work_inputs=stamp(dict(schema="work-inputs/1", attached=["new"] if pending else [])))
+        if pending:
+            scope.update(replacement="d"*64, scope_choice="series-scope-choice/1")
+        else:
+            scope.update(recheck_0="a"*64, staged_source="b"*64)
+        work.instruct("input", "换文件。" if pending else "Review it.", expected=0, scope=scope, predecessor=parent)
+        for index in range(3):
+            assert not recovery_notice(work.journal.load())
+            call = work.claim(managed=True)
+            token = f"private-channel-{index}"
+            work.bind_dispatch(call["request"], token)
+            assert work.permit_dispatch(call["request"], token, call["digest"])
+            work.reject(call["request"], "private-diagnostic")
+        before = work.journal.load()
+        body = recovery_notice(before)
+        assert body and "private" not in body
+        work.finish_limit(body, expected=before["seq"], capacity=1)
+        events = open_rows(path)
+        rows = project(events)
+        validate(rows, jar)
+        for mutant in (dict(hintHost=False), dict(hintIdle=False),
+                       dict(hintPending=not pending, hintPrevious=pending)):
+            edited = [*rows[:-1], dict(rows[-1], **mutant)]
+            try:
+                validate(edited, jar)
+            except TraceError as exc:
+                assert (exc.rule, exc.position) == ("RecoveryHint", len(events)), str(exc)
+            else:
+                raise AssertionError("Incorrect recovery notice")
+    print("WorkTrace checked both recovery notices and rejected six substitutions.")
+
+
 def rejection_sample(path, jar):
     """Check recovery from a real rejection through restart and bounded delivery."""
     grant = Grant("v1", (), lambda args: not args)
@@ -961,6 +1002,7 @@ def compare_observations(jar):
         observation_sample(Path(tmp) / "observations.sqlite3", jar)
         range_sample(Path(tmp) / "ranges.sqlite3", jar)
         rejection_sample(Path(tmp) / "rejected.sqlite3", jar)
+        recovery_hint_sample(Path(tmp), jar)
         reference_sample(Path(tmp) / "reference.sqlite3", jar)
         replacement_sample(Path(tmp) / "replacement.sqlite3", jar)
         replacement_sample(Path(tmp) / "resumed.sqlite3", jar, resumed=True)

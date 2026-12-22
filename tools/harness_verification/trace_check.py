@@ -592,6 +592,35 @@ CAPTIONS = [
 ]
 
 
+def recovery_projection(state, result, details):
+    """Check the exact stopped-turn hint without importing the application renderer."""
+    scope = state["scope"]
+    policy = scope.get("recovery_policy")
+    if policy not in (None, "work-recovery-notice/1"):
+        raise ValueError("Unknown stopped-turn policy")
+    if not policy or not result:
+        return dict(hintPolicy=False)
+    zh = bool(re.search(r"[\u3400-\u9fff]", state["instruction"]))
+    previous = ("本轮未重新读取文件或计算，已停止重复尝试并保存进度。"
+                "本会话中仍有这份文件上次核对过的答复。可要求查看原结果或重新计算。" if zh else
+                "No file was reopened or recalculated in this turn. Retries stopped and progress was saved. "
+                "See the previous checked answer for this file in this conversation. "
+                "You can ask to show the saved result or recalculate.")
+    pending = ("换入的附件尚未计算，未套用旧文件的结果。已停止重复尝试并保存进度。"
+               "可回复“继续”重新核对文件和分析范围，也可以直接指定新范围。" if zh else
+               "The replacement file has not been analyzed. No result from the old file was used. "
+               "Retries stopped and progress was saved. Reply “Continue” to recheck the file and scope, "
+               "or specify a new range.")
+    unused = all((r.get("kind"), r.get("status")) == ("decision", "selected")
+                 and not r.get("refs") and not r.get("targets") for r in state["nodes"].values())
+    return dict(hintPolicy=True, hintHost=details.get("author") == "host" and details.get("reason") == "no_progress",
+                hintSaved={"staged_source", "recheck_0"} <= scope.keys() and "recheck_1" not in scope
+                          and scope.get("work_inputs") == stamp(dict(schema="work-inputs/1", attached=[])),
+                hintOffered={"scope_choice", "replacement"} <= scope.keys(),
+                hintIdle=bool(state.get("predecessor")) and len(state["instructions"]) == 1 and unused,
+                hintPrevious=result["text"] == previous, hintPending=result["text"] == pending)
+
+
 def output_projection(state, result, details, alias):
     """Reconstruct the prerequisite graph and the application seal from raw records."""
     nodes, scope = state["nodes"], state["scope"]
@@ -729,6 +758,7 @@ def projection(state, patch, details, kind, alias, current_materials=False, curr
     admitted = [r for r in patch.get("nodes", {}).values() if r.get("recorded_at") == state["seq"]]
     return dict(**acceptance(state, result, alias), **material_projection(state, result, alias, current_materials),
                 **output_projection(state, result, details, alias),
+                **recovery_projection(state, result, details),
                 **reference_projection(state, alias), **guidance_projection(state, result, alias, current_guidance),
                 reports=reports, reportTools=alias.many(binding.get("reports", ())),
                 reportAlone=(len(nodes) == 1 and len(state["instructions"]) == 1 and not state.get("prior_direct")

@@ -35,7 +35,7 @@ from .native_materials import (CHOICE_POLICY, DISCOVERY, MATERIAL_POLICY, MEASUR
                                verify_predecessor)
 from .native_series_report import (POLICY as REPORT_POLICY, REPORT_POLICIES, TIMEOUT_POLICIES, bind_report, check_draft,
                                    check_projected_draft, draft_route, measurement_reply, output_notice, timeout_report,
-                                   verify_report)
+                                   RECOVERY_POLICY, recovery_notice, verify_report)
 from .work_selection import parameter_edit, plan_references, selected_report, series_action, series_reference
 
 SCHEMA = "capstone-native-work/2"
@@ -735,6 +735,8 @@ class NativeWork:
                     scope["output_read"] = self.output_read
                 if self.output_selection:
                     scope["output_selection"] = self.output_selection
+                if "replacement" in scope or "staged_source" in scope:
+                    scope["recovery_policy"] = RECOVERY_POLICY
         native = getattr(self.request, "native_context", None)
         if native and "session_work" in native:
             scope["session_work"] = digest(public_document(native["session_work"]))
@@ -1065,7 +1067,9 @@ class NativeWork:
         state = self.work.journal.load()
         nodes = state["nodes"]
         limits = material_limits(nodes, delivery_limits(nodes))
-        if reason == "output_incomplete":
+        if reason == "no_progress" and (notice := recovery_notice(state)):
+            delivery = dict(text=notice, refs=[], limits=limits)
+        elif reason == "output_incomplete":
             verify_predecessor(state)
             delivery = dict(text=output_notice(state), refs=[], limits=limits)
         else:
@@ -1778,7 +1782,11 @@ def _bound_receipt(state, task, workspace, attempt, instruction, answer, *, nati
         if "reported_from" in result:
             require(not direct and not marker and state["scope"].get("product_policy") in REPORT_POLICIES,
                     "Conflicting delivery contracts")
-        if output_key and not direct:
+        notice = recovery_notice(state)
+        if notice:
+            require(not marker and not result["references"] and result["outcome"] == "limited"
+                    and result["text"] == notice, "Recovery notice differs from the stopped work")
+        elif output_key and not direct:
             require(not marker and not result["references"] and result["outcome"] == "limited"
                     and result["text"] == output_notice(state), "Unverified output notice")
         else:

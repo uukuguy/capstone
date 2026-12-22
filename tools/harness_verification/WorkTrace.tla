@@ -396,6 +396,18 @@ Output(p, e) ==
                        ELSE /\ ~e.outputComplete /\ e.outputLimited /\ e.outcome = "limited"
                             /\ e.limits # {} /\ e.cited = {} /\ e.outputNotice
 
+\* A refusal can point to a saved result or an unexecuted choice, never
+\* both. The visible notice has no result references and issues no work.
+RecoveryHint(e) ==
+    IF ~e.hintPolicy \/ e.kind \in Bookkeeping THEN TRUE
+    ELSE LET idle == e.repairStage = "held" /\ e.hintIdle /\ e.blocked = {}
+                     /\ ~e.pending /\ e.exitMark = 0
+         IN /\ e.hintPending = (idle /\ e.hintOffered /\ ~e.hintSaved)
+            /\ e.hintPrevious = (idle /\ e.hintSaved /\ ~e.hintOffered)
+            /\ (e.hintPending \/ e.hintPrevious =>
+                  e.kind = "delivery" /\ e.hintHost /\ e.outcome = "limited"
+                  /\ e.cited = {} /\ e.products = {} /\ e.starts = {})
+
 Stage(p) ==
     IF p.ticket = 0 THEN "none"
     ELSE IF p.withdrawn THEN "withdrawn"
@@ -423,6 +435,7 @@ Check(i) ==
        ELSE IF ~Ticket(p, e) THEN "Ticket"
        ELSE IF ~PlanCheck(p, e) THEN "Planning"
        ELSE IF ~Recovery(p, e) THEN "Recovery"
+       ELSE IF ~RecoveryHint(e) THEN "RecoveryHint"
        ELSE IF ~Dispatch(p, e) THEN "Dispatch"
        ELSE IF ~Retry(p, e) THEN "Retry"
        ELSE IF ~RangeRead(p, e) THEN "RangeRead"

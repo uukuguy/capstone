@@ -11,7 +11,7 @@ from .answer_presentation import UNCONFIRMED
 from .native_materials import (DISCOVERY, DRAFT_POLICY, MEASUREMENTS, OPEN, RANGE, SERIES, STAGED_POLICIES,
                                _series_source, guidance_only, material_limits, staged_ranges, uncovered_previews)
 from .reader_notation import unbound_number
-from .reader_policy import DRAFT_ROUTES, MATERIAL_ROUTES
+from .reader_policy import DRAFT_ROUTES, MATERIAL_ROUTES, RECOVERY_HINTS
 
 
 LEGACY_POLICY = "measurement-delivery/1"
@@ -25,6 +25,7 @@ POLICIES = (*TIMEOUT_POLICIES, PLAN_POLICY, LEGACY_POLICY)
 LEGACY_DRAFT = "file-draft/1"
 NOTICE_ROUTES = frozenset({"coverage", "partialReport", "directory", "previous", "limited"})
 EMPTY_INPUTS = digest({"schema": "work-inputs/1", "attached": []})
+RECOVERY_POLICY = "work-recovery-notice/1"
 
 
 def draft_route(state, text=None):
@@ -462,6 +463,37 @@ def bind_report(nodes, delivery, instruction):
     limited = delivery["outcome"] == "limited" or not notes
     return dict(delivery, text=_compose(panel, notes, zh, limited), outcome="limited" if limited else "complete",
                 refs=list(dict.fromkeys([*delivery["refs"], *keys])))
+
+
+def recovery_notice(state):
+    """Describe an unused choice after a stop. Never displace work or grant a next action."""
+    scope = state["scope"]
+    if "recovery_policy" not in scope:
+        return None
+    require(scope["recovery_policy"] == RECOVERY_POLICY, "Unknown recovery notice policy")
+    held = (state.get("repair") or {}).get("stage") == "held"
+    passive = (bool(state.get("predecessor")) and len(state["instructions"]) == 1 and not state.get("interruption")
+               and not state["unresolved"] and not state["prior_direct"] and not state.get("retired_direct")
+               and all(r["kind"] == "decision" and r["status"] == "selected" and not r.get("targets")
+                       and not r.get("refs") for r in state["nodes"].values()))
+    saved = ("staged_source" in scope and "recheck_0" in scope and "recheck_1" not in scope
+             and scope.get("work_inputs") == EMPTY_INPUTS)
+    offered = "scope_choice" in scope and "replacement" in scope
+    hint = RECOVERY_HINTS[held, passive, saved, offered]
+    zh = bool(re.search(r"[\u3400-\u9fff]", state["instruction"]))
+    if hint == "pending":
+        return ("换入的附件尚未计算，未套用旧文件的结果。已停止重复尝试并保存进度。"
+                "可回复“继续”重新核对文件和分析范围，也可以直接指定新范围。" if zh else
+                "The replacement file has not been analyzed. No result from the old file was used. "
+                "Retries stopped and progress was saved. Reply “Continue” to recheck the file and scope, "
+                "or specify a new range.")
+    if hint == "previous":
+        return ("本轮未重新读取文件或计算，已停止重复尝试并保存进度。"
+                "本会话中仍有这份文件上次核对过的答复。可要求查看原结果或重新计算。" if zh else
+                "No file was reopened or recalculated in this turn. Retries stopped and progress was saved. "
+                "See the previous checked answer for this file in this conversation. "
+                "You can ask to show the saved result or recalculate.")
+    return None
 
 
 def output_notice(state):

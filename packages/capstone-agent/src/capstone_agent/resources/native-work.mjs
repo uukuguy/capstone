@@ -676,7 +676,7 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
     if(packet.scope)packet.scope=Object.fromEntries(Object.entries(packet.scope)
       .filter(([name])=>!name.startsWith('recheck_')&&!name.startsWith('bind_recheck_')&&
         !['parameter_edit','replacement','scope_choice','resume_scope','resume_target','staged_source',
-          'output_read','output_selection'].includes(name)));
+          'output_read','output_selection','recovery_policy'].includes(name)));
     // A checked response continues one specific request. Keep that request
     // with the current selection, separate from historical model judgments.
     const prior=packet.historical_work;
