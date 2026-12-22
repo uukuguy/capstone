@@ -258,6 +258,7 @@ check-fast: check-package-boundaries check-types test
 TLA2TOOLS_JAR ?= runs/verification/tla2tools.jar
 check-harness-lean:
 	uv run --project packages/capstone-agent python tools/harness_verification/lean_check.py
+	uv run --project packages/capstone-agent python tools/harness_verification/version_check.py
 	uv run --project packages/capstone-agent python tools/harness_verification/reader_check.py
 	uv run --project packages/capstone-agent python tools/harness_verification/acceptance_check.py
 	uv run --project packages/capstone-agent python tools/harness_verification/reference_check.py

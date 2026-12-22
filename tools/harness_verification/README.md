@@ -245,3 +245,11 @@ python tools/harness_verification/trace_check.py --journal "$JOURNAL" --jar "$JA
 `WorkTrace.Assessment` 检查每次事件写入后的判断，`WorkTrace.Questions` 再检查哪些问题仍开放。`--current-assessments` 在旧轨迹上复查前一项要求。默认按原记录版本重放。投影只交给 TLC 临时标识和布尔值。一次复查失败不会更改历史。新指令读取早期判断时应用当前的可见性规则。
 
 直接运行 `make check-harness-handoff` 检查定理、表、正反例、[逐项与整份报告的对照](handoff_agreement.py)及多成果轨迹。另用 `make check-harness` 覆盖 SDK、应用、会话与公开交付。
+
+## 用户可见的源码版本
+
+[Version.lean](Version.lean) 定义四个条件。应用输入干净、身份齐全、后台与执行器提交一致、应用与部署提交一致时，才输出该 Git 提交的前九位。其余情况显示“源码有改动”“版本待核对”或“版本不一致”。先比较完整提交再截短。包版本、内容摘要和不同环境的镜像标识只用于构建与诊断。
+
+`make check-harness-lean` 运行 [version_check.py](version_check.py)，核对三条定理和十六个决策，拒绝绕过条件和替换长度的错误变体。修改规格后以 `uv run --project packages/capstone-agent python tools/harness_verification/version_check.py --write` 更新[应用决策表](../../packages/capstone-app/src/versionPolicy.generated.json)。[组件测试](../../packages/capstone-app/src/AppHeader.test.tsx)核对真实字段取值、相同短前缀下的不同提交与窗口重新激活。
+
+Lean 只证明决策与标签规则。部署时由[浏览器检查](../../deploy/verify_app_version.cjs)对照调用方给出的完整目标提交核对回执、可见文本、前端提交和裁切情况。检查失败时，本机不报告重建成功，内网发布进入原有的回退流程。

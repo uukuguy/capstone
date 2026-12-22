@@ -3022,3 +3022,4 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-22 17:17 [cc464104c] Replay kernel modules in incremental builds to keep the executor and API on the same verified revision.
 - 2026-12-22 17:27 [39c83f702] Scope development checks to chain and reader changes while retaining product and release gates for other paths.
 - 2026-12-22 17:38 [ce0fd7f2f] Prevent unverified view replacement and reject empty interpretations without changing historical measurement contracts.
+- 2026-12-22 18:15 [62abedfc8] Narrow lifecycle snapshot types and check the complete claim to repair the kernel gate.

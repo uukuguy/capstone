@@ -821,10 +821,15 @@ jobs:
           git diff --check "$BASE_SHA" "$HEAD_SHA"
           python3 tools/ci_scope.py --base "$BASE_SHA" --head "$HEAD_SHA" --check-docs
           uv run --no-project --with pytest python -m pytest tools/tests/test_intranet_incremental_build.py -q
+          if ! git diff --quiet "$BASE_SHA" "$HEAD_SHA" -- deploy/verify_app_version.cjs; then
+            node --check deploy/verify_app_version.cjs
+            CAPSTONE_LOCAL_CACHE_CLEANUP=0 bash tools/test_local_rebuild.sh
+            uv run --no-project --with pytest --with pyyaml python -m pytest tools/tests/test_intranet_release.py -q
+          fi
           if ! git diff --quiet "$BASE_SHA" "$HEAD_SHA" -- deploy/prepare_app_source.py packages/capstone-app; then
             uv run --no-project --with pytest python -m pytest tools/tests/test_prepare_app_source.py tools/tests/test_ci_scope.py -q
             npm ci --prefix packages/capstone-app
-            npm test --prefix packages/capstone-app -- src/AppHeader.test.tsx src/dev/localBuildIdentity.test.ts
+            npm test --prefix packages/capstone-app -- src/AppHeader.test.tsx src/dev/localBuildIdentity.test.ts src/AuthGate.test.tsx src/buildEnvironment.test.ts
             npm run build --prefix packages/capstone-app
           fi
       - name: Verify concise failure delivery
