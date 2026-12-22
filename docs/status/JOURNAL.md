@@ -3021,3 +3021,4 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-22 16:57 [ce01fdbdd] Constrain the decision menu to legal reads. Keep distinct guidance and history choices after catalog access.
 - 2026-12-22 17:17 [cc464104c] Replay kernel modules in incremental builds to keep the executor and API on the same verified revision.
 - 2026-12-22 17:27 [39c83f702] Scope development checks to chain and reader changes while retaining product and release gates for other paths.
+- 2026-12-22 17:38 [ce0fd7f2f] Prevent unverified view replacement and reject empty interpretations without changing historical measurement contracts.

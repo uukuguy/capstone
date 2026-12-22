@@ -64,6 +64,15 @@ def test_kernel_runner_includes_work_runtime_only_with_its_own_tests_and_control
     assert classify_changes(paths + ['packages/capability-agent-kernel/src/capability_agent/runtime/rpc.py']) != 'kernel-runner'
 
 
+def test_kernel_runner_checks_the_work_lifecycle_oracle():
+    from tools.ci_scope import classify as gate
+
+    test = 'packages/capability-agent-kernel/tests/runtime/test_work_lifecycle.py'
+    assert gate([test, 'tools/ci_scope.py', 'docs/status/JOURNAL.md']) == 'kernel-runner'
+    assert gate([test, 'deploy/rebuild_local.sh']) != 'kernel-runner'
+    assert gate([test], target='main') == 'release'
+
+
 def test_kernel_runner_uses_a_focused_development_gate():
     from tools.ci_scope import classify as classify_changes
 
