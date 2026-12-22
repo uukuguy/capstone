@@ -281,6 +281,7 @@ function decisionContext(config,name,args,source,ref){
     context.coverage_policy='Use observed mapping IDs, object references and revisions. Check partition availability once per common mapping and year. Confirm a missing physical partition before stopping. Empty results, incomplete scans and parameter errors do not prove absence. Verify missing definitions separately. Check exact schemas before batching.';
   }
   if(data?.business_resolution||Array.isArray(data?.business_resolutions)){
+    context.source_binding_policy='量测数据源编号需由该对象和指标的源记录或已核实绑定确认。对象表名不能当作数据源编号。缺少绑定时分别核对具体指标，不能把单个参数组合返回零点解释为全天无数据。';
     context.declaration_policy='Reuse selected declarations from this receipt for the same snapshot, object type and scope. State the basis. Read omitted items via observation_ref. Candidates are not selections. A partial declaration proves neither object binding nor values. Never borrow IDs from another source. If verification is still needed, use one exact batch action via agent_tools_execute tools.follow(observation_ref,pointer).';
     const references={object_ref:referenceSources(config,'object_ref').slice(0,4),
       metric_ref:referenceSources(config,'metric_ref').slice(0,4)};
@@ -338,6 +339,8 @@ export function createDataGatewayTools(config,{fetchImpl=globalThis.fetch,cwd=co
     const details=Array.isArray(validation)?validation.slice(0,8).filter(item=>item&&typeof item.path==='string'&&item.path.length<=256&&typeof item.rule==='string'&&item.rule.length<=64&&(types.has(item.actual_type)||item.actual_type==='missing'&&item.rule==='required')).map(item=>({path:item.path,rule:item.rule,actual_type:item.actual_type,...(types.has(item.expected)?{expected:item.expected}:{}),...(bounds.has(item.rule)&&typeof item.bound==='number'&&Number.isFinite(item.bound)?{bound:item.bound}:{})})):[];
     const observedStatus=code==='gateway_result_body_unavailable'&&['ok','partial','unavailable','error','failed','cancelled'].includes(gatewayStatus)
       ? ' 网关回执确认的执行状态：'+gatewayStatus+'。业务响应体不可用。' : '';
+    if(details.some(item=>item.rule==='object_table_is_not_measurement_source'))
+      return new Error('本次未执行。data_source_id 误用了对象表名。请分别核对当前对象、指标的源记录或已核实绑定，使用量测数据源编号。无法确认时只报告绑定缺失。');
     const message=(code==='gateway_result_body_unavailable'?'原业务响应不可用，请查回原调用记录。 code='+code:
       code==='gateway_operation_retry_blocked'?'当前操作禁止自动重放；请先核对原失败诊断、连接和源端执行状态。 code='+code:code)+observedStatus+'; do not retry this call'+(details.length?'; not executed; correct arguments using the exact contract: '+JSON.stringify(details):'')+(stop?
       ' or probe other gateway tools in this task. Report this failure only; gateway-wide availability is unverified.':'');

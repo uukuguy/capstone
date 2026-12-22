@@ -431,6 +431,189 @@ def read_delivery_content(service, objects, thread_id, artifact_id, revision):
     return content
 
 
+def _sanitize_derived_file_name(file_name: str) -> str:
+    from pathlib import PurePosixPath
+    base = PurePosixPath((file_name or 'artifact').replace('\\', '/')).name
+    base = re.sub(r'[\x00-\x1f\x7f/\\]+', '_', base).strip('. ')
+    if not base or len(base) > 180:
+        raise ValueError('invalid derived file name')
+    return base
+
+
+def _store_verified_delivery_bytes(objects, thread_id: str, document: dict, content: bytes) -> None:
+    try:
+        key = _key(thread_id, document)
+        objects.put(key, content, document['media_type'])
+        saved_size = 0
+        saved_digest = sha256()
+        with closing(objects.iter_bytes(key, chunk_size=64 * 1024)) as chunks:
+            for chunk in chunks:
+                saved_size += len(chunk)
+                if saved_size > document['byte_size']:
+                    raise ValueError('delivery storage verification failed')
+                saved_digest.update(chunk)
+        if saved_size != document['byte_size'] or saved_digest.hexdigest() != document['content_digest']:
+            raise ValueError('delivery storage verification failed')
+    except Exception:
+        raise OSError('delivery object storage failed') from None
+
+
+def publish_derived_delivery(
+    service,
+    objects,
+    thread_id: str,
+    *,
+    source_entry: dict,
+    file_name: str,
+    media_type: str,
+    content: bytes,
+    generator: str,
+    title: str | None = None,
+    edit_summary: str | None = None,
+    keep_series: bool = False,
+):
+    """Publish a user-edited or format-converted product as a new versioned task_delivery.
+
+    Never mutates the original execution artifact and never confers Authority evidence.
+    Returns `(delivery_document, event_envelope)`.
+    """
+    if generator not in {'user-inline-edit/1', 'deterministic-format-convert/1'}:
+        raise ValueError('unsupported derived delivery generator')
+    if not isinstance(content, bytes):
+        raise ValueError('derived delivery content must be bytes')
+    require_capacity('delivery_file_bytes', len(content), phase='delivery.derived')
+    if len(content) > limits.delivery_file_bytes:
+        raise ValueError('derived delivery exceeds artifact capacity')
+    clean_name = _sanitize_derived_file_name(file_name)
+    clean_media = (media_type or 'application/octet-stream').strip()[:160]
+    clean_title = (title or clean_name).strip().replace('\n', ' ').replace('\t', ' ')[:limits.ui_delivery_title_chars]
+    if not clean_title:
+        clean_title = clean_name
+    clean_summary = (edit_summary or '').strip()[:240] or None
+
+    source_ref = source_entry['ref']
+    source_meta = source_entry.get('source') if isinstance(source_entry.get('source'), dict) else {}
+    work_id = source_entry.get('work_id')
+    trigger_attempt_id = source_entry.get('attempt_id')
+
+    if keep_series and source_ref['origin'] == 'task_delivery' and isinstance(source_meta.get('request_id'), str):
+        request_id = source_meta['request_id']
+    else:
+        prefix = 'edit_' if generator == 'user-inline-edit/1' else 'convert_'
+        series_seed = f"{source_ref['origin']}\0{source_ref['product_id']}\0{clean_name}"
+        request_id = prefix + sha256(series_seed.encode('utf-8')).hexdigest()[:24]
+
+    artifact_id = 'delivery_' + sha256((thread_id + '\0' + request_id).encode('utf-8')).hexdigest()[:32]
+    delivery_format = 'markdown' if clean_media.lower().startswith('text/markdown') and clean_name.lower().endswith('.md') else 'native-file'
+    digest = sha256(content).hexdigest()
+    from .artifacts import verified_text_prefix
+    prefix_meta = verified_text_prefix(content)
+
+    def _build_document(snapshot, previous_deliveries):
+        revision = max((item['revision'] for item in previous_deliveries), default=0)
+        scope_text = clean_summary or ('用户就地编辑修订' if generator == 'user-inline-edit/1' else f'确定性格式转换导出（{clean_name}）')
+        document = {
+            'schema': 'capstone-delivery/1',
+            'scope': 'task',
+            'thread_id': snapshot.thread_id,
+            'run_id': snapshot.run.run_id,
+            'work_id': work_id,
+            'artifact_id': artifact_id,
+            'revision': revision + 1,
+            'title': clean_title,
+            'request': {
+                'request_id': request_id,
+                'work_id': work_id,
+                'trigger_attempt_id': trigger_attempt_id,
+                'title': clean_title,
+                'scope': scope_text,
+                'format': delivery_format,
+                'supporting_process_ids': [],
+            },
+            'request_revision': revision + 1,
+            'trigger_attempt_id': trigger_attempt_id,
+            'producer_attempt_id': None,
+            'producer_command_id': 'cmd_' + secrets.token_hex(8),
+            'supporting_process_ids': [],
+            'supporting_process_refs': [],
+            'supporting_statuses': [],
+            'replaces_revision': revision or None,
+            'generation_status': 'completed',
+            'check_status': 'content_integrity_checked',
+            'requirements_status': 'user_derived_not_authority_evidence',
+            'media_type': clean_media,
+            'format': delivery_format,
+            'file_name': clean_name,
+            'byte_size': len(content),
+            'content_digest': digest,
+            'generator': generator,
+            'derived_from': json.loads(json.dumps(source_ref, ensure_ascii=False)),
+            'edit_summary': clean_summary,
+            'created_at': _now(),
+        }
+        if prefix_meta is not None:
+            document['verified_prefix'] = prefix_meta
+        if len(json.dumps({'delivery': document}, ensure_ascii=False).encode('utf-8')) > limits.control_document_bytes:
+            raise ValueError('derived delivery metadata exceeds event capacity')
+        return document
+
+    if hasattr(service, '_lock'):
+        with service._lock:
+            service._check_thread(thread_id)
+            snapshot = service._snapshot
+            rejection = _admission_rejection(snapshot, service._archived)
+            if rejection is not None:
+                raise ValueError(rejection)
+            previous = [
+                event.payload['delivery']
+                for event in service._events
+                if event.event_type == 'delivery_published'
+                and event.payload['delivery']['artifact_id'] == artifact_id
+            ]
+            document = _build_document(snapshot, previous)
+            _store_verified_delivery_bytes(objects, thread_id, document, content)
+            event = service._append_control_event(event_type='delivery_published', payload={'delivery': document})
+            service._snapshot = replace(snapshot, last_event_seq=event.event_seq)
+            return document, event
+
+    with service._connect() as connection:
+        thread = connection.execute('SELECT * FROM capstone_threads WHERE thread_id=%s FOR UPDATE', (thread_id,)).fetchone()
+        if thread is None:
+            raise ThreadNotFound(thread_id)
+        snapshot = service._snapshot_from_row(thread)
+        rejection = _admission_rejection(snapshot, thread['archived'])
+        if rejection is not None:
+            raise ValueError(rejection)
+        rows = connection.execute(
+            """SELECT payload FROM capstone_thread_events
+            WHERE thread_id=%s AND event_type='delivery_published' AND payload->'delivery'->>'artifact_id'=%s""",
+            (thread_id, artifact_id),
+        ).fetchall()
+        previous = [row['payload']['delivery'] for row in rows]
+        document = _build_document(snapshot, previous)
+        _store_verified_delivery_bytes(objects, thread_id, document, content)
+        seq = snapshot.last_event_seq + 1
+        context = snapshot.active_model_context
+        event = EventEnvelope(
+            'evt_' + secrets.token_hex(8),
+            seq,
+            'delivery_published',
+            1,
+            thread_id,
+            snapshot.run.run_id,
+            None,
+            None,
+            None if context is None else context.id,
+            None if context is None else context.selection_revision,
+            _now(),
+            'public',
+            {'delivery': document},
+        )
+        service._insert_event(connection, event)
+        connection.execute('UPDATE capstone_threads SET last_event_seq=%s WHERE thread_id=%s', (seq, thread_id))
+        return document, event
+
+
 def _saved_input_refs(service, thread_id, attempts, connection=None):
     """Read only public provenance from private accepted submissions, never bytes."""
     from .thread_products import checked_selections

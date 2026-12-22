@@ -237,3 +237,18 @@ def test_branch_ranking_unknown_result_is_read_only(grid) -> None:
     assert error.code == "unknown_result"
     assert error.phase == "resolve"
     assert not (grid.workspace.root / "evidence").exists()
+
+
+def test_iwamoto_nr_non_convergence_does_not_corrupt_gridctl_stdout(grid, capsys):
+    opened = grid.call("context.open", {"model_id": "case11_iwamoto"})
+    error = grid.call_error(
+        "analysis.powerflow.ac.run",
+        {
+            "context_ref": opened["context_ref"],
+            "algorithm": "iwamoto_nr",
+            "max_iteration": 20,
+        },
+    )
+    captured = capsys.readouterr()
+    assert error.code == "powerflow_non_converged"
+    assert "iwamoto" not in captured.out.lower()

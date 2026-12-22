@@ -5,8 +5,11 @@ import AccountMenu from './AccountMenu'
 import AuthGate from './AuthGate'
 import {CompanionLaneSwitcher,FamilySystemLinks,RailBrandHead,WorkspaceBuildStatus} from './AppHeader'
 import NetworkAccessLamp from './NetworkAccessLamp'
-import SessionNavigation,{navigateSession} from './SessionNavigation'
+import SessionNavigation,{navigateSession,sessionName} from './SessionNavigation'
 import SessionNewPopover from './SessionNewPopover'
+import GatewayKnowledgeSection,{useSessionGatewayScope} from './GatewayKnowledgeSection'
+import GatewayInstanceDossier from './GatewayInstanceDossier'
+import type {GatewayConnectionEntry} from './gatewayConnectionTypes'
 import {HttpThreadTransport,ThreadTransportError,type WorkspaceRecord} from './threadHttpTransport'
 import {getAuthSession,readThreadAccess,setAuthSession,subscribeAuthSession,type AuthSessionInfo,type AuthUser} from './threadAccess'
 import {currentWorkspaceName,LAST_WORKSPACE_KEY,switchWorkspaceLocation} from './workspaceName'
@@ -15,7 +18,7 @@ import {sessionManagement} from './sessionManagement'
 import {WorkspaceNavigationContext} from './workspaceNavigationContext'
 import './workspaceNavigation.css'
 import './enterpriseWorkspace.css'
-import {WorkspaceGatewayStatus} from './WorkspaceConnectionStatus'
+import {WorkspaceGatewaySync} from './WorkspaceConnectionStatus'
 import WorkspaceQuickPalette from './WorkspaceQuickPalette'
 import {CopilotSceneContext,CopilotScenes} from './copilot/scenes'
 import WorkspaceSwitcher, {isAdminWorkspaceVisit} from './WorkspaceSwitcher'
@@ -58,8 +61,8 @@ export default function WorkspaceNavigationFrame({namespace,currentId,children,e
     try{localStorage.setItem(`${layoutStorage}.copilot-width`,String(next))}catch{/* Keep live width. */}
   },[layoutStorage])
   const resetCopilotWidth=useCallback(()=>resizeCopilot(420),[resizeCopilot])
-  const [gateway,setGateway]=useState<{threadId:string;value:GatewayConnectionStatus|undefined}>()
-  const connectionChanged=useCallback((value:GatewayConnectionStatus|undefined)=>setGateway({threadId:currentId,value}),[currentId])
+  const [gateway,setGateway]=useState<{threadId:string;value:GatewayConnectionStatus|undefined;locked:boolean}>()
+  const connectionChanged=useCallback((value:GatewayConnectionStatus|undefined,locked=false)=>setGateway({threadId:currentId,value,locked}),[currentId])
   const dragging=useRef(false),shell=useRef<HTMLDivElement>(null)
   const [transport,setTransport]=useState<HttpThreadTransport>()
   const [reviewOpen,setReviewOpen]=useState(false)
@@ -77,6 +80,17 @@ export default function WorkspaceNavigationFrame({namespace,currentId,children,e
   const [forbidden,setForbidden]=useState(false)
   const [sessions,setSessions]=useSessionCatalog(namespace)
   const [revision,setRevision]=useState(0),[error,setError]=useState(false),[paletteOpen,setPaletteOpen]=useState(false),[switchingAccount,setSwitchingAccount]=useState(false)
+  const [dossierEntry,setDossierEntry]=useState<GatewayConnectionEntry|null>(null)
+  const scope=useSessionGatewayScope(transport)
+  const binding=sessions?.threads.find(item=>item.threadId===currentId)?.gatewaySummary
+  const threadGateway=gateway?.threadId===currentId&&currentId!=='new'?gateway.value:undefined
+  const threadLabel=scope.entries.find(entry=>entry.id===binding?.connectionId)?.label||binding?.instanceName||
+    binding?.connectionId||binding?.instanceId||(gateway?.locked?(threadGateway?.instance_name||threadGateway?.connection_name||threadGateway?.instance_id):undefined)
+  const sessionTitleMap=useMemo(()=>{
+    const map=new Map<string,string>()
+    for(const item of sessions?.threads??[])map.set(item.threadId,sessionName(item))
+    return map
+  },[sessions])
   const refreshCatalog=useCallback(()=>setRevision(value=>value+1),[])
   const origin=import.meta.env.VITE_API_ORIGIN||'',workspace=currentWorkspaceName()
   useEffect(()=>{
@@ -268,7 +282,7 @@ export default function WorkspaceNavigationFrame({namespace,currentId,children,e
     triggerRef:copilotTriggerRef,
   }):undefined,[canReview,reviewOpen,toggleCopilot,summon])
   const accessMode=accessReady?auth.mode:undefined
-  const context=useMemo(()=>({enterprise,open,setOpen:changeOpen,panelId,toggleRef,gateway:gateway?.threadId===currentId?gateway.value:undefined,catalog:sessions,refreshCatalog,toggle:()=>changeOpen(!open),compact,toggleCompact,myRole:activeWorkspace?.my_role,roleReady,authUser:auth.user,accessMode,copilot:copilotControl}),[enterprise,open,panelId,gateway,currentId,sessions,refreshCatalog,compact,toggleCompact,activeWorkspace?.my_role,roleReady,auth.user,accessMode,copilotControl])
+  const context=useMemo(()=>({enterprise,open,setOpen:changeOpen,panelId,toggleRef,gateway:gateway?.threadId===currentId?gateway.value:undefined,threadGatewayLabel:threadLabel,catalog:sessions,refreshCatalog,toggle:()=>changeOpen(!open),compact,toggleCompact,myRole:activeWorkspace?.my_role,roleReady,authUser:auth.user,accessMode,copilot:copilotControl}),[enterprise,open,panelId,gateway,threadLabel,currentId,sessions,refreshCatalog,compact,toggleCompact,activeWorkspace?.my_role,roleReady,auth.user,accessMode,copilotControl])
   if(accessReady&&auth.mode==='account'&&!auth.authenticated){
     return <AuthGate apiOrigin={origin} bootstrapRequired={auth.bootstrapRequired} authProviders={auth.authProviders} onAuthenticated={handleAuthenticated}/>
   }
@@ -283,13 +297,32 @@ export default function WorkspaceNavigationFrame({namespace,currentId,children,e
         />
         <div className="workspace-rail-workspace"><WorkspaceSwitcher transport={transport} currentWorkspace={workspace} authUser={auth.user} apiOrigin={origin} onActiveWorkspaceChange={handleActiveWorkspaceChange}/></div>
         <nav className="thread-session-navigation" aria-label="任务会话">
-          <SessionNewPopover onCreated={navigateSession}/>
+          <SessionNewPopover onCreated={id=>{setDossierEntry(null);navigateSession(id)}}/>
           {error&&<p className="workspace-catalog-status" role="status">会话列表暂不可用，当前会话仍可使用。</p>}
-          <SessionNavigation persistent items={sessions?.threads??[]} currentId={currentId} storageKey={namespace} actions={isAdminWorkspaceVisit(auth.user, activeWorkspace) ? undefined : actions} onOpenQuickPalette={()=>setPaletteOpen(true)}/>
+          <SessionNavigation
+            persistent
+            items={sessions?.threads??[]}
+            currentId={dossierEntry?undefined:currentId}
+            storageKey={namespace}
+            actions={isAdminWorkspaceVisit(auth.user, activeWorkspace) ? undefined : actions}
+            onOpenQuickPalette={()=>setPaletteOpen(true)}
+            gatewayFilter={scope.filter}
+            gatewayEntries={scope.entries}
+            hasMore={sessions?.hasMore}
+            onSessionOpened={()=>setDossierEntry(null)}
+            knowledgeSlot={transport?<GatewayKnowledgeSection
+              transport={transport}
+              dossierOpen={Boolean(dossierEntry)}
+              scope={scope}
+              threadLabel={threadLabel}
+              threadLocked={binding?.locked||Boolean(gateway?.threadId===currentId&&gateway.locked)}
+              onOpenDossier={entry=>setDossierEntry(entry)}
+            />:undefined}
+          />
         </nav>
         <footer className="workspace-navfoot">
           {auth.mode==='account'&&auth.authenticated&&auth.user&&<AccountMenu apiOrigin={origin} user={auth.user} onLoggedOut={handleLoggedOut}/>}
-          <div className="workspace-navigation-gateway">{transport&&<WorkspaceGatewayStatus transport={transport} threadId={currentId==='new'?undefined:currentId} onConnection={connectionChanged}/>}</div>
+          {transport&&<WorkspaceGatewaySync transport={transport} threadId={currentId==='new'?undefined:currentId} onConnection={connectionChanged}/>}
           <div className="workspace-navfoot-meta"><CompanionLaneSwitcher workspace={workspace} threadId={currentId==='new'?undefined:currentId}/><FamilySystemLinks/><WorkspaceBuildStatus/></div>
         </footer>
       </aside>
@@ -340,6 +373,15 @@ export default function WorkspaceNavigationFrame({namespace,currentId,children,e
               )}
             </div>
           </section>
+        ) : dossierEntry && transport ? (
+          <GatewayInstanceDossier
+            transport={transport}
+            entry={dossierEntry}
+            sessionTitles={sessionTitleMap}
+            readOnly={activeWorkspace?.my_role==='viewer'}
+            onClose={()=>setDossierEntry(null)}
+            onOpenSession={id=>{setDossierEntry(null);navigateSession(id)}}
+          />
         ) : <CopilotSceneContext.Provider value={canReview?registry:null}>{children}</CopilotSceneContext.Provider>}
       </div>
     </div>

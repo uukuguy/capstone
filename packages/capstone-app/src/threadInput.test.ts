@@ -81,6 +81,9 @@ describe('typed composer input', () => {
     expect(buildInputSubmission('查询变电站', disabled)).not.toHaveProperty('work_mode')
     sessionStorage.setItem('invalid-session.input',JSON.stringify({...aligned,work_mode:'unverified'}))
     expect(readInputDraft('invalid-session')).toBeUndefined()
-    expect(buildInputSubmission('查询变电站', { mode: 'capstone', context: aligned.context })).not.toHaveProperty('work_mode')
+    // Default capstone text draft uses aligned execution when capability is enabled,
+    // and falls back cleanly when disabled or explicitly set to standard.
+    expect(buildInputSubmission('查询变电站', { mode: 'capstone', context: aligned.context }, true).work_mode).toBe('aligned')
+    expect(buildInputSubmission('查询变电站', { mode: 'capstone', context: aligned.context }, false)).not.toHaveProperty('work_mode')
   })
 })

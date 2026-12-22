@@ -449,7 +449,7 @@ button.reference-chip:hover { background: #d7eee0; color: #155f4f; }
 .capstone-instruction-markers:focus-within button[aria-current] .capstone-instruction-marker-tip { color: #285e4e; background: #edf6f1; border-color: #bad7cb; }
 @media (prefers-reduced-motion: reduce) { .capstone-instruction-markers .capstone-instruction-marker-tip { transition: none; } }
 .capstone-instruction-markers button:focus-visible { outline: 2px solid #167d75; border-radius: 3px; }
-.capstone-chat-viewport { display: flex; flex: 1; flex-direction: column; gap: 14px; min-height: 250px; overflow-y: auto; padding: 18px 16px 20px; }
+.capstone-chat-viewport { display: flex; flex: 1; flex-direction: column; gap: 14px; min-height: 250px; overflow-y: auto; overflow-anchor: none; padding: 18px 16px 20px; }
 .capstone-chat-empty { display: grid; place-items: center; gap: 7px; min-height: 220px; padding: 28px; text-align: center; color: #5e7772; }
 .capstone-chat-empty strong { color: #2a504d; font-size: 15px; }
 .capstone-chat-empty span { max-width: 340px; font-size: 11px; line-height: 1.7; }
@@ -649,15 +649,16 @@ button.reference-chip:hover { background: #d7eee0; color: #155f4f; }
 .capstone-answer.is-collapsed .capstone-answer-body { border-left-color: #c5dbd1; }
 .capstone-answer-content .capstone-chat-markdown > :first-child { margin-top: 0; }
 .capstone-answer-content .capstone-chat-markdown > :last-child { margin-bottom: 0; }
-.capstone-answer-toggle { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 24px; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: #41685f; font: inherit; cursor: pointer; }
-.capstone-answer-toggle svg { width: 12px; height: 12px; }
-.capstone-answer-toggle:hover { background: #edf5f0; }
+.capstone-answer-toggle { display: inline-flex; align-items: center; justify-content: center; gap: 4px; flex: 0 0 auto; width: auto; min-height: 24px; padding: 2px 7px; border: 1px solid transparent; border-radius: 5px; background: transparent; color: #41685f; font: inherit; font-size: 11.5px; font-weight: 500; line-height: 1.2; white-space: nowrap; cursor: pointer; }
+.capstone-answer-toggle-label { letter-spacing: 0.01em; }
+.capstone-answer-toggle svg { width: 12px; height: 12px; flex-shrink: 0; }
+.capstone-answer-toggle:hover { background: #edf5f0; border-color: #d6e6de; color: #1c5a48; }
 .capstone-answer-toggle:focus-visible, .thread-settings-menu :is(button, summary):focus-visible { outline: 2px solid #27866c; outline-offset: 2px; }
 .capstone-chat-message.is-user:focus-visible { outline: 2px solid #27866c; outline-offset: 4px; border-radius: 18px; }
 .capstone-chat-message.is-located-instruction .capstone-chat-body { box-shadow: 0 0 0 2px #81bcb52e; }
 @media (max-width: 620px) {
   .capstone-answer-header { height: 28px; top: 10px; }
-  .capstone-answer-toggle { justify-content: flex-start; flex-basis: 44px; width: 44px; height: 44px; padding-left: 6px; }
+  .capstone-answer-toggle { justify-content: flex-start; flex-basis: auto; width: auto; min-height: 36px; height: auto; padding: 6px 8px; }
   .capstone-assistant-runtime-label { flex-wrap: wrap; }
 }
 
@@ -742,11 +743,12 @@ button.reference-chip:hover { background: #d7eee0; color: #155f4f; }
 .capstone-chat-footer > .capstone-chat-duration { display: inline-flex; align-items: center; height: 28px; margin: 0; }
 .capstone-chat-actions { position: absolute; right: 0; top: -4px; display: flex; align-items: center; gap: 2px; min-height: 36px; opacity: 0; pointer-events: none; transition: opacity .16s ease; }
 .capstone-chat-message.is-user .capstone-chat-actions { top: calc(100% - 3px); }
-.capstone-instruction-meta { position: relative; display: flex; align-items: flex-start; gap: 7px; width: fit-content; min-height: 14px; margin-left: auto; padding-top: 3px; line-height: 14px; }
+.capstone-instruction-meta { position: relative; display: flex; align-items: center; gap: 7px; width: fit-content; min-height: 20px; margin-top: 4px; margin-left: auto; line-height: 14px; }
 .capstone-instruction-time { color: #6a817d; font: 10px/1.4 Inter, "PingFang SC", sans-serif; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .capstone-instruction-model { color: #5b7974; font: 10px/1.4 Inter, "PingFang SC", sans-serif; font-weight: 500; overflow-wrap: anywhere; max-width: 22ch; }
 .capstone-instruction-model + .capstone-instruction-time::before { content: "·"; margin-right: 7px; color: #a5b7b2; }
-.capstone-chat-message.is-user .capstone-instruction-meta .capstone-chat-actions { top: 0; right: calc(100% + 7px); min-height: 20px; }
+.capstone-chat-message.is-user .capstone-instruction-meta .capstone-chat-actions { top: 50%; transform: translateY(-50%); right: calc(100% + 6px); min-height: 24px; }
+.capstone-chat-message.is-user .capstone-instruction-meta .capstone-chat-action { min-width: 26px; min-height: 26px; padding: 0 5px; }
 .capstone-chat-message.is-user:not(:first-child) { margin-top: 18px; }
 .capstone-chat-message.is-user + .capstone-chat-message.is-assistant { margin-top: -10px; }
 .capstone-chat-message:hover .capstone-chat-actions, .capstone-chat-message:focus-within .capstone-chat-actions { opacity: 1; pointer-events: auto; }
@@ -774,7 +776,7 @@ button.reference-chip:hover { background: #d7eee0; color: #155f4f; }
 }
 @media (hover: none), (max-width: 600px) {
   .capstone-chat-actions, .capstone-chat-message.is-user .capstone-chat-actions { position: relative; top: auto; right: auto; flex-wrap: wrap; opacity: 1; pointer-events: auto; }
-  .capstone-chat-message.is-user .capstone-instruction-meta .capstone-chat-actions { position: static; }
+  .capstone-chat-message.is-user .capstone-instruction-meta .capstone-chat-actions { position: static; transform: none; }
   .capstone-chat-footer > .capstone-chat-duration { height: auto; }
 }
 .capstone-chat-placeholder { font-size: 11px; line-height: 1.55; }
@@ -892,6 +894,12 @@ button.reference-chip:hover { background: #d7eee0; color: #155f4f; }
 .thread-llm-selector > select { max-width: 260px; text-overflow: ellipsis; }
 .capstone-composer-toolbar > .thread-input-tools { padding: 0; }
 .thread-input-tools svg, .thread-input-chip svg { width: 14px; height: 14px; flex-shrink: 0; }
+.thread-classic-fallback-pill { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px; border: 1px solid rgba(146, 80, 24, 0.28); border-radius: 999px; background: rgba(146, 80, 24, 0.08); color: #8b4713; font: 500 11px/1 Inter, "PingFang SC", sans-serif; cursor: pointer; transition: background 140ms ease, border-color 140ms ease; }
+.thread-classic-fallback-pill:hover, .thread-classic-fallback-pill:focus-visible { background: rgba(146, 80, 24, 0.14); border-color: rgba(146, 80, 24, 0.45); outline: none; }
+.thread-classic-fallback-pill:disabled { opacity: .45; cursor: default; }
+.thread-classic-fallback-pill svg { width: 11px; height: 11px; }
+[data-theme="dark"] .thread-classic-fallback-pill { border-color: rgba(242, 181, 102, 0.34); background: rgba(242, 181, 102, 0.12); color: #f2b566; }
+[data-theme="dark"] .thread-classic-fallback-pill:hover { background: rgba(242, 181, 102, 0.2); border-color: rgba(242, 181, 102, 0.52); }
 .thread-input-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 5px 9px; border: 1px solid #cbded5; border-radius: 12px; background: #edf6f1; color: #315648; font-size: 11px; overflow-wrap: anywhere; }
 .thread-input-panel { width: min(340px, 100%); max-height: min(340px, 55dvh, var(--thread-input-panel-space, 340px)); padding: 8px; color: #294948; font-size: 12px; line-height: 1.5; gap: 4px; }
 .thread-input-panel p { margin: 3px 0 8px; font-size: 12px; line-height: 1.6; }
@@ -982,6 +990,7 @@ button.reference-chip:hover { background: #d7eee0; color: #155f4f; }
 .thread-settings-item svg { width: 14px; height: 14px; flex: 0 0 14px; }
 .thread-settings-item svg:last-child { margin-left: auto; width: 12px; height: 12px; }
 .thread-settings-item:hover, .thread-settings-item:focus-visible, .thread-settings-item.is-active { background: #f1f8f4; color: #1f7669; }
+.thread-settings-item-state { margin-left: auto; font-size: 10px; opacity: 0.75; }
 .thread-trace-item { margin-top: 2px; }
 
 @media (max-width: 820px) {
@@ -1269,7 +1278,9 @@ button.reference-chip:hover { background: #d7eee0; color: #155f4f; }
 .thread-conversation-workspace .capstone-chat-runtime { min-height: 0; }
 .thread-conversation-workspace .capstone-chat-viewport { min-height: 0; padding: 30px max(0px, calc((100% - 780px) / 2)); }
 .thread-conversation-workspace .capstone-chat-message, .thread-conversation-workspace .capstone-chat-message.is-assistant { align-self: flex-start; width: 100%; max-width: 780px; }
-.thread-conversation-workspace .capstone-chat-message.is-user .capstone-chat-body { border-radius: 7px; padding: 12px 16px; }
+.thread-conversation-workspace .capstone-chat-message.is-user { display: flex; flex-direction: column; align-items: flex-end; width: 100%; max-width: 780px; }
+.thread-conversation-workspace .capstone-chat-message.is-user:not(:first-child) { margin-top: 16px; padding-top: 22px; border-top: 1px solid var(--sg-line, #cfd9d3); }
+.thread-conversation-workspace .capstone-chat-message.is-user .capstone-chat-body { max-width: min(78%, 620px); width: fit-content; border-radius: 14px 14px 4px 14px; padding: 10px 15px; box-shadow: 0 1px 4px rgba(16, 40, 61, 0.06); }
 .thread-conversation-workspace .capstone-assistant-runtime-label { flex-shrink: 0; color: #66716b; padding: 12px 0; border: 0; }
 .thread-conversation-workspace .capstone-chat-body, .thread-conversation-workspace .capstone-chat-body p, .thread-conversation-workspace .capstone-chat-markdown { color: #22352e; }
 .thread-conversation-workspace .capstone-chat-body,
@@ -1287,8 +1298,18 @@ button.reference-chip:hover { background: #d7eee0; color: #155f4f; }
 .thread-conversation-workspace .capstone-chat-markdown table { font-size: 1em; line-height: 1.6; }
 .thread-conversation-workspace .capstone-chat-markdown :is(th, td) { padding: 6px 8px; }
 .thread-conversation-workspace .capstone-composer-root textarea { font-size: 12px; line-height: 1.55; }
-.thread-conversation-workspace .capstone-chat-message.is-user .capstone-chat-body { border-color: #dde1d9; background: #eaf0e8; }
-.thread-conversation-workspace .capstone-chat-message.is-user .capstone-chat-body:has(> .capstone-goal-instruction-label) { border-color: #c8c9e2; border-inline-start: 3px solid #66649c; background: #f2f1fa; }
+.thread-conversation-workspace .capstone-chat-message.is-user .capstone-chat-body { border: 1px solid #bad0e2; background: #e3edf5; color: #10283d; }
+.thread-conversation-workspace .capstone-chat-message.is-user .capstone-chat-body p { color: #10283d; font-weight: 500; }
+.thread-conversation-workspace .capstone-chat-message.is-user .capstone-instruction-meta .capstone-instruction-time { color: #5f788d; }
+.thread-conversation-workspace .capstone-chat-message.is-user .capstone-chat-body:has(> .capstone-goal-instruction-label) { border-color: #c8c9e2; border-inline-start: 3px solid #66649c; background: #f2f1fa; color: #26234d; }
+.thread-conversation-workspace .capstone-chat-message.is-user .capstone-chat-body:has(> .capstone-goal-instruction-label) p { color: #26234d; }
+[data-theme="dark"] .thread-conversation-workspace .capstone-chat-message.is-user:not(:first-child) { border-top-color: rgba(213, 222, 216, 0.14); }
+[data-theme="dark"] .thread-conversation-workspace .capstone-chat-message.is-user .capstone-chat-body { border-color: #2f4e68; background: #1a2d3d; color: #e4eff8; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22); }
+[data-theme="dark"] .thread-conversation-workspace .capstone-chat-message.is-user .capstone-chat-body p { color: #e4eff8; }
+[data-theme="dark"] .thread-conversation-workspace .capstone-chat-message.is-user .capstone-instruction-meta .capstone-instruction-time { color: #8da8bf; }
+@media (max-width: 620px) {
+  .thread-conversation-workspace .capstone-chat-message.is-user .capstone-chat-body { max-width: 90%; }
+}
 .capstone-goal-instruction-label { display: block; margin-bottom: 4px; color: #514f83; font-size: 11px; font-weight: 600; }
 .thread-conversation-workspace .capstone-chat-composer { width: min(780px, 100%); margin: 0 auto; padding: 16px 0 0; flex-shrink: 0; background: transparent; border-color: #dde1d9; }
 .thread-conversation-workspace .capstone-composer-root { background: #fff; border-color: #dde1d9; border-radius: 10px; }

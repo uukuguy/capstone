@@ -442,12 +442,26 @@ export function createToolDiscovery({tools,publications,contractHashes={},admitt
       pending=selected;
       // Input schemas enter the next model menu; full output contracts are
       // available here without injecting the rest of the catalog.
-      return boundToolResult({...reply({activation:'next_turn',name_resolutions:args.names.map((requested_name,i)=>({requested_name,name:resolved[i]})),
+      const bounded=await boundToolResult({...reply({activation:'next_turn',name_resolutions:args.names.map((requested_name,i)=>({requested_name,name:resolved[i]})),
+        active_tools:selected,
         ...(addedCompanions.length?{auto_included_companions:addedCompanions}:{}),
         selection_guidance:selectionReminder,tools:contracts.filter(({name})=>!append||resolved.includes(name)||addedCompanions.includes(name)).map(({name,contract_sha256,publication})=>({name,contract_sha256,
         ...('usage' in publication?{usage:publication.usage}:{}),
         ...('outputSchema' in publication?{outputSchema:publication.outputSchema}:{})}))})},
         {cwd,toolName:'agent_tool_load',callId:_id});
+      if(bounded?.content?.length===1&&typeof bounded.content[0]?.text==='string'){
+        try{
+          const parsed=JSON.parse(bounded.content[0].text);
+          if(parsed?.preview_truncated===true){
+            parsed.activation='next_turn';
+            parsed.loaded=resolved;
+            parsed.active_tools=selected;
+            if(addedCompanions.length)parsed.auto_included_companions=addedCompanions;
+            bounded.content[0].text=JSON.stringify(parsed);
+          }
+        }catch{}
+      }
+      return bounded;
     }};
   function installSession(session){
     if(installedSession===session)return;
@@ -484,6 +498,11 @@ export function createToolDiscovery({tools,publications,contractHashes={},admitt
     return tool.execute(...args);
   }};}
   return {tools:[search,load],initialToolNames,installSession,close,
+    activeToolNames:()=>[...active].sort(),
+    ownsTool:name=>{
+      if(entries.has(name)||allNames.has(name))return true;
+      try{identities.resolveMany([name]);return true;}catch{return false;}
+    },
     setLoadedWrapper:fn=>{wrapLoaded=fn;},
     admittedTools:[...entries.values()].map(({tool})=>tool),
     guardedTools:[...entries].filter(([,entry])=>!entry.publication.progressive||Object.hasOwn(entry.publication,'inputSchema')).map(([name,{tool}])=>({...tool,async execute(...args){

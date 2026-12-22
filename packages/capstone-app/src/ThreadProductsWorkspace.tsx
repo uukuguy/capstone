@@ -7,7 +7,7 @@ import { ResultProjectionCard } from './CapstoneAssistantThread'
 import { nativePreviewMedia, nativeTextPreview } from './NativeArtifactsWorkspace'
 import { officeDocumentMedia } from './officeDocumentMedia'
 import type { NativeArtifact } from './nativeArtifacts'
-import { productRefKey, type ProductEntry, type ProductIndex, type ProductQuery, type ProductRef, type ProductResolution } from './threadProducts'
+import { productRefKey, type PptxOutline, type PptxPatch, type ProductConvertOptions, type ProductConvertResult, type ProductEditPayload, type ProductEntry, type ProductIndex, type ProductQuery, type ProductRef, type ProductResolution } from './threadProducts'
 import './threadProducts.css'
 import { instructionProductLabel, type InstructionProductScope } from './instructionProducts'
 import type { ResultProjection } from './threadProtocol'
@@ -27,12 +27,28 @@ import {
 } from './ProductDirectoryRail'
 import { ProductPreviewBody, ProductPreviewHeader } from './ProductPreviewStage'
 import ProductInspectorDrawer from './ProductInspectorDrawer'
+import ProductInlineEditor from './ProductInlineEditor'
+import PptxInlineEditor from './PptxInlineEditor'
+import {
+  availableConvertTargets,
+  detectProductFormat,
+  exportHtmlToVectorPdf,
+  exportPptxBlobToVectorPdf,
+  isEditableFormat,
+  triggerBlobDownload,
+  type ConvertTargetOption,
+} from './ProductPrintExport'
 
 type ProductClient = {
   productIndex: (threadId: string, query?: ProductQuery, signal?: AbortSignal) => Promise<ProductIndex>
   resolveProduct: (ref: ProductRef, signal?: AbortSignal) => Promise<ProductResolution>
   supportsProductBundle?: boolean
   downloadProductsBundle?: (threadId: string, refs: readonly ProductRef[], bundleName?: string, signal?: AbortSignal) => Promise<{ blob: Blob; fileName: string }>
+  supportsProductConvert?: boolean
+  convertProduct?: (threadId: string, ref: ProductRef, targetFormat: string, options?: ProductConvertOptions, signal?: AbortSignal) => Promise<ProductConvertResult>
+  supportsProductEdit?: boolean
+  readPptxOutline?: (threadId: string, ref: ProductRef, signal?: AbortSignal) => Promise<PptxOutline>
+  editProduct?: (threadId: string, payload: ProductEditPayload, signal?: AbortSignal) => Promise<{ product: ProductEntry }>
   supportsDeliveries?: boolean
   supportsProductBlocks?: boolean
   readProductBlocks?: BlockReader
@@ -115,7 +131,7 @@ export const productSelectionReason = (reason: string | null) =>
     : reason === 'input_capacity'
       ? '此项超过本轮引用容量。'
       : reason === 'product_context_unsupported'
-        ? '当前执行链尚不支持此成果引用。'
+        ? '当前执行链尚不支持此制品引用。'
         : reason === 'unsupported_media'
           ? '当前执行链尚不能读取此文件格式。'
           : '此项暂不可引用。'
@@ -152,9 +168,7 @@ export default function ThreadProductsWorkspace({
   onBrowse,
   onFocusElement,
   onPublishedDelivery,
-  onOpenInArtifacts,
-  openingInArtifacts = false,
-  artifactOpenError = null,
+  onAgentRevise,
   fallback,
 }: {
   client: ProductClient
@@ -174,9 +188,7 @@ export default function ThreadProductsWorkspace({
   onLocate?: (attemptId: string) => void
   onInspect?: (attemptId: string) => void
   onPublishedDelivery?: () => void
-  onOpenInArtifacts?: (entry: ProductEntry) => void
-  openingInArtifacts?: boolean
-  artifactOpenError?: string | null
+  onAgentRevise?: (entry: ProductEntry, hint?: string) => void
   fallback?: ReactNode
   onBrowse?: (entry: ProductEntry) => void
   onFocusElement?: (projection: ResultProjection, elementId: string) => boolean | void
@@ -200,6 +212,14 @@ export default function ThreadProductsWorkspace({
   const [checkedKeys, setCheckedKeys] = useState<Set<string>>(() => new Set())
   const [bundleBusy, setBundleBusy] = useState(false)
   const [bundleError, setBundleError] = useState('')
+  const [editingKey, setEditingKey] = useState('')
+  const [pptxOutline, setPptxOutline] = useState<{ key: string; outline: PptxOutline } | null>(null)
+  const [loadingOutline, setLoadingOutline] = useState(false)
+  const [savingEdit, setSavingEdit] = useState(false)
+  const [editError, setEditError] = useState<string | null>(null)
+  const [convertingFormat, setConvertingFormat] = useState<string | null>(null)
+  const [actionNotice, setActionNotice] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
 
   const [directory, setDirectory] = useState<{ threadId: string; items: ProductEntry[]; more: boolean; cursor: string | null }>({ threadId, items: [], more: false, cursor: null })
   const [fatalError, setFatalError] = useState<CapacityError>()
@@ -363,7 +383,7 @@ export default function ThreadProductsWorkspace({
         return
       }
       rethrowDebugCapacity(cause)
-      if (!controller.signal.aborted && token === generation.current) setError(cause instanceof Error ? cause.message : '成果目录暂不可用。')
+      if (!controller.signal.aborted && token === generation.current) setError(cause instanceof Error ? cause.message : '制品目录暂不可用。')
     } finally {
       if (!controller.signal.aborted && token === generation.current) setLoading(false)
     }
@@ -404,7 +424,7 @@ export default function ThreadProductsWorkspace({
         return
       }
       rethrowDebugCapacity(cause)
-      if (!controller.signal.aborted) setDetailError(cause instanceof Error ? cause.message : '成果内容暂不可用。')
+      if (!controller.signal.aborted) setDetailError(cause instanceof Error ? cause.message : '制品内容暂不可用。')
     })
     return () => controller.abort()
   }, [client, threadId, selectedKey, retry])
@@ -541,13 +561,162 @@ export default function ThreadProductsWorkspace({
     }
   }
 
+  const productFormat = view ? detectProductFormat(fileName, view.entry.media_type) : null
+  const isFileProduct = Boolean(view && (view.entry.ref.origin === 'native_file' || view.entry.ref.origin === 'task_delivery'))
+  const isEditing = Boolean(viewKey && editingKey === viewKey)
+  const canInlineEdit = Boolean(
+    view
+    && isFileProduct
+    && client.supportsProductEdit
+    && client.editProduct
+    && isEditableFormat(productFormat)
+    && (productFormat === 'pptx' ? Boolean(client.readPptxOutline) : typeof text === 'string' && !textUnavailable),
+  )
+  const convertTargets = useMemo(() => {
+    if (!view || !isFileProduct) return []
+    const all = availableConvertTargets(fileName, view.entry.media_type)
+    return all.filter(target => target.clientPrintPdf || Boolean(client.supportsProductConvert && client.convertProduct))
+  }, [view, isFileProduct, fileName, client.supportsProductConvert, client.convertProduct])
+
+  useEffect(() => {
+    setActionNotice(null)
+    setActionError(null)
+    setEditError(null)
+    if (editingKey && editingKey !== viewKey) {
+      setEditingKey('')
+    }
+  }, [viewKey])
+
+  const handleToggleEdit = async () => {
+    if (!view || !canInlineEdit) return
+    setActionError(null)
+    setActionNotice(null)
+    setEditError(null)
+    if (isEditing) {
+      setEditingKey('')
+      return
+    }
+    if (productFormat === 'pptx') {
+      if (!client.readPptxOutline) return
+      if (pptxOutline && pptxOutline.key === viewKey) {
+        setEditingKey(viewKey)
+        return
+      }
+      setLoadingOutline(true)
+      try {
+        const outline = await client.readPptxOutline(threadId, view.entry.ref)
+        setPptxOutline({ key: viewKey, outline })
+        setEditingKey(viewKey)
+      } catch (cause) {
+        setActionError(cause instanceof Error ? cause.message : '读取 PPTX 可编辑结构失败，请重试。')
+      } finally {
+        setLoadingOutline(false)
+      }
+      return
+    }
+    setEditingKey(viewKey)
+  }
+
+  const handleSaveTextEdit = async (contentText: string, editSummary: string) => {
+    if (!view || !client.editProduct) return
+    setSavingEdit(true)
+    setEditError(null)
+    try {
+      const { product } = await client.editProduct(threadId, {
+        ref: view.entry.ref,
+        content_text: contentText,
+        edit_summary: editSummary,
+      })
+      setEditingKey('')
+      setActionNotice(`已保存为新版本 v${product.ref.revision ?? 1}，原版本已保留。`)
+      userSelected.current = true
+      setSelection(product.ref)
+      onPublishedDelivery?.()
+      void load(false)
+    } catch (cause) {
+      setEditError(cause instanceof Error ? cause.message : '保存修订版本失败，请重试。')
+    } finally {
+      setSavingEdit(false)
+    }
+  }
+
+  const handleSavePptxEdit = async (patch: PptxPatch, editSummary: string) => {
+    if (!view || !client.editProduct) return
+    setSavingEdit(true)
+    setEditError(null)
+    try {
+      const { product } = await client.editProduct(threadId, {
+        ref: view.entry.ref,
+        pptx_patch: patch,
+        edit_summary: editSummary,
+      })
+      setEditingKey('')
+      setPptxOutline(null)
+      setActionNotice(`已无损保存为新版本 v${product.ref.revision ?? 1}，原版本已保留。`)
+      userSelected.current = true
+      setSelection(product.ref)
+      onPublishedDelivery?.()
+      void load(false)
+    } catch (cause) {
+      setEditError(cause instanceof Error ? cause.message : '保存 PPTX 新版本失败，请重试。')
+    } finally {
+      setSavingEdit(false)
+    }
+  }
+
+  const handleConvert = async (target: ConvertTargetOption, saveAsProduct: boolean) => {
+    if (!view) return
+    setActionError(null)
+    setActionNotice(null)
+    setConvertingFormat(target.format)
+    try {
+      if (target.clientPrintPdf) {
+        if (productFormat === 'pptx') {
+          await exportPptxBlobToVectorPdf(url, view.entry.title)
+          setActionNotice('已打开 16:9 矢量 PDF 打印窗口，请在系统打印对话框中选择“存储为 PDF”。')
+        } else if (productFormat === 'html' && typeof text === 'string') {
+          exportHtmlToVectorPdf(text, view.entry.title)
+          setActionNotice('已打开矢量 PDF 打印窗口，请在系统打印对话框中选择“存储为 PDF”。')
+        } else if (productFormat === 'md') {
+          if (client.convertProduct) {
+            const htmlRes = await client.convertProduct(threadId, view.entry.ref, 'html', { saveAsProduct: false })
+            if (!htmlRes.saved) {
+              const htmlText = await htmlRes.blob.text()
+              exportHtmlToVectorPdf(htmlText, view.entry.title)
+              setActionNotice('已打开矢量 PDF 打印窗口，请在系统打印对话框中选择“存储为 PDF”。')
+            }
+          } else {
+            throw new Error('当前服务暂不支持 Markdown 渲染为打印网页')
+          }
+        }
+        return
+      }
+      if (!client.convertProduct) throw new Error('当前服务暂不支持格式转换')
+      const res = await client.convertProduct(threadId, view.entry.ref, target.format, { saveAsProduct })
+      if (res.saved) {
+        setActionNotice(`已转换为 ${res.fileName} 并存入制品目录。`)
+        userSelected.current = true
+        setSelection(res.product.ref)
+        onPublishedDelivery?.()
+        void load(false)
+      } else {
+        triggerBlobDownload(res.blob, res.fileName)
+        setActionNotice(`已转换并开始下载 ${res.fileName}。`)
+      }
+    } catch (cause) {
+      setActionError(cause instanceof Error ? cause.message : `转换为 ${target.format.toUpperCase()} 失败，请重试。`)
+    } finally {
+      setConvertingFormat(null)
+    }
+  }
+
   if (fatalError) return <p role="alert">{fatalError.message}</p>
 
   const emptyMessage = scopedItems.length === 0 && !loading && !error
     ? (instructionScope
-      ? (current?.more ? '已加载目录中暂无此指令的制品，可继续读取更早的成果。' : instructionScope.attemptId === runningAttemptId ? '正在执行，制品生成后将在这里显示。' : `${instructionProductLabel(instructionScope)}暂无生成制品。`)
-      : '当前会话暂无产物。')
-    : '没有符合当前筛选条件的产物。'
+      ? (current?.more ? '已加载目录中暂无此指令的制品，可继续读取更早的制品。' : instructionScope.attemptId === runningAttemptId ? '正在执行，制品生成后将在这里显示。' : `${instructionProductLabel(instructionScope)}暂无生成制品。`)
+      : '当前会话暂无制品。')
+    : '没有符合当前筛选条件的制品。'
 
   const railOpen = directoryOpen ?? !resourceFullscreen
   const inspectorCount = view ? view.entry.dependencies.length || undefined : undefined
@@ -555,7 +724,7 @@ export default function ThreadProductsWorkspace({
   return (
     <WorkbenchShell
       className="thread-products-workspace"
-      ariaLabel="成果目录"
+      ariaLabel="制品目录"
       topbar={instructionScope ? (
         <div className="wb-prod-scope-bar thread-products-scope">
           <div title={instructionScope.text}>
@@ -567,7 +736,7 @@ export default function ThreadProductsWorkspace({
       ) : undefined}
       narrowSummary={
         <>
-          <span className="wb-prod-narrow-title">浏览产物 · {view ? view.entry.title : `共 ${scopedItems.length} 项`}</span>
+          <span className="wb-prod-narrow-title">浏览制品 · {view ? view.entry.title : `共 ${scopedItems.length} 项`}</span>
           <span className="wb-badge is-slate">{scopedItems.length}</span>
         </>
       }
@@ -603,7 +772,7 @@ export default function ThreadProductsWorkspace({
             onSelect={handleSelectEntry}
             emptyMessage={emptyMessage}
           />
-          {loading && <p className="wb-prod-status" role="status">正在读取成果目录…</p>}
+          {loading && <p className="wb-prod-status" role="status">正在读取制品目录…</p>}
           {error && (
             <p className="wb-prod-status" role="alert">
               {error}
@@ -612,7 +781,7 @@ export default function ThreadProductsWorkspace({
           )}
           {current?.more && (
             <button type="button" className="wb-btn wb-prod-more" disabled={loading} onClick={() => void load(true)}>
-              更早的成果
+              更早的制品
             </button>
           )}
         </>
@@ -639,9 +808,16 @@ export default function ThreadProductsWorkspace({
           url={url}
           onReference={onReference}
           onLocate={onLocate}
-          onOpenInArtifacts={onOpenInArtifacts}
-          openingInArtifacts={openingInArtifacts}
-          artifactOpenError={artifactOpenError}
+          canEdit={canInlineEdit}
+          editing={isEditing}
+          loadingEdit={loadingOutline}
+          onToggleEdit={() => void handleToggleEdit()}
+          convertTargets={convertTargets}
+          convertingFormat={convertingFormat}
+          onConvert={(target, saveAsProduct) => void handleConvert(target, saveAsProduct)}
+          onAgentRevise={onAgentRevise ? (entry => onAgentRevise(entry)) : undefined}
+          actionNotice={actionNotice}
+          actionError={actionError}
         />
       ) : undefined}
       inspectorOpen={Boolean(view && inspectorOpen)}
@@ -666,11 +842,11 @@ export default function ThreadProductsWorkspace({
       footer="来自已保存历史；引用不会自动成为当前运行的 Authority 证据。"
     >
       {bundleError && <p role="alert">{bundleError}</p>}
-      {selectedKey && !view && !detailError && <p role="status">正在读取所选产物…</p>}
+      {selectedKey && !view && !detailError && <p role="status">正在读取所选制品…</p>}
       {detailError && (
         <p role="alert">
           {detailError}
-          <button type="button" className="wb-btn" onClick={() => setRetry(value => value + 1)}>重新读取成果</button>
+          <button type="button" className="wb-btn" onClick={() => setRetry(value => value + 1)}>重新读取制品</button>
         </p>
       )}
       {error && fallback && !instructionScope && (
@@ -680,24 +856,48 @@ export default function ThreadProductsWorkspace({
         </details>
       )}
       {view && (
-        <article ref={previewElement} className="thread-product-view" aria-label="产物预览">
-          <ProductPreviewBody
-            entry={view.entry}
-            fileName={fileName}
-            previewMedia={previewMedia}
-            text={text}
-            textUnavailable={textUnavailable}
-            url={url}
-            bytes={view.bytes}
-            projection={view.projection}
-            record={view.record}
-            viewKey={viewKey}
-            localImageUrls={localImageUrls}
-            rowSelection={onReference && client.supportsResultRows && client.readResultRows && client.prepareResultRows
-              ? { client: client as RowClient, ref: view.entry.ref, onSelect: row => onReference(view.entry, undefined, undefined, row) }
-              : undefined}
-            onFocusElement={onFocusElement}
-          />
+        <article ref={previewElement} className="thread-product-view" aria-label={isEditing ? '制品轻量编辑' : '制品预览'}>
+          {isEditing && productFormat === 'pptx' && pptxOutline?.key === viewKey ? (
+            <PptxInlineEditor
+              fileName={fileName}
+              blobUrl={url}
+              outline={pptxOutline.outline}
+              saving={savingEdit}
+              error={editError}
+              onSave={(patch, editSummary) => handleSavePptxEdit(patch, editSummary)}
+              onCancel={() => { setEditingKey(''); setEditError(null) }}
+              onAgentRevise={onAgentRevise ? (hint => { setEditingKey(''); onAgentRevise(view.entry, hint) }) : undefined}
+            />
+          ) : isEditing && isEditableFormat(productFormat) && productFormat !== 'pptx' && typeof text === 'string' ? (
+            <ProductInlineEditor
+              fileName={fileName}
+              format={productFormat}
+              initialText={text}
+              saving={savingEdit}
+              error={editError}
+              onSave={(contentText, editSummary) => handleSaveTextEdit(contentText, editSummary)}
+              onCancel={() => { setEditingKey(''); setEditError(null) }}
+              onAgentRevise={onAgentRevise ? (() => { setEditingKey(''); onAgentRevise(view.entry) }) : undefined}
+            />
+          ) : (
+            <ProductPreviewBody
+              entry={view.entry}
+              fileName={fileName}
+              previewMedia={previewMedia}
+              text={text}
+              textUnavailable={textUnavailable}
+              url={url}
+              bytes={view.bytes}
+              projection={view.projection}
+              record={view.record}
+              viewKey={viewKey}
+              localImageUrls={localImageUrls}
+              rowSelection={onReference && client.supportsResultRows && client.readResultRows && client.prepareResultRows
+                ? { client: client as RowClient, ref: view.entry.ref, onSelect: row => onReference(view.entry, undefined, undefined, row) }
+                : undefined}
+              onFocusElement={onFocusElement}
+            />
+          )}
         </article>
       )}
     </WorkbenchShell>

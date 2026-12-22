@@ -11,6 +11,18 @@ export type ProductEntry={ref:ProductRef;title:string;media_type:string|null;byt
 export type ProductIndex={products:ProductEntry[];hasMore:boolean;nextCursor:string|null}
 export type ProductResolution={entry:ProductEntry;bytes:Uint8Array|null;projection:ResultProjection|null;record:Record<string,unknown>|null}
 export type ProductQuery={cursor?:string;workId?:string|null}
+
+export type PptxTextShape={shape_idx:number;name:string;paragraphs:string[]}
+export type PptxTableShape={shape_idx:number;name:string;rows:string[][]}
+export type PptxSlideOutline={index:number;title_shape_idx:number|null;title:string;texts:PptxTextShape[];tables:PptxTableShape[];notes:string}
+export type PptxOutline={schema:'capstone-pptx-outline/1';file_name:string;slide_count:number;slides:PptxSlideOutline[]}
+export type PptxSlidePatch={index:number;title_shape_idx?:number|null;title?:string;texts?:Array<{shape_idx:number;paragraphs:string[]}>;tables?:Array<{shape_idx:number;rows:string[][]}>;notes?:string}
+export type PptxPatch={slides:PptxSlidePatch[];slide_order?:number[]}
+export type ProductConvertOptions={saveAsProduct?:boolean;template?:string}
+export type ProductConvertResult=
+  |{saved:false;blob:Blob;fileName:string;mediaType:string}
+  |{saved:true;product:ProductEntry;fileName:string;mediaType:string;byteSize:number}
+export type ProductEditPayload={ref:ProductRef;content_text?:string;pptx_patch?:PptxPatch;edit_summary?:string;title?:string}
 /** Group only proven host file lineage, never titles or basenames. */
 export function latestProductVersions(items:ProductEntry[]){
   const newest=new Map<string,ProductEntry>()

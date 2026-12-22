@@ -73,6 +73,34 @@ def test_delete_does_not_cancel_or_remove_active_work():
         assert client.get('/api/v1/threads/thr_demo_39', headers=_auth()).status_code == 200
 
 
+def test_gateway_history_survives_archive_and_restore(postgres_thread_service):
+    from psycopg.types.json import Jsonb
+    service, thread_id = postgres_thread_service
+    service.create_thread(_snapshot(thread_id))
+    service.submit_command(_command(thread_id))
+    claim = service.claim_attempt("gateway-history", 30)
+    service.finish_attempt(claim, phase="failed", payload={"error_code": "test_failure"})
+    publication = {"identity": {"instance_id": "old", "instance_name": "Historical", "private": "hidden"}}
+    with service._connect() as connection:
+        connection.execute("UPDATE capstone_threads SET gateway_binding=NULL WHERE thread_id=%s", (thread_id,))
+        connection.execute(
+            "UPDATE capstone_thread_attempts SET submission_snapshot=%s WHERE thread_id=%s",
+            (Jsonb({"_native_execution": {"capability": {"data_gateway": publication}}}), thread_id),
+        )
+    expected = {"instance_id": "old", "instance_name": "Historical", "locked": True}
+    def listed(archived=False):
+        return next(row for row in service.list_threads(archived=archived)["threads"] if row["thread_id"] == thread_id)
+    assert listed()["gateway_summary"] == expected
+    assert "hidden" not in str(listed())
+    assert service.set_archived(thread_id, True)["gateway_summary"] == expected
+    assert listed(True)["gateway_summary"] == expected
+    assert service.set_archived(thread_id, False)["gateway_summary"] == expected
+    with service._connect() as connection:
+        connection.execute("UPDATE capstone_threads SET gateway_binding=%s WHERE thread_id=%s",
+                           (Jsonb({"connection_id": "saved", "locked": False}), thread_id))
+    assert listed()["gateway_summary"] == {"connection_id": "saved", "locked": False}
+
+
 def test_postgres_delete_is_durable_and_leaves_other_threads(postgres_thread_service):
     service, thread_id = postgres_thread_service
     service.create_thread(_snapshot(thread_id))

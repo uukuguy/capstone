@@ -24,14 +24,14 @@ import {createLlmCallTools,llmCallToolNames,buildLlmCallPrompt} from './llm-call
 import {createModelRequestPool} from './model-request-pool.mjs';
 import {bindWorkInputs,followupGuidance,installWorkLoop,projectWorkTools,savedResultTool,seriesName,seriesTool,showName,workPolicy,workReader,workTool,workToolName,workTransport} from './native-work.mjs';
 import {configureCommittedDelivery} from './committed-delivery.mjs';
-import {alignmentFor,alignmentHintObserver,alignmentToolNames} from './alignment-checkpoint.mjs';
+import {alignmentFor,alignmentHintObserver,alignmentToolNames,workspaceMemoryFor,workspaceMemoryToolName} from './alignment-checkpoint.mjs';
 import {taskTurnGuidance} from './task-turn-guidance.mjs';
 import {createDiagnosisTools,diagnosisTools,diagnosisDigest,configureDiagnosisCorrectionGuard,watchDiagnosisValidation} from './systematic-diagnosis.mjs';
 
 const nativeShellGuidance='Native bash uses pipefail: an upstream pipeline failure is a tool failure, including SIGPIPE from expected truncation. Handle expected truncation or recovery explicitly with shell control flow. Errexit is not enabled.';
 const nativeBatchGuidance='Prefer the admitted tool contract\'s batch filters, array parameters (such as multiple targets, metrics, queries, or candidate sources), and server-side aggregation before expanding requests per object or time window. Select the smallest discovery that unlocks the next requested result. Reuse established source identities, definitions, units and coverage observations; save selected bindings and datasets for dependent work. Programming makes calls cheaper to organize, but does not justify a broader investigation. Use multiple tool calls in one model response (or agent_tools_execute calls=[...] when admitted) when their arguments are already known and the operations are independent, rather than serially preparing and fetching one item at a time. The runtime collects the batch results before the next model turn. Batch independent reads of known paths, independent checks and writes to different files. Do not batch a read with a calculation that needs its unseen contents, a file write with its dependent execution, competing edits, or control operations that require references returned by another operation. Do not add tools merely to fill a batch. Treat repeated timeouts as a resource or query-shape problem: retain successful results and missing coverage, then narrow the necessary operation or deliver limited findings instead of expanding the same failing scan. ';
-const workAnswerGuidance='For a result or limitation from current observations, use agent_work deliver with findings or basis. '+
-  'For an answer needing no evidence use <capstone-answer>...</capstone-answer>. Do not add text to tool calls. ';
+const workAnswerGuidance='Put the final reader-facing answer inside <capstone-answer>...</capstone-answer> tags once the request is answered or confirmed limited. '+
+  'Optionally precede <capstone-answer> with one single-line <capstone-work>{"findings":[...]}</capstone-work> record to cite node refs or resolve prior limits. Do not add text to tool calls. ';
 const executionGuidance=work=>'Within this native task, organize an action around a useful execution intent, not an individual file operation. '+
   (work?workAnswerGuidance:followupGuidance+
   'Begin the text of every response with one concise single-line // comment, in the user\'s language, stating the immediate action this response will perform. Put this before tool calls or the answer body. Use a concrete action, not private reasoning or a claim of success. Keep it under 60 characters where possible. Include it in this response; never add a separate model request or tool call for the comment. '+
@@ -421,6 +421,7 @@ export function createThinToolView(admitted, residents, loadRuntimeGuide=()=>{},
   let listed=new Map();
   const text=value=>({type:'text',text:JSON.stringify(value)});
   return {
+    loadedToolNames:()=>[...loaded].sort(),
     project(context,deferRanges=false,deferOpen=false,deferWorkspace=false){
       // With a bound input, present the operations on that input first.
       // Other reads remain discoverable in the ordinary tool directory.
@@ -461,7 +462,7 @@ export function createThinToolView(admitted, residents, loadRuntimeGuide=()=>{},
         signature===JSON.stringify(canonical(contracts.get(name).parameters))).map(([name])=>name));
       return [...published].filter(name=>!stable.has(name)&&!loaded.has(name));
     },
-    loader(external){
+    loader(external,ownsExternal){
       return {
         name:'agent_tool_load',label:'Load admitted tools',
         description:'Load the exact input schemas for tools you intend to call. This activates them for the next request and includes available usage and output details. Use an active tool directly. Set replace:true to replace the on-demand selection while retaining resident tools.',
@@ -469,10 +470,11 @@ export function createThinToolView(admitted, residents, loadRuntimeGuide=()=>{},
           replace:{type:'boolean'}},
           required:['names'],additionalProperties:false},
         async execute(callId,args,signal){
-          const local=[],additional=[],residents=[];
+          const local=[],additional=[],alreadyStable=[];
           for(const name of args.names){
-            if(contracts.has(name)){
-              if(stable.has(name))residents.push(name);
+            if(ownsExternal?.(name))additional.push(name);
+            else if(contracts.has(name)){
+              if(stable.has(name))alreadyStable.push(name);
               else local.push(name);
             }else additional.push(name);
           }
@@ -484,11 +486,12 @@ export function createThinToolView(admitted, residents, loadRuntimeGuide=()=>{},
           if(result?.isError)return result;
           signal?.throwIfAborted();
           const newlyLoaded=local.filter(name=>!loaded.has(name));
-          const alreadyActive=[...residents,...local.filter(name=>loaded.has(name))];
+          const alreadyActive=[...local.filter(name=>loaded.has(name)),...alreadyStable];
           loaded.clear();
           for(const name of next)loaded.add(name);
           return {...result,content:[...(result?.content??[]),
-            ...(residents.length||local.length||!result?[text({loaded:local,newly_loaded:newlyLoaded,already_active:alreadyActive})]:[])]};
+            ...(local.length||alreadyStable.length||!result?[text({loaded:local,newly_loaded:newlyLoaded,already_active:alreadyActive,
+              ...(alreadyStable.length&&!additional.length&&!local.length?{activation:'already_active',guidance:'Requested tools are already active. Call them directly now.'}:{})})]:[])]};
         },
       };
     },
@@ -564,7 +567,8 @@ export function applicationToolOptions(config, nativeTools, research=()=>undefin
   if(discovery)externalTools.push(...discovery.guardedTools,
     ...discovery.tools.filter(tool=>!config.thinToolView||tool.name!=='agent_tool_load'));
   if(config.thinToolView)externalTools.push(config.thinToolView.loader(
-    discovery?.tools.find(tool=>tool.name==='agent_tool_load')));
+    discovery?.tools.find(tool=>tool.name==='agent_tool_load'),
+    discovery?.ownsTool));
   const dispatcher=applicationToolDispatcher(config,compositionPolicy.concurrency,{observe:(receipt,name)=>{
     const callId=graphBinding?graphChildCallId(graphBinding.action.id,receipt.call_id):receipt.call_id;
     hostEmit({type:'tool_dispatch',tool_name:name,tool_call_id:callId,
@@ -627,7 +631,7 @@ export function applicationToolOptions(config, nativeTools, research=()=>undefin
   discovery?.setLoadedWrapper(wrap);
   const skillTools=config.applicationPolicy.allowed_tools.includes('agent_skill')&&config.taskSkills?.length
     ?[createSkillRecordTool(config.taskSkills,config.contextDiagnosticSources)]:[];
-  const customTools=[...nativeTools,...externalTools,...createMissionTools(config),...(config.debugTools?createMissionTools(config,{channel:config.debugTools}):[]),...createDiagnosisTools(config),...createResourceReferenceTools(config),...createManagedResourceTools(config),...createPresentationTools(config),...skillTools,...(alignmentFor(config)?.tools??[])].map(wrap);
+  const customTools=[...nativeTools,...externalTools,...createMissionTools(config),...(config.debugTools?createMissionTools(config,{channel:config.debugTools}):[]),...createDiagnosisTools(config),...createResourceReferenceTools(config),...createManagedResourceTools(config),...createPresentationTools(config),...skillTools,...(alignmentFor(config)?.tools??[]),...(workspaceMemoryFor(config)?.tools??[])].map(wrap);
   if(config.workRuntime&&!graphBinding){
     const bash=nativeTools.find(tool=>tool.name==='bash');
     if(bash&&config.resourceReferences?.length&&[seriesName,'agent_resource_open','bash']
@@ -2287,12 +2291,17 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
     const steering=createInstructionSteering(session,config,emit);
     const transport=config.workRuntime?workTransport(emit):undefined;
     work=transport?installWorkLoop(session,{request:transport.request,canonicalize:canonical,
+      gatewayTools:config.dataGateway?.catalog?.tools,
+      fileAccess:config.resourceReferences?.length&&config.applicationPolicy.allowed_tools.includes('bash')
+        ?()=>config.deliveryReviewSources??[]:undefined,
+      invoke:config.invokeWorkRead,prepare:config.prepareWorkReads,steering,emit,project:workEvent,
+      gatewayKnowledge:config.gatewayKnowledge??(config.alignment?.prior?{prior:config.alignment.prior,catalog_revision:''}:undefined),
+      activeTools:()=>[...new Set([...(discovery?.activeToolNames()??[]),...(config.thinToolView?.loadedToolNames()??[])])].sort(),
       bindInputs:items=>{config.workInputs=items;},
       bindRechecks:items=>{
         config.workCalculations??=new Map();
         for(const item of items)config.workCalculations.set(item.request,item);
       },
-      invoke:config.invokeWorkRead,prepare:config.prepareWorkReads,steering,emit,project:workEvent,
       options:(available,reconsider,executions,packet)=>{
         config.workOptions=available;
         config.workReconsider=reconsider;

@@ -239,13 +239,20 @@ def checked_card_candidate(value) -> dict:
 
 
 def checked_prior_request(value) -> dict:
-    value = _exact(value, {'schema', 'workspace', 'binding', 'query'})
+    value = _exact(value, {'schema', 'workspace', 'binding', 'query'}, {'catalog_revision', 'source_instance'})
     if value['schema'] != PRIOR_REQUEST_SCHEMA:
         raise ValueError('prior request schema is invalid')
     binding = _exact(value['binding'], {'connection_id', 'instance_id'})
-    return {'workspace': _text(value['workspace'], 'workspace', 256),
-            'binding': {key: _text(binding[key], key, 256) for key in ('connection_id', 'instance_id')},
-            'query': _text(value['query'], 'query', 8192)}
+    result = {'workspace': _text(value['workspace'], 'workspace', 256),
+              'binding': {key: _text(binding[key], key, 256) for key in ('connection_id', 'instance_id')},
+              'query': _text(value['query'], 'query', 8192)}
+    if value.get('catalog_revision') is not None:
+        rev = str(value['catalog_revision']).strip()
+        if rev:
+            result['catalog_revision'] = _text(rev, 'catalog_revision', 128)
+    if 'source_instance' in value:
+        result['source_instance'] = _text(value['source_instance'], 'source_instance', 128)
+    return result
 
 
 def _scope(workspace, binding):
@@ -375,7 +382,7 @@ def _size(value) -> int:
     return len(json.dumps(value, ensure_ascii=False, separators=(',', ':')).encode())
 
 
-def _node_line(doc):
+def _node_line(doc, *, rich=False):
     label = str(doc.get('label') or '')
     identity = doc.get('identity') if isinstance(doc.get('identity'), list) else []
     kind = doc.get('kind')
@@ -385,14 +392,258 @@ def _node_line(doc):
         return f'对象：{label}（{kind_label} · id={code}）'
     if kind == 'metric':
         unit = doc.get('unit')
+        if rich:
+            code = identity[2] if len(identity) > 2 else ''
+            bits = [bit for bit in (f'id={code}' if code else '', unit or '', doc.get('source_table') or '') if bit]
+            return f'指标：{label}（{" · ".join(bits)}）' if bits else f'指标：{label}'
         return f'指标：{label}（{unit}）' if unit else f'指标：{label}'
     if kind == 'object_type':
+        if rich:
+            table = doc.get('source_table') or ''
+            otype = identity[1] if len(identity) > 1 else ''
+            bits = [bit for bit in (otype, f'表={table}' if table else '') if bit]
+            return f'对象域：{label}（{" · ".join(bits)}）' if bits else f'对象域：{label}'
         return f'类型：{label}'
     return f'节点：{label}'
 
 
-def recall_prior(map_nodes, map_edges, cards, query_text, *, prior_bytes=2400, snapshot_bytes=32768) -> dict:
-    """Return advisory prior text and a bounded in-memory snapshot."""
+def _recipe_text(recipe):
+    parts = [recipe.get('title', ''), recipe.get('tool', ''), recipe.get('user_note') or '']
+    for item in recipe.get('entity_anchors', ()):
+        if isinstance(item, dict):
+            parts.extend((item.get('label', ''), item.get('object_id', ''), item.get('object_type', '')))
+    for item in recipe.get('metric_bindings', ()):
+        if isinstance(item, dict):
+            parts.extend((item.get('label', ''), item.get('measurement_id', ''), item.get('source_table', '')))
+    tmpl = recipe.get('parameter_template')
+    if isinstance(tmpl, dict):
+        parts.extend(f'{k} {v}' for k, v in tmpl.items())
+    return ' '.join(str(p) for p in parts if p)
+
+
+def _quirk_text(quirk):
+    parts = [quirk.get('title', ''), quirk.get('summary', ''), quirk.get('target', ''),
+             quirk.get('tool', ''), quirk.get('quirk_type', ''), quirk.get('user_note') or '']
+    return ' '.join(str(p) for p in parts if p)
+
+
+def _recipe_line(recipe):
+    stale = ' [待重验]' if recipe.get('status') == 'needs_revalidation' else ''
+    pinned = ' [置顶]' if recipe.get('pinned') else ''
+    anchors = '、'.join(
+        f"{a.get('label')}({a.get('object_id')})" for a in (recipe.get('entity_anchors') or ())[:3] if isinstance(a, dict)
+    )
+    metrics = '、'.join(
+        f"{m.get('measurement_id')}:{m.get('label')}" for m in (recipe.get('metric_bindings') or ())[:4] if isinstance(m, dict)
+    )
+    tmpl = recipe.get('parameter_template') or {}
+    fields = ('object_ids', 'object_id', 'metric_id', 'data_source_id', 'method')
+    ordered = [k for k in fields if k in tmpl] + [k for k in tmpl if k not in fields]
+    params = ', '.join(f"{k}={tmpl[k]}" for k in ordered[:5])
+    bits = [f"工具={recipe.get('tool')}"]
+    if anchors:
+        bits.append(f"对象={anchors}")
+    if metrics:
+        bits.append(f"指标={metrics}")
+    if params:
+        bits.append(f"参数={params}")
+    note = f"；注：{recipe['user_note']}" if recipe.get('user_note') else ''
+    return f"已验证配方{pinned}{stale}：{recipe.get('title')}（{'；'.join(bits)}；复用 {int(recipe.get('hit_count') or 1)} 次）{note}"
+
+
+def _quirk_line(quirk):
+    stale = ' [待重验]' if quirk.get('status') == 'needs_revalidation' else ''
+    prefix = '避坑' if quirk.get('quirk_type') == 'pitfall' else '数据特征'
+    note = f"；补充：{quirk['user_note']}" if quirk.get('user_note') else ''
+    return f"{prefix}{stale}：{quirk.get('summary')}{note}"
+
+
+def _snapshot_recipe(recipe):
+    keys = ('id', 'title', 'tool', 'entity_anchors', 'metric_bindings', 'parameter_template',
+            'sample_grain', 'hit_count', 'pinned', 'status', 'catalog_revision', 'user_note')
+    return {key: recipe[key] for key in keys if key in recipe}
+
+
+def _snapshot_quirk(quirk):
+    keys = ('id', 'quirk_type', 'target', 'title', 'summary', 'tool', 'details',
+            'observed_count', 'pinned', 'status', 'catalog_revision', 'user_note')
+    return {key: quirk[key] for key in keys if key in quirk}
+
+
+def _safe_prior_text(value, max_len: int) -> str:
+    text = re.sub(r'[\r\n\t\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069<>{}]+', ' ', str(value or ''))
+    text = re.sub(r'\s+', ' ', text).strip()
+    if len(text) > max_len:
+        text = text[: max(1, max_len - 1)].rstrip() + '…'
+    return text
+
+
+def _hit_recipe(recipe: dict) -> dict:
+    anchors = '、'.join(
+        f"{a.get('label')}({a.get('object_id')})"
+        for a in (recipe.get('entity_anchors') or ())[:3]
+        if isinstance(a, dict) and a.get('label')
+    )
+    metrics = '、'.join(
+        f"{m.get('measurement_id')}:{m.get('label')}"
+        for m in (recipe.get('metric_bindings') or ())[:4]
+        if isinstance(m, dict) and (m.get('measurement_id') or m.get('label'))
+    )
+    tmpl = recipe.get('parameter_template') or {}
+    params = ', '.join(f"{k}={v}" for k, v in list(tmpl.items())[:4])
+    bits = [f"工具 {recipe.get('tool')}"] if recipe.get('tool') else []
+    if anchors:
+        bits.append(f"对象 {anchors}")
+    if metrics:
+        bits.append(f"指标 {metrics}")
+    if params:
+        bits.append(f"参数 {params}")
+    title = recipe.get('title') or recipe.get('tool') or '已验证配方'
+    if tmpl.get('metric_id') and tmpl.get('data_source_id'):
+        title = '量测取数配方'
+        objects = tmpl.get('object_ids')
+        ids = '、'.join(str(v) for v in objects[:3]) if isinstance(objects, list) else ''
+        bits = [f"指标 {metrics or tmpl['metric_id']}", f"数据源 {tmpl['data_source_id']}"]
+        if anchors or ids:
+            bits.append(f"对象 {anchors or ids}")
+    item = {
+        'kind': 'recipe',
+        'title': _safe_prior_text(title, 80),
+        'detail': _safe_prior_text(' · '.join(bits) or '已验证查询路径', 180),
+        'status': 'stale' if recipe.get('status') == 'needs_revalidation' else 'active',
+    }
+    hits = int(recipe.get('hit_count') or 1)
+    if hits >= 1:
+        item['hit_count'] = min(hits, 100000)
+    return item
+
+
+def _hit_card(card: dict) -> dict:
+    choices = '；'.join(
+        f"{decision['title']}={'、'.join(decision['choice_labels'])}"
+        for decision in card.get('decisions', ())
+        if isinstance(decision, dict) and decision.get('title')
+    )
+    item = {
+        'kind': 'card',
+        'title': _safe_prior_text(card.get('intent_summary') or '已确认口径', 80),
+        'detail': _safe_prior_text(choices or card.get('note') or '历史口径约定', 180),
+        'status': 'active',
+    }
+    hits = int(card.get('hit_count') or 0)
+    if hits >= 1:
+        item['hit_count'] = min(hits, 100000)
+    return item
+
+
+def _hit_quirk(quirk: dict) -> dict:
+    summary = quirk.get('summary') or quirk.get('title') or '数据特征'
+    note = f" · 补充：{quirk['user_note']}" if quirk.get('user_note') else ''
+    return {
+        'kind': 'quirk',
+        'title': _safe_prior_text(quirk.get('title') or ('避坑提示' if quirk.get('quirk_type') == 'pitfall' else '数据特征'), 80),
+        'detail': _safe_prior_text(f"{summary}{note}", 180),
+        'status': 'stale' if quirk.get('status') == 'needs_revalidation' else 'active',
+    }
+
+
+def _semantic_node_key(doc: dict) -> tuple[str, str]:
+    kind = str(doc.get('kind') or 'node')
+    identity = doc.get('identity') if isinstance(doc.get('identity'), list) else []
+    if kind in {'object', 'metric'} and len(identity) > 2 and identity[2]:
+        return (kind, str(identity[2]))
+    if kind == 'object_type' and len(identity) > 1 and identity[1]:
+        return (kind, str(identity[1]))
+    return (kind, str(doc.get('label') or doc.get('id') or ''))
+
+
+def _merge_duplicate_node(primary: dict, duplicate: dict) -> dict:
+    """Merge complementary metadata (e.g. unit from SG_SYS_MEAS_B + domain table from SG_CON_PWRGRID_B)."""
+    merged = dict(primary)
+    if not merged.get('unit') and duplicate.get('unit'):
+        merged['unit'] = duplicate['unit']
+    p_table = str(merged.get('source_table') or '')
+    d_table = str(duplicate.get('source_table') or '')
+    if d_table and (not p_table or ('SYS_MEAS' in p_table.upper() and 'SYS_MEAS' not in d_table.upper())):
+        merged['source_table'] = d_table
+    if not merged.get('type_label') and duplicate.get('type_label'):
+        merged['type_label'] = duplicate['type_label']
+    return merged
+
+
+def _select_balanced_atlas_nodes(matched: list[dict], *, limit: int = 8) -> list[dict]:
+    """Deduplicate by semantic identity (merging unit/table) and balance objects with metrics."""
+    deduped: list[dict] = []
+    index_by_key: dict[tuple[str, str], int] = {}
+    for doc in matched:
+        key = _semantic_node_key(doc)
+        if key in index_by_key:
+            idx = index_by_key[key]
+            deduped[idx] = _merge_duplicate_node(deduped[idx], doc)
+        else:
+            index_by_key[key] = len(deduped)
+            deduped.append(doc)
+    objects = [doc for doc in deduped if doc.get('kind') == 'object']
+    others = [doc for doc in deduped if doc.get('kind') != 'object']
+    if objects and others:
+        picked_objects = objects[:3]
+        picked_ids = {doc['id'] for doc in picked_objects}
+        rest = [doc for doc in deduped if doc['id'] not in picked_ids]
+        return [*picked_objects, *rest[: max(0, limit - len(picked_objects))]]
+    return deduped[:limit]
+
+
+def _hit_atlas_node(doc: dict) -> dict:
+    label = str(doc.get('label') or '')
+    identity = doc.get('identity') if isinstance(doc.get('identity'), list) else []
+    raw_kind = doc.get('kind')
+    kind = raw_kind if raw_kind in {'object', 'metric', 'object_type'} else 'object'
+    if kind == 'object':
+        kind_label = doc.get('type_label') or (identity[1] if len(identity) > 1 else '')
+        code = identity[2] if len(identity) > 2 else ''
+        bits = [bit for bit in (kind_label, f'id={code}' if code else '') if bit]
+    elif kind == 'metric':
+        code = identity[2] if len(identity) > 2 else ''
+        bits = [bit for bit in (f'id={code}' if code else '', doc.get('unit') or '', doc.get('source_table') or '') if bit]
+    else:
+        otype = identity[1] if len(identity) > 1 else ''
+        table = doc.get('source_table') or ''
+        bits = [bit for bit in (otype, f'表={table}' if table else '') if bit]
+    return {
+        'kind': kind,
+        'title': _safe_prior_text(label, 80),
+        'detail': _safe_prior_text(' · '.join(bits) or kind, 180),
+    }
+
+
+def _hit_atlas_edge(edge: dict, labels: dict) -> dict:
+    src = labels.get(edge.get('source'), '')
+    tgt = labels.get(edge.get('target'), '')
+    rel = str(edge.get('relation') or '')
+    field = f" [{edge['field']}]" if edge.get('field') else ''
+    return {
+        'kind': 'relation',
+        'title': _safe_prior_text(f"{src} → {tgt}", 80),
+        'detail': _safe_prior_text(f"关系：{rel}{field}", 180),
+    }
+
+
+def recall_prior(map_nodes, map_edges, cards, query_text, *, recipes=None, quirks=None,
+                 source_instance: str | None = None,
+                 prior_bytes=2800, snapshot_bytes=49152) -> dict:
+    """Return advisory prior text, structured prior_hits, and a bounded in-memory snapshot."""
+    if source_instance:
+        scoped_nodes = [
+            doc for doc in (map_nodes or ())
+            if isinstance(doc, dict) and isinstance(doc.get('identity'), list)
+            and doc['identity'] and str(doc['identity'][0]) == source_instance
+        ]
+        scoped_ids = {doc['id'] for doc in scoped_nodes if doc.get('id')}
+        map_nodes = scoped_nodes
+        map_edges = [
+            edge for edge in (map_edges or ())
+            if isinstance(edge, dict) and edge.get('source') in scoped_ids and edge.get('target') in scoped_ids
+        ]
     query = _tokens(query_text)
     scored = []
     for doc in map_nodes or ():
@@ -424,45 +675,174 @@ def recall_prior(map_nodes, map_edges, cards, query_text, *, prior_bytes=2400, s
                    and card['card_id'] not in {item['card_id'] for item in matched_cards}]
     snapshot_cards = [*matched_cards, *other_cards][:20]
 
+    # Older templates can have IDs without searchable entity labels. Join only
+    # exact names from this source for ranking. Never promote them to run evidence.
+    named_ids = {n['identity'][2] for n in map_nodes or () if isinstance(n, dict)
+                 and n.get('kind') == 'object' and not n.get('candidate')
+                 and isinstance(n.get('identity'), list) and len(n['identity']) == 3
+                 and isinstance(n['identity'][2], str) and isinstance(n.get('label'), str)
+                 and len(n['label']) >= 2 and n['label'] in query_text}
+    recipe_scored = []
+    for recipe in recipes or ():
+        if not isinstance(recipe, dict) or not recipe.get('id'):
+            continue
+        base = len(query & _tokens(_recipe_text(recipe)))
+        template = recipe.get('parameter_template')
+        if isinstance(template, dict):
+            ids = template.get('object_ids')
+            if isinstance(ids, list) and any(isinstance(i, str) and i in named_ids for i in ids):
+                base += 4
+        if base or recipe.get('pinned'):
+            weight = (base * 1.5) + (2.0 if recipe.get('pinned') else 0.0) + math.log1p(max(0, int(recipe.get('hit_count') or 1)))
+            if recipe.get('status') == 'needs_revalidation':
+                weight *= 0.55
+            recipe_scored.append((weight, recipe))
+    recipe_scored.sort(key=lambda item: (-item[0], str(item[1]['id'])))
+    matched_recipes = [item for _, item in recipe_scored]
+    other_recipes = [r for r in recipes or ()
+                     if isinstance(r, dict) and r.get('id') and r['id'] not in {m['id'] for m in matched_recipes}]
+    snapshot_recipes = [*matched_recipes, *other_recipes][:30]
+
+    matched_recipe_targets = {
+        m.get('measurement_id')
+        for r in matched_recipes[:3]
+        for m in (r.get('metric_bindings') or ())
+        if isinstance(m, dict) and m.get('measurement_id')
+    }
+    matched_recipe_tools = {r.get('tool') for r in matched_recipes[:3] if r.get('tool')}
+
+    quirk_scored = []
+    for quirk in quirks or ():
+        if not isinstance(quirk, dict) or not quirk.get('id'):
+            continue
+        base = len(query & _tokens(_quirk_text(quirk)))
+        linked = (quirk.get('target') in matched_recipe_targets) or (quirk.get('tool') in matched_recipe_tools)
+        if base or linked or quirk.get('pinned'):
+            weight = base + (2.0 if linked else 0.0) + (1.5 if quirk.get('pinned') else 0.0)
+            if quirk.get('status') == 'needs_revalidation':
+                weight *= 0.6
+            quirk_scored.append((weight, quirk))
+    quirk_scored.sort(key=lambda item: (-item[0], str(item[1]['id'])))
+    matched_quirks = [item for _, item in quirk_scored]
+    other_quirks = [q for q in quirks or ()
+                    if isinstance(q, dict) and q.get('id') and q['id'] not in {m['id'] for m in matched_quirks}]
+    snapshot_quirks = [*matched_quirks, *other_quirks][:30]
+
     labels = {doc['id']: str(doc.get('label')) for doc in snapshot_nodes}
     snapshot_edges = [edge for edge in map_edges or ()
                       if isinstance(edge, dict) and edge.get('source') in labels and edge.get('target') in labels][:400]
 
-    lines = []
-    used_cards = matched_cards[:3]
-    for card in used_cards:
+    layered = recipes is not None or quirks is not None
+    # Track (line_text, bucket, hit_payload, card_id_or_None) so deduplication
+    # and prior_bytes truncation keep prior_text and prior_hits 100% consistent.
+    seen_lines: set[str] = set()
+    dynamic_entries: list[tuple[str, str, dict, str | None]] = []
+    for card in matched_cards[:3]:
         choices = '；'.join(f"{decision['title']}={'、'.join(decision['choice_labels'])}"
                             for decision in card.get('decisions', ()))
-        lines.append(f"口径卡：{card.get('intent_summary')}；选择：{choices}")
-    top_nodes = matched[:8]
-    lines.extend(_node_line(doc) for doc in top_nodes)
+        line = f"口径卡：{card.get('intent_summary')}；选择：{choices}"
+        if line not in seen_lines:
+            seen_lines.add(line)
+            dynamic_entries.append((line, 'experience', _hit_card(card), card['card_id']))
+    for recipe in matched_recipes[:3]:
+        line = _recipe_line(recipe)
+        if line not in seen_lines:
+            seen_lines.add(line)
+            dynamic_entries.append((line, 'experience', _hit_recipe(recipe), None))
+    for quirk in matched_quirks[:4]:
+        line = _quirk_line(quirk)
+        if line not in seen_lines:
+            seen_lines.add(line)
+            dynamic_entries.append((line, 'experience', _hit_quirk(quirk), None))
+
+    atlas_entries: list[tuple[str, str, dict, str | None]] = []
+    top_nodes: list[dict] = []
+    for doc in _select_balanced_atlas_nodes(matched, limit=8):
+        line = _node_line(doc, rich=layered)
+        if line in seen_lines:
+            continue
+        seen_lines.add(line)
+        top_nodes.append(doc)
+        atlas_entries.append((line, 'atlas', _hit_atlas_node(doc), None))
     top_ids = {doc['id'] for doc in top_nodes}
+    edge_count = 0
     for edge in snapshot_edges:
-        if len([line for line in lines if line.startswith('关系：')]) >= 6:
+        if edge_count >= 6:
             break
         if edge.get('source') in top_ids and edge.get('target') in top_ids and edge.get('relation'):
-            lines.append(f"关系：{labels[edge['source']]} —{edge['relation']}→ {labels[edge['target']]}")
-    prior_lines, used = [], 0
-    for line in lines:
+            field = f" [{edge['field']}]" if layered and edge.get('field') else ''
+            line = f"关系：{labels[edge['source']]} —{edge['relation']}{field}→ {labels[edge['target']]}"
+            if line in seen_lines:
+                continue
+            seen_lines.add(line)
+            edge_count += 1
+            atlas_entries.append((line, 'atlas', _hit_atlas_edge(edge, labels), None))
+
+    planned: list[tuple[str, str | None, dict | None, str | None]] = []
+    if layered:
+        if dynamic_entries:
+            planned.append(('【本空间已验证经验】', None, None, None))
+            planned.extend(dynamic_entries)
+        if atlas_entries:
+            planned.append(('【国调 Atlas 目录底座】', None, None, None))
+            planned.extend(atlas_entries)
+    else:
+        planned.extend(dynamic_entries)
+        planned.extend(atlas_entries)
+
+    prior_lines: list[str] = []
+    shown_card_ids: list[str] = []
+    exp_hits: list[dict] = []
+    atlas_hits: list[dict] = []
+    used = 0
+    for line, bucket, hit_item, card_id in planned:
         cost = len(line.encode()) + 1
         if used + cost > prior_bytes:
             break
         prior_lines.append(line)
         used += cost
+        if card_id:
+            shown_card_ids.append(card_id)
+        if bucket == 'experience' and hit_item is not None and len(exp_hits) < 6:
+            exp_hits.append(hit_item)
+        elif bucket == 'atlas' and hit_item is not None and len(atlas_hits) < 8:
+            atlas_hits.append(hit_item)
+    while prior_lines and prior_lines[-1].startswith('【') and prior_lines[-1].endswith('】'):
+        prior_lines.pop()
+
+    prior_hits = {
+        'counts': {
+            'recipes': sum(1 for item in exp_hits if item['kind'] == 'recipe'),
+            'cards': sum(1 for item in exp_hits if item['kind'] == 'card'),
+            'quirks': sum(1 for item in exp_hits if item['kind'] == 'quirk'),
+            'atlas': len(atlas_hits),
+        },
+        'experience': exp_hits,
+        'atlas': atlas_hits,
+    }
 
     snapshot = {'nodes': [_snapshot_node(doc) for doc in snapshot_nodes],
                 'edges': [{key: edge[key] for key in ('source', 'target', 'kind', 'relation', 'field') if key in edge}
                           for edge in snapshot_edges],
-                'cards': [_snapshot_card(card) for card in snapshot_cards]}
-    while _size(snapshot) > snapshot_bytes and (snapshot['nodes'] or snapshot['cards']):
+                'cards': [_snapshot_card(card) for card in snapshot_cards],
+                'recipes': [_snapshot_recipe(r) for r in snapshot_recipes],
+                'quirks': [_snapshot_quirk(q) for q in snapshot_quirks]}
+    while _size(snapshot) > snapshot_bytes and (snapshot['nodes'] or snapshot['cards'] or snapshot['recipes'] or snapshot['quirks']):
         if len(snapshot['nodes']) > 20:
             del snapshot['nodes'][-max(1, len(snapshot['nodes']) // 5):]
+        elif len(snapshot['quirks']) > 6:
+            snapshot['quirks'].pop()
+        elif len(snapshot['recipes']) > 6:
+            snapshot['recipes'].pop()
         elif snapshot['cards']:
             snapshot['cards'].pop()
+        elif snapshot['quirks']:
+            snapshot['quirks'].pop()
+        elif snapshot['recipes']:
+            snapshot['recipes'].pop()
         else:
             snapshot['nodes'].pop()
         kept = {node['id'] for node in snapshot['nodes']}
         snapshot['edges'] = [edge for edge in snapshot['edges'] if edge['source'] in kept and edge['target'] in kept]
-    shown_cards = sum(1 for line in prior_lines if line.startswith('口径卡：'))
     return {'prior_text': '\n'.join(prior_lines), 'snapshot': snapshot,
-            'card_ids': [card['card_id'] for card in used_cards[:shown_cards]]}
+            'card_ids': shown_card_ids, 'prior_hits': prior_hits}

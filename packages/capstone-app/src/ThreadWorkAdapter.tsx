@@ -120,11 +120,11 @@ export function orderResourceViews({
 }): WorkspaceProductView[] {
   if (supportsProductIndex) {
     return [
+      { id: 'products', label: '制品', content: productsPanel, description: '任务交付与指令制品。' },
       ...taskViews,
       ...contextViews,
       ...taskDiagramViews,
       ...(formalModelPanel ? [{ id: 'model', label: '电气拓扑', content: formalModelPanel, description: '注册计算模型的母线与支路；来源和修订保持实际绑定。' }] : []),
-      { id: 'products', label: '成果', content: productsPanel, description: '任务交付与指令产物。' },
       ...(artifactsView ? [artifactsView] : []),
       ...(sourceTopologyView ? [sourceTopologyView] : []),
       ...(debugView ? [debugView] : []),
@@ -300,7 +300,7 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
   const [storedResourceView,setResourceView]=useSessionViewState('resource.view',client.supportsProductIndex?'products':'process-products')
   const resourceView = storedResourceView === 'task-context'
     ? 'instruction-context'
-    : (client.supportsProductIndex && (storedResourceView === 'process-products' || storedResourceView === 'deliveries') ? 'products' : storedResourceView)
+    : (storedResourceView === 'gateway-map' || (client.supportsProductIndex && (storedResourceView === 'process-products' || storedResourceView === 'deliveries')) ? 'products' : storedResourceView)
   const [debugThread,setDebugThread]=useState('')
   const [allowDebugExport,setAllowDebugExport]=useState(false)
   const [allowDebugSessionExport,setAllowDebugSessionExport]=useState(false)
@@ -658,7 +658,7 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
       if (!mounted.current) return
       if (receipt.status === 'rejected') {
         if (receipt.rejection === 'revision_conflict' || receipt.rejection === 'task_state_revision_conflict') await store.refreshWorkSnapshot().catch(() => undefined)
-        throw new CommandRejectedError(receipt.rejection === 'product_context_unavailable' ? '引用的成果暂时无法加入本轮资料。指令未执行，请检查引用后重试。' : commandRejectionCopy(receipt.rejection))
+        throw new CommandRejectedError(receipt.rejection === 'product_context_unavailable' ? '引用的制品暂时无法加入本轮资料。指令未执行，请检查引用后重试。' : commandRejectionCopy(receipt.rejection))
       }
       if (receipt.status !== 'accepted') throw new Error('操作结果待确认，请重试原请求。')
       if(command.kind==='queue_instruction'){
@@ -1305,6 +1305,20 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
     if(!trimmed)return
     setInjectedDraft({text:trimmed,nonce:++draftNonceRef.current})
   },[])
+  const reviseProductWithAgent=useCallback((entry:ProductEntry,hint?:string)=>{
+    const fileName=(typeof entry.source.file_name==='string'&&entry.source.file_name)||entry.title
+    if(entry.capabilities.select){
+      setRequestedReference({selection:{ref:entry.ref,purpose:'historical-context'},nonce:Date.now()})
+    }else if(entry.capabilities.select_excerpt){
+      setRequestedReference({selection:{ref:entry.ref,purpose:'historical-context',excerpt:{max_bytes:applicationCapacity('product_excerpt_bytes')}},nonce:Date.now()})
+    }
+    const versionSuffix=entry.ref.revision?` (v${entry.ref.revision})`:''
+    const targetPart=hint?`的${hint}`:''
+    setInjectedDraft({
+      text:`请基于制品《${fileName}${versionSuffix}》${targetPart}进行修订：`,
+      nonce:++draftNonceRef.current,
+    })
+  },[])
   const artifactsView = artifactsEnabled ? {
     id: 'artifacts',
     label: '制品工坊',
@@ -1346,9 +1360,7 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
     }}
     onReference={(entry,excerpt,local,row)=>setRequestedReference({selection:{ref:entry.ref,purpose:'historical-context',...(excerpt?{excerpt}:{}),...(local?{local_selection:local}:{}),...(row?{row_selection:row}:{})},nonce:Date.now()})}
     onAdopt={file=>{markManualView();setSelectedDeliveryFile(file);setResourceView('deliveries');setProductsOpen(true)}} onPublishedDelivery={()=>{notifyWorkspace('capstone-session-renamed')}} onLocate={attemptId=>void locateInstruction(attemptId)} onBrowse={entry=>{if(entry.ref.attempt_id!==latestInstructionAttempt)markManualView();else setRequestedProduct(undefined)}} onInspect={setInspectedProductAttempt}
-    onOpenInArtifacts={artifactsEnabled ? entry => { void openProductInArtifacts(entry) } : undefined}
-    openingInArtifacts={convertingProduct}
-    artifactOpenError={artifactConvertError}
+    onAgentRevise={reviseProductWithAgent}
     fallback={<><details open={requestedProduct?.origin==='native_file'}><summary>指令文件</summary>{filesPanel}</details><details><summary>任务交付</summary><TaskDeliveriesWorkspace client={client} threadId={currentId} revision={terminalRevision}/></details><details><summary>过程记录</summary>{processPanel}</details></>}/>
   const materials=inputCatalog?.materials||[]
   const remainingMaterialBytes=Math.max(0,applicationCapacity('inline_material_bytes')-materials.reduce((sum,item)=>sum+(item.size_bytes||0),0))
@@ -1451,7 +1463,7 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
   debugOperatorUrl.searchParams.set('thread', currentId)
   debugOperatorUrl.searchParams.set('operator', '1')
   const taskViews=taskPlan?[{id:'task-plan',label:'任务计划',content:taskPlan,description:'目标、执行步骤、完成条件与核验结果。'}]:[]
-  const debugView=debugThread===currentId?{id:'debug',label:'Debug',description:'查看和下载本会话的调试记录。',
+  const debugView=(debugThread===currentId && (Boolean(debugActivity) || resourceView==='debug'))?{id:'debug',label:'Debug',description:'查看和下载本会话的调试记录。',
     content:<DebugWorkspace key={currentId} threadId={currentId} attempts={[...new Set([...(latestInstructionAttempt?[latestInstructionAttempt]:[]),...nativeAttemptIds])]}
       attemptLabel={id=>{
         const entry=sessionEvents.find(e=>e.attemptId===id&&e.eventType==='command_accepted')
@@ -1562,7 +1574,6 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
     recovery||viewingLegacy||pendingMessage||missionPending?undefined:draftFromGatewayMap,
     currentAttempt?.attemptId===scope.attemptId?currentAttempt.phase:undefined):null)
   const contextViews=contextPanel?[
-    {id:'gateway-map',label:'数据导图',description:'查看当前网关在各会话中发现的目录关系。',content:productsOpen&&resourceView==='gateway-map'?<GatewayMap thread={currentId} transport={transport} gateway={selectedGateway?.instance_name} gatewayInfo={selectedGateway ? {instanceName:selectedGateway.instance_name,instanceId:selectedGateway.instance_id,dataSourceLabel:selectedGateway.data_source_label,environmentLabel:selectedGateway.environment_label,available:selectedGateway.available,endpoint:selectedGateway.endpoint} : undefined} sessionTitles={sessionTitles} onOpenSession={openGatewayMapSession} onDraftPrompt={draftFromGatewayMap}/>:null},
     {id:'instruction-context',label:'上下文',content:<ContextWorkbench lens={contextLens} onLensChange={setContextLens} catalog={inputCatalog} draft={observedInputDraft} onDraftChange={nativeChat?applyContextDraftChange:undefined} onRemoveMaterial={nativeChat?async id=>{const result=await client.removeThreadMaterial(currentId,id) as {removed?:string};if(result?.removed!==id)throw new Error('资料尚未移除。');setCatalogReload(value=>value+1)}:undefined} onOpenProductRef={ref=>{markManualView();setRequestedProduct({ref,nonce:Date.now()});setResourceView('products');setProductsOpen(true)}} composerDisabled={viewingLegacy||busy||active||!!pending||!!missionPending||uploadBusy} alignmentCards={nativeChat&&!viewingLegacy&&inputCatalog?.alignment_mode?.enabled?{enabled:true,list:async()=>(await transport.listAlignmentCards(currentId)).cards,remove:async cardId=>{await transport.deleteAlignmentCard(currentId,cardId)}}:undefined} taskContext={taskContextPanel} modelContext={contextPanel}/>,description:'查看任务组装输入与模型请求上下文。'},
   ]:[]
   return <WorkProgressAvailable.Provider value={Boolean(selectedWork&&!recovery&&!viewingLegacy&&!readOnlyViewer&&(!active||concurrentSend))}>
@@ -1589,11 +1600,11 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
       sourceTopologyView: resourceView==='source-topology'?{id:'source-topology',label:'电网图',content:resourceView==='source-topology'&&productsOpen?(requestedSourceView?.schema==='capstone-grid-source-view-request/1'?<><button type="button" onClick={browseElectricalModels}>浏览电网模型目录</button><GridSourceWorkspace key={requestedSourceView.scope_id} transport={transport} onQuestion={prepareSourceQuestion} onDraftQuestion={draftFromGatewayMap} requestedView={requestedSourceView} requestNonce={instructionView.requestNonce} onManualNavigate={markManualView}/></>:<ElectricalModelWorkspace storageKey={`${namespace}.${currentId}.electrical-view`} transport={transport} requestedView={requestedSourceView} requestNonce={instructionView.requestNonce} onManualNavigate={markManualView}/>):null,description:'源拓扑、显示分组与来源质量。'}:null,
       nativeFilesView: {id:'native-files',label:'指令文件',content:<NativeArtifactsWorkspace client={client} threadId={currentId} attemptIds={instructionProductScope?[instructionProductScope.attemptId]:nativeAttemptIds} instructionScope={instructionProductScope} onClearInstructionScope={()=>{markManualView();setInstructionProductScope(undefined);setRequestedArtifact(undefined)}} revision={terminalRevision} requestedArtifact={requestedArtifact} attemptLabels={attemptLabels} onAdopt={file=>{markManualView();setSelectedDeliveryFile(file);setResourceView('deliveries');setProductsOpen(true)}}/>,description:'本轮执行生成并保存的真实文件。'},
       deliveriesView: {id:'deliveries',label:'任务交付',content:<TaskDeliveriesWorkspace client={client} threadId={currentId} revision={terminalRevision} requestedArtifact={selectedDeliveryFile} onPublished={()=>{setResourceView('deliveries');notifyWorkspace('capstone-session-renamed')}}/>,description:'按用户提出的交付要求组织和修订。'},
-      artifactsView,
+      artifactsView: resourceView === 'artifacts' ? artifactsView : null,
       debugView,
     })}
     selectedResourceView={resourceView} onResourceViewChange={selectResourceView}
-    resourceLabel={resourceView==='gateway-map'?'数据导图':resourceView==='instruction-context'?'上下文':resourceView==='task-plan'?'任务计划':resourceView==='task-diagram'?'电网图':resourceView==='model'?'电气拓扑':resourceView==='source-topology'?'电网图':resourceView==='products'?'成果':resourceView==='artifacts'?'制品工坊':resourceView==='native-files'?'指令文件':resourceView==='deliveries'?'任务交付':'过程制品'} resourcePanelOpen={productsOpen} onResourcePanelOpenChange={setResourcePanelOpen}
+    resourceLabel={resourceView==='instruction-context'?'上下文':resourceView==='task-plan'?'任务计划':resourceView==='task-diagram'?'电网图':resourceView==='model'?'电气拓扑':resourceView==='source-topology'?'电网图':resourceView==='products'?'制品':resourceView==='artifacts'?'制品工坊':resourceView==='native-files'?'指令文件':resourceView==='deliveries'?'任务交付':resourceView==='debug'?'Debug':'过程制品'} resourcePanelOpen={productsOpen} onResourcePanelOpenChange={setResourcePanelOpen}
     sidebar={<nav className="thread-session-navigation" aria-label="任务与会话">
       {currentId==='new'&&!recoveryOnly&&!nativeChat?<button type="button" className="thread-session-new" disabled={busy} onClick={()=>void create()}><Plus aria-hidden="true" size={16}/>新建任务会话</button>:<SessionNewPopover onCreated={navigateSession} />}
       {snapshot&&(!nativeChat||!!legacyWorks?.length)&&<h2>{nativeChat?'历史保存记录':'当前会话'}</h2>}
@@ -1624,7 +1635,7 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
         detail={takeover.answer?<p style={{margin:0}}>{takeover.answer}{takeover.answerTruncated?'…':''}</p>:undefined}
         actions={<button type="button" className="thread-control-button" onClick={()=>navigateSession(takeover.source.thread_id)}>查看原执行</button>}
       />}
-      {inspectedProductAttempt&&<AnswerDetailSheet title="执行详情" answerLabel="所选成果的来源指令" onClose={()=>setInspectedProductAttempt(undefined)}><AttemptRecordPanel attemptId={inspectedProductAttempt} read={(id,after)=>client.attemptRecords(currentId,id,after)}/></AnswerDetailSheet>}
+      {inspectedProductAttempt&&<AnswerDetailSheet title="执行详情" answerLabel="所选制品的来源指令" onClose={()=>setInspectedProductAttempt(undefined)}><AttemptRecordPanel attemptId={inspectedProductAttempt} read={(id,after)=>client.attemptRecords(currentId,id,after)}/></AnswerDetailSheet>}
       {recovery && <WorkspaceStatusBanner
         tone="warning"
         summary="此会话使用旧版任务协议，可查看历史、保留草稿、确认原请求及停止已有执行；当前入口尚不能继续发送。可新建会话继续工作。"
@@ -1717,7 +1728,7 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
         {percent !== undefined && <span>{percent}%</span>}
       </button>}
       composerStatus={<>
-        {readOnlyViewer&&<p className="thread-composer-notice" role="status">当前工作空间为只读权限（viewer），可浏览历史会话与成果，但不可发送新指令或上传资料。</p>}
+        {readOnlyViewer&&<p className="thread-composer-notice" role="status">当前工作空间为只读权限（viewer），可浏览历史会话与制品，但不可发送新指令或上传资料。</p>}
         {viewingLegacy&&<p className="thread-composer-notice" role="status">正在查看历史保存记录。</p>}
         {locatingInstruction&&<p className="thread-composer-notice" role="status">正在定位原指令…</p>}
         {notice&&<p className="thread-composer-notice" role="status">{notice === '停止请求已接收，正在等待实际执行停止。' && selectedWork?.status === 'cancelled' ? '任务已停止。' : notice}</p>}
@@ -1742,7 +1753,7 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
       cancelDisabled={busy || projection.connection !== 'live' || (!!pending && pending.kind !== 'cancel_work') || (selectedWork?.cancelRequested === true && pending?.kind !== 'cancel_work')}
       activity={projectAssistantActivity(conversation.events)}
       runtimeStatus={nativeChat?undefined:<span>目标与资料保存在当前任务中。保存不会自动启动执行。</span>}
-      emptyState={<div className="capstone-chat-empty"><strong>{snapshot?.sessionType==='enterprise-research'?'从资料或研究问题开始':snapshot?.sessionType==='general-chat'?'有什么想聊的？':'有什么工作需要完成？'}</strong><p>{snapshot?.sessionType==='enterprise-research'?'上传资料，提出你关心的问题；可以边分析边明确需要的报告、图表或其他成果。':snapshot?.sessionType==='general-chat'?'直接提问、讨论想法，或接着追问。':'描述目标、已有资料与期望交付。'}</p></div>}
+      emptyState={<div className="capstone-chat-empty"><strong>{snapshot?.sessionType==='enterprise-research'?'从资料或研究问题开始':snapshot?.sessionType==='general-chat'?'有什么想聊的？':'有什么工作需要完成？'}</strong><p>{snapshot?.sessionType==='enterprise-research'?'上传资料，提出你关心的问题；可以边分析边明确需要的报告、图表或其他制品。':snapshot?.sessionType==='general-chat'?'直接提问、讨论想法，或接着追问。':'描述目标、已有资料与期望交付。'}</p></div>}
       onSend={(_, text,submission) => send(text,submission)} onCancel={cancel} canRerunCompleted={false}
       activeAlignmentCheckpoint={nativeChat&&!viewingLegacy&&!readOnlyViewer?activeAlignmentCheckpoint:undefined}
       alignmentCheckpointRespond={nativeChat&&!viewingLegacy&&!readOnlyViewer?respondToAlignmentCheckpoint:undefined}

@@ -84,6 +84,7 @@
 - PR #789 交付复用回执和异常优先级。已验证重复命名、真实后继、新失败及不同授权接手。
 - PR #790 交付工作区访问限制与诊断分离。原生执行器保留原始回执和诊断额度。九项视图检查、37 项诊断检查与执行器聚焦检查通过。
 - `docs/work-control-verification` → dev。shared-agent 汇总[八项验收和实测范围](../../reviews/2026-12-18-work-runtime.md)。合入后关闭控制分支。
+- `fix/work-wake-activation-limits-20261219` 交付能力激活独立唤醒视图（`reason: "capability"` 与 `work_view.activation`）及依据解除历史限制（已回答问题的旧限制自动清除与 `findings[].resolves` 校验）。内核 176 项、原生 SDK 322 项、`tool-discovery` 47 项、类型检查及 720 条交错复查通过。
 
 ### 2026-12-19 状态驱动执行的验收范围
 

@@ -1,0 +1,528 @@
+/* ==================== COMPACT STATIC RAIL HEADER DIET ==================== */
+/* Reclaim ~130px above the scrollable session zones while keeping RailBrandHead untouched. */
+
+.workspace-navigation .workspace-rail-workspace {
+  margin: 0;
+  padding: 0;
+}
+
+.workspace-navigation .thread-session-navigation > .thread-session-new {
+  min-height: 32px;
+  height: 32px;
+  padding: 0 10px;
+  margin-bottom: 6px;
+  gap: 6px;
+  font-size: 12.5px;
+}
+
+.workspace-navigation .nav-search-shell {
+  padding: 0 0 4px;
+  gap: 5px;
+}
+
+/* ==================== S1 UNIFIED 3-ZONE RAIL HEADERS ==================== */
+.rail-zone {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.11);
+}
+
+.rail-zone--knowledge {
+  margin-top: 4px;
+  padding-top: 0;
+  border-top: 0;
+  --rail-zone-accent: #5cd4b8;
+}
+
+.rail-zone--topics {
+  --rail-zone-accent: #f0b95b;
+  --rail-zone-pill-bg: rgba(240, 185, 91, 0.16);
+  --rail-zone-pill-fg: #f8d48c;
+}
+
+.rail-zone--ephemeral {
+  --rail-zone-accent: #7cb3d4;
+  --rail-zone-pill-bg: rgba(124, 179, 212, 0.16);
+  --rail-zone-pill-fg: #a9d2eb;
+}
+
+.rail-zone-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 4px;
+  padding: 0;
+  min-height: 24px;
+}
+
+.thread-session-navigation .session-navigation-scroll h2.rail-zone-heading-wrap,
+.rail-zone-heading-wrap {
+  margin: 0;
+  padding: 0;
+  letter-spacing: normal;
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+}
+
+.thread-session-navigation button.rail-zone-title-btn,
+button.rail-zone-title-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  min-height: 24px;
+  height: 24px;
+  padding: 0 2px;
+  margin: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #edf5f7;
+  font: 650 12px/1 var(--sg-font-sans, system-ui);
+  letter-spacing: 0.02em;
+  cursor: pointer;
+}
+
+.thread-session-navigation button.rail-zone-title-btn:hover,
+button.rail-zone-title-btn:hover {
+  background: rgba(255, 255, 255, 0.05);
+  color: #ffffff;
+}
+
+.rail-zone-bar {
+  width: 3px;
+  height: 12px;
+  border-radius: 2px;
+  background: var(--rail-zone-accent, #6ad7c3);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--rail-zone-accent, #6ad7c3) 45%, transparent);
+  flex: none;
+}
+
+.rail-zone-count {
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  padding: 1.5px 6px;
+  border-radius: 999px;
+  background: var(--rail-zone-pill-bg, rgba(255, 255, 255, 0.1));
+  color: var(--rail-zone-pill-fg, #d7e4e8);
+  line-height: 1.15;
+  flex: none;
+}
+
+.rail-zone-chevron {
+  margin-left: auto;
+  color: #7e9aa6;
+  font-size: 10px;
+  flex: none;
+}
+
+.thread-session-navigation button.rail-zone-action,
+button.rail-zone-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-height: 22px;
+  height: 22px;
+  border: 0;
+  background: transparent;
+  color: #8da8b5;
+  font: 500 11px/1 var(--sg-font-sans, system-ui);
+  padding: 0 6px;
+  border-radius: 5px;
+  cursor: pointer;
+  flex: none;
+}
+
+.thread-session-navigation button.rail-zone-action:hover,
+button.rail-zone-action:hover {
+  background: var(--sg-rail-hover, #182c37);
+  color: #ffffff;
+}
+
+/* ==================== ZONE 1: SINGLE COMPACT DATA KNOWLEDGE STRIP ==================== */
+.gks-body {
+  position: relative;
+}
+
+.gks-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 7px 6px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(106, 215, 195, 0.24);
+  border-left: 3px solid #5cd4b8;
+  background: linear-gradient(135deg, rgba(31, 107, 84, 0.20) 0%, rgba(21, 39, 49, 0.90) 100%);
+  transition: border-color 130ms ease, background 130ms ease;
+}
+
+.gks-strip:hover {
+  border-color: rgba(106, 215, 195, 0.48);
+  border-left-color: #6ad7c3;
+  background: linear-gradient(135deg, rgba(31, 107, 84, 0.30) 0%, rgba(24, 44, 55, 0.96) 100%);
+}
+
+.gks-strip.is-open {
+  border-color: var(--sg-brand-pulse, #6ad7c3);
+  box-shadow: 0 0 0 1px rgba(106, 215, 195, 0.22);
+}
+
+.thread-session-navigation button.gks-strip-main,
+button.gks-strip-main {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  white-space: normal;
+  cursor: pointer;
+}
+
+.thread-session-navigation button.gks-strip-main:hover,
+button.gks-strip-main:hover {
+  background: transparent;
+}
+
+.gks-strip-top {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  min-width: 0;
+}
+
+.gks-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+  background: #6d818b;
+}
+
+.gks-dot.is-connected {
+  background: #3ad49f;
+  box-shadow: 0 0 6px rgba(58, 212, 159, 0.65);
+}
+
+.gks-strip-kicker {
+  font-size: 11.5px;
+  font-weight: 650;
+  color: #8cebd4;
+  flex: none;
+}
+
+.gks-strip-sep {
+  color: #607c88;
+  font-size: 11px;
+  flex: none;
+}
+
+.gks-card-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--sg-rail-ink-strong, #f3f7f5);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gks-card-lock {
+  color: #f0b95b;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+}
+
+.gks-card-arrow {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--sg-brand-pulse, #6ad7c3);
+  flex: none;
+}
+
+.gks-card-stats {
+  width: 100%;
+  padding-left: 11px;
+  font-size: 10.5px;
+  line-height: 1.25;
+  color: #96b2bd;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.thread-session-navigation button.gks-switch-btn,
+button.gks-switch-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(16, 30, 38, 0.72);
+  color: #c2dce6;
+  font: 500 10.5px/1 var(--sg-font-sans, system-ui);
+  cursor: pointer;
+  flex: none;
+}
+
+.thread-session-navigation button.gks-switch-btn:hover,
+button.gks-switch-btn:hover {
+  background: var(--sg-accent, #1f6b54);
+  border-color: var(--sg-brand-pulse, #6ad7c3);
+  color: #ffffff;
+}
+
+.gks-popover {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 5px);
+  z-index: 40;
+  background: #14252f;
+  border: 1px solid rgba(106, 215, 195, 0.4);
+  border-radius: 10px;
+  padding: 8px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.5);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.gks-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: #8fa6b1;
+  padding: 2px 3px 5px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.thread-session-navigation button.gks-pop-refresh,
+button.gks-pop-refresh {
+  min-height: 22px;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  background: transparent;
+  color: #9ab5c0;
+  cursor: pointer;
+  padding: 0;
+  display: grid;
+  place-items: center;
+}
+
+.gks-pop-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.gks-pop-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 6px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.gks-pop-item.is-selected {
+  background: rgba(31, 107, 84, 0.28);
+  border-color: rgba(106, 215, 195, 0.45);
+}
+
+.thread-session-navigation button.gks-pop-pick,
+button.gks-pop-pick {
+  flex: 1;
+  min-width: 0;
+  min-height: 24px;
+  border: 0;
+  background: transparent;
+  color: #f3f7f5;
+  font: 600 12px/1.2 var(--sg-font-sans, system-ui);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  text-align: left;
+  padding: 2px 0;
+}
+
+.gks-pop-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gks-pop-ops {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+}
+
+.thread-session-navigation button.gks-pop-mini,
+button.gks-pop-mini {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-height: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(16, 30, 38, 0.72);
+  color: #b7d2dc;
+  font: 500 10px/1 var(--sg-font-sans, system-ui);
+  cursor: pointer;
+}
+
+.thread-session-navigation button.gks-pop-mini:hover,
+.thread-session-navigation button.gks-pop-mini.is-active,
+button.gks-pop-mini:hover,
+button.gks-pop-mini.is-active {
+  background: var(--sg-accent, #1f6b54);
+  border-color: var(--sg-brand-pulse, #6ad7c3);
+  color: #ffffff;
+}
+
+.gks-filter-banner {
+  margin-top: 5px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: rgba(106, 215, 195, 0.12);
+  border: 1px solid rgba(106, 215, 195, 0.28);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: #bdeee3;
+}
+
+.thread-session-navigation .gks-filter-banner button,
+.gks-filter-banner button {
+  min-height: 20px;
+  border: 0;
+  background: transparent;
+  color: #6ad7c3;
+  font: inherit;
+  cursor: pointer;
+  padding: 0 4px;
+}
+
+/* ==================== SUBORDINATE TIME BUCKETS ==================== */
+.session-time-bucket {
+  margin-top: 3px;
+}
+
+.session-time-bucket:first-child {
+  margin-top: 0;
+}
+
+.thread-session-navigation button.session-time-bucket-head,
+button.session-time-bucket-head {
+  width: 100%;
+  min-height: 22px;
+  height: 22px;
+  border: 0;
+  background: transparent;
+  color: #6f8996;
+  font: 500 10.5px/1 var(--sg-font-sans, system-ui);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 4px 0 6px;
+  cursor: pointer;
+}
+
+.thread-session-navigation button.session-time-bucket-head:hover,
+button.session-time-bucket-head:hover {
+  background: transparent;
+  color: #b4cbd6;
+}
+
+.session-time-bucket-line {
+  flex: 1;
+  height: 0;
+  border-top: 1px dashed rgba(255, 255, 255, 0.09);
+}
+
+.session-topic-star {
+  color: #f0b95b;
+  flex: none;
+  margin-right: 4px;
+}
+
+.gks-thread-binding {
+  margin: 5px 8px 0;
+  color: #bdeee3;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.session-gw-badge {
+  display: block;
+  flex: 0 0 auto;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 4px;
+  margin-left: 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #9cb6c2;
+  font-size: 10px;
+  font-weight: 500;
+  vertical-align: middle;
+}
+
+.session-row-promote {
+  color: #8fa6b1;
+}
+
+.session-row-promote:hover,
+.session-row-promote.is-topic {
+  color: #f0b95b;
+}
+
+.session-navigation-row .session-row-actions {
+  gap: 3px;
+}
+
+.rail-zone-empty {
+  margin: 2px 6px 4px;
+  font-size: 11.5px;
+  color: #6e8792;
+}
+.thread-gateway-label {
+  max-width: min(16vw, 160px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #38665e;
+  font-size: 12px;
+}

@@ -1259,7 +1259,7 @@ describe('CapstoneAssistantThread', () => {
     const events = [event('command_accepted', 1, { kind: 'send_auto', text: '定位这条指令' }, 'first'), event('attempt_completed', 2, { answer: '回答。'.repeat(160) }, 'first')]
     const props = { events, disabled: false, isRunning: false, activity: [], onSend: async () => {}, onCancel: async () => {} }
     const { rerender } = render(<CapstoneAssistantThread {...props} />)
-    fireEvent.click(screen.getByRole('button', { name: '折叠回答' }))
+    expect(screen.getByRole('button', { name: '展开完整回答' })).toBeTruthy()
     const input = screen.getByRole('textbox', { name: 'Thread 指令' }) as HTMLTextAreaElement
     fireEvent.change(input, { target: { value: '保留草稿' } })
     input.focus()
@@ -1392,8 +1392,8 @@ describe('CapstoneAssistantThread', () => {
     expect(screen.queryByRole('combobox', { name: '回答显示模式' })).toBeNull()
     const menu = screen.getByRole('button', { name: '对话设置' })
     expect(menu.closest('.capstone-composer-footer')).toBeTruthy()
-    const first = screen.getByText(/完整条件。完整条件/).closest('.capstone-chat-message')!
-    expect(within(first as HTMLElement).getByRole('button', { name: '折叠回答' }).getAttribute('aria-expanded')).toBe('true')
+    const first = screen.getByRole('button', { name: '展开完整回答' }).closest('.capstone-chat-message')!
+    expect(within(first as HTMLElement).getByRole('button', { name: '展开完整回答' }).getAttribute('aria-expanded')).toBe('false')
     fireEvent.click(menu)
     fireEvent.click(screen.getByRole('button', { name: '折叠历史回答' }))
     expect(first.querySelector('.capstone-answer-content')?.getAttribute('aria-hidden')).toBe('true')
@@ -1491,7 +1491,7 @@ describe('CapstoneAssistantThread', () => {
     const copy = vi.fn().mockResolvedValue(undefined)
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: copy } })
     render(<CapstoneAssistantThread events={[event('attempt_completed', 1, { answer, answer_summary: '结论。' }, 'attempt_1')]} disabled={false} isRunning={false} activity={[]} onSend={async () => {}} onCancel={async () => {}} />)
-    fireEvent.click(screen.getByRole('button', { name: '折叠回答' }))
+    expect(screen.getByRole('button', { name: '展开完整回答' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '复制回答' }))
     await waitFor(() => expect(copy).toHaveBeenCalledWith(answer))
   })
@@ -1511,40 +1511,48 @@ describe('CapstoneAssistantThread', () => {
   it('clears folding when switching Threads or refreshing instead of saving a global preference', () => {
     const props = { events: [event('attempt_completed', 1, { answer: '完整回答。'.repeat(100) }, 'first')], disabled: false, isRunning: false, activity: [], onSend: async () => {}, onCancel: async () => {} }
     const { rerender, unmount } = render(<CapstoneAssistantThread {...props} storageKey="fold_thread_a" />)
-    fireEvent.click(screen.getByRole('button', { name: '折叠回答' }))
     expect(screen.getByRole('button', { name: '展开完整回答' })).toBeTruthy()
-    rerender(<CapstoneAssistantThread {...props} storageKey="fold_thread_b" />)
+    fireEvent.click(screen.getByRole('button', { name: '展开完整回答' }))
     expect(screen.getByRole('button', { name: '折叠回答' })).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: '折叠回答' }))
+    rerender(<CapstoneAssistantThread {...props} storageKey="fold_thread_b" />)
+    expect(screen.getByRole('button', { name: '展开完整回答' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '展开完整回答' }))
     unmount()
     render(<CapstoneAssistantThread {...props} storageKey="fold_thread_b" />)
-    expect(screen.getByRole('button', { name: '折叠回答' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '展开完整回答' })).toBeTruthy()
     expect(sessionStorage.getItem('fold_thread_b.readingMode')).toBeNull()
   })
 
   it('keeps loaded history continuous while folding answers and retaining individual overrides', () => {
     const events = Array.from({ length: 60 }, (_, index) => event('attempt_completed', index + 1, { answer: `历史 ${index}。` + '完整条件。'.repeat(100) }, `history_${index}`))
     render(<CapstoneAssistantThread events={events} disabled={false} isRunning={false} activity={[]} onSend={async () => {}} onCancel={async () => {}} />)
-    expect(screen.getByText(/历史 0。/)).toBeTruthy()
-    expect(screen.getByText(/历史 59。/)).toBeTruthy()
+    // By default, all completed answers (0..59) start folded.
+    expect(screen.getAllByRole('button', { name: '展开完整回答' })).toHaveLength(60)
     fireEvent.click(screen.getByRole('button', { name: '对话设置' }))
     fireEvent.click(screen.getByRole('button', { name: '折叠历史回答' }))
     expect(screen.getAllByRole('button', { name: '展开完整回答' })).toHaveLength(60)
     fireEvent.click(screen.getAllByRole('button', { name: '展开完整回答' }).at(-1)!)
     expect(screen.getAllByRole('button', { name: '折叠回答' })).toHaveLength(1)
     expect(screen.getAllByRole('button', { name: '展开完整回答' })).toHaveLength(59)
+    fireEvent.click(screen.getByRole('button', { name: '对话设置' }))
+    fireEvent.click(screen.getByRole('button', { name: '展开历史回答' }))
+    expect(screen.getAllByRole('button', { name: '折叠回答' })).toHaveLength(60)
+    expect(screen.getByText(/历史 0。/)).toBeTruthy()
     // This state regression renders sixty long answers and performs repeated
     // accessibility queries; it does not define a browser response-time limit.
   }, 10_000)
 
-  it('loads older history into the same conversation without hiding newer messages', async () => {
+  it('loads older history into the same conversation without showing a manual load button', async () => {
     const older = [event('attempt_completed', 1, { answer: '更早回答。' }, 'older')]
     const newer = [event('attempt_completed', 2, { answer: '最新回答。' }, 'newer')]
     const onLoadOlder = vi.fn().mockResolvedValue(undefined)
-    const props = { disabled: false, isRunning: false, activity: [], onSend: async () => {}, onCancel: async () => {}, onLoadOlder }
+    const props = { disabled: false, isRunning: false, activity: [], onSend: async () => {}, onCancel: async () => {}, onLoadOlder, prefetchOlderOnScroll: true }
     const { rerender } = render(<CapstoneAssistantThread {...props} events={newer} hasOlderHistory />)
 
-    fireEvent.click(screen.getByRole('button', { name: '查看之前的对话' }))
+    expect(screen.queryByRole('button', { name: '查看之前的对话' })).toBeNull()
+    const viewport = document.querySelector('.capstone-chat-viewport') as HTMLElement
+    viewport.scrollTop = 0
+    fireEvent.wheel(viewport, { deltaY: -80 })
     await waitFor(() => expect(onLoadOlder).toHaveBeenCalledTimes(1))
     rerender(<CapstoneAssistantThread {...props} events={[...older, ...newer]} hasOlderHistory={false} />)
 
@@ -1657,7 +1665,7 @@ describe('CapstoneAssistantThread', () => {
     const onLoadOlder = vi.fn(() => new Promise<void>((resolve) => { finishLoad = resolve }))
     const newer = [event('attempt_completed', 2, { answer: '最新回答。'.repeat(20) }, 'newer')]
     const older = [event('attempt_completed', 1, { answer: '更早回答。' }, 'older')]
-    const props = { disabled: false, isRunning: false, activity: [], onSend: async () => {}, onCancel: async () => {}, onLoadOlder }
+    const props = { disabled: false, isRunning: false, activity: [], onSend: async () => {}, onCancel: async () => {}, onLoadOlder, prefetchOlderOnScroll: true }
     const { rerender } = render(<CapstoneAssistantThread {...props} events={newer} hasOlderHistory />)
     const viewport = document.querySelector('.capstone-chat-viewport') as HTMLElement
     const rect = (top: number, height: number) => ({ top, bottom: top + height, height, left: 0, right: 500, width: 500, x: 0, y: top, toJSON: () => ({}) })
@@ -1665,21 +1673,21 @@ describe('CapstoneAssistantThread', () => {
     Object.defineProperty(viewport, 'clientHeight', { configurable: true, value: 400 })
     vi.spyOn(viewport, 'getBoundingClientRect').mockReturnValue(rect(0, 400))
     const current = screen.getByText(/最新回答。/).closest('[data-message-id]') as HTMLElement
-    let currentBaseTop = 420
+    let currentBaseTop = 220
     vi.spyOn(current, 'getBoundingClientRect').mockImplementation(() => rect(currentBaseTop - viewport.scrollTop, 240))
-    viewport.scrollTop = 300
+    viewport.scrollTop = 100
 
-    fireEvent.click(screen.getByRole('button', { name: '查看之前的对话' }))
+    fireEvent.wheel(viewport, { deltaY: -80 })
     await waitFor(() => expect(onLoadOlder).toHaveBeenCalledTimes(1))
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-    currentBaseTop = 620
+    currentBaseTop = 420
     finishLoad?.()
     await onLoadOlder.mock.results[0].value
     rerender(<CapstoneAssistantThread {...props} events={[...older, ...newer]} hasOlderHistory={false} />)
     await waitFor(() => expect(screen.getByText('更早回答。')).toBeTruthy())
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
 
-    expect(viewport.scrollTop).toBe(500)
+    expect(viewport.scrollTop).toBe(300)
   })
 
   it('keeps the older-load anchor when live messages arrive before the older page', async () => {
@@ -1688,7 +1696,7 @@ describe('CapstoneAssistantThread', () => {
     const currentAnswer = event('attempt_completed', 2, { answer: '当前回答。'.repeat(20) }, 'current')
     const liveAnswer = event('attempt_completed', 3, { answer: '实时回答。' }, 'live')
     const olderAnswer = event('attempt_completed', 1, { answer: '更早回答。' }, 'older')
-    const props = { disabled: false, isRunning: false, activity: [], onSend: async () => {}, onCancel: async () => {}, onLoadOlder }
+    const props = { disabled: false, isRunning: false, activity: [], onSend: async () => {}, onCancel: async () => {}, onLoadOlder, prefetchOlderOnScroll: true }
     const { rerender } = render(<CapstoneAssistantThread {...props} events={[currentAnswer]} hasOlderHistory />)
     const viewport = document.querySelector('.capstone-chat-viewport') as HTMLElement
     const rect = (top: number, height: number) => ({ top, bottom: top + height, height, left: 0, right: 500, width: 500, x: 0, y: top, toJSON: () => ({}) })
@@ -1696,22 +1704,22 @@ describe('CapstoneAssistantThread', () => {
     Object.defineProperty(viewport, 'clientHeight', { configurable: true, value: 400 })
     vi.spyOn(viewport, 'getBoundingClientRect').mockReturnValue(rect(0, 400))
     const current = screen.getByText(/当前回答。/).closest('[data-message-id]') as HTMLElement
-    let currentBaseTop = 420
+    let currentBaseTop = 220
     vi.spyOn(current, 'getBoundingClientRect').mockImplementation(() => rect(currentBaseTop - viewport.scrollTop, 240))
-    viewport.scrollTop = 300
+    viewport.scrollTop = 100
 
-    fireEvent.click(screen.getByRole('button', { name: '查看之前的对话' }))
+    fireEvent.wheel(viewport, { deltaY: -80 })
     await waitFor(() => expect(onLoadOlder).toHaveBeenCalledTimes(1))
     rerender(<CapstoneAssistantThread {...props} events={[currentAnswer, liveAnswer]} hasOlderHistory />)
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-    currentBaseTop = 620
+    currentBaseTop = 420
     finishLoad?.()
     await onLoadOlder.mock.results[0].value
     rerender(<CapstoneAssistantThread {...props} events={[olderAnswer, currentAnswer, liveAnswer]} hasOlderHistory={false} />)
     await waitFor(() => expect(screen.getByText('更早回答。')).toBeTruthy())
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
 
-    expect(viewport.scrollTop).toBe(500)
+    expect(viewport.scrollTop).toBe(300)
   })
 
   it('restores the older-load anchor when the message count does not change', async () => {
@@ -1719,7 +1727,7 @@ describe('CapstoneAssistantThread', () => {
     const onLoadOlder = vi.fn(() => new Promise<void>((resolve) => { finishLoad = resolve }))
     const terminal = event('attempt_completed', 2, { answer: '完整回答。'.repeat(20) }, 'same')
     const olderDelta = event('assistant_text_delta', 1, { text: '较早片段。' }, 'same')
-    const props = { disabled: false, isRunning: false, activity: [], onSend: async () => {}, onCancel: async () => {}, onLoadOlder }
+    const props = { disabled: false, isRunning: false, activity: [], onSend: async () => {}, onCancel: async () => {}, onLoadOlder, prefetchOlderOnScroll: true }
     const { rerender } = render(<CapstoneAssistantThread {...props} events={[terminal]} hasOlderHistory />)
     const viewport = document.querySelector('.capstone-chat-viewport') as HTMLElement
     const rect = (top: number, height: number) => ({ top, bottom: top + height, height, left: 0, right: 500, width: 500, x: 0, y: top, toJSON: () => ({}) })
@@ -1727,21 +1735,21 @@ describe('CapstoneAssistantThread', () => {
     Object.defineProperty(viewport, 'clientHeight', { configurable: true, value: 400 })
     vi.spyOn(viewport, 'getBoundingClientRect').mockReturnValue(rect(0, 400))
     const current = screen.getByText(/完整回答。/).closest('[data-message-id]') as HTMLElement
-    let currentBaseTop = 420
+    let currentBaseTop = 220
     vi.spyOn(current, 'getBoundingClientRect').mockImplementation(() => rect(currentBaseTop - viewport.scrollTop, 240))
-    viewport.scrollTop = 300
+    viewport.scrollTop = 100
 
-    fireEvent.click(screen.getByRole('button', { name: '查看之前的对话' }))
+    fireEvent.wheel(viewport, { deltaY: -80 })
     await waitFor(() => expect(onLoadOlder).toHaveBeenCalledTimes(1))
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-    currentBaseTop = 620
+    currentBaseTop = 420
     finishLoad?.()
     await onLoadOlder.mock.results[0].value
     rerender(<CapstoneAssistantThread {...props} events={[olderDelta, terminal]} hasOlderHistory={false} />)
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
 
     expect(screen.getAllByLabelText('智能体回答')).toHaveLength(1)
-    expect(viewport.scrollTop).toBe(500)
+    expect(viewport.scrollTop).toBe(300)
   })
 
   it('keeps the middle of a long answer in place while loading older history', async () => {
@@ -1750,7 +1758,7 @@ describe('CapstoneAssistantThread', () => {
     const question = event('command_accepted', 2, { kind: 'send_auto', payload: { text: '阅读长回答' } }, 'long')
     const answer = event('attempt_completed', 3, { answer: '长回答。'.repeat(300) }, 'long')
     const olderAnswer = event('attempt_completed', 1, { answer: '更早回答。' }, 'older')
-    const props = { disabled: false, isRunning: false, activity: [], onSend: async () => {}, onCancel: async () => {}, onLoadOlder }
+    const props = { disabled: false, isRunning: false, activity: [], onSend: async () => {}, onCancel: async () => {}, onLoadOlder, prefetchOlderOnScroll: true }
     const { rerender } = render(<CapstoneAssistantThread {...props} events={[question, answer]} hasOlderHistory />)
     const viewport = document.querySelector('.capstone-chat-viewport') as HTMLElement
     const rect = (top: number, height: number) => ({ top, bottom: top + height, height, left: 0, right: 500, width: 500, x: 0, y: top, toJSON: () => ({}) })
@@ -1759,12 +1767,13 @@ describe('CapstoneAssistantThread', () => {
     vi.spyOn(viewport, 'getBoundingClientRect').mockReturnValue(rect(0, 400))
     const user = screen.getByLabelText('用户指令')
     vi.spyOn(user, 'getBoundingClientRect').mockImplementation(() => rect(-820 - viewport.scrollTop, 40))
+    fireEvent.click(screen.getByRole('button', { name: '展开完整回答' }))
     const current = screen.getByText(/长回答。/).closest('[data-message-id]') as HTMLElement
     let answerBaseTop = -500
     vi.spyOn(current, 'getBoundingClientRect').mockImplementation(() => rect(answerBaseTop - viewport.scrollTop, 1800))
     viewport.scrollTop = 0
 
-    fireEvent.click(screen.getByRole('button', { name: '查看之前的对话' }))
+    fireEvent.wheel(viewport, { deltaY: -80 })
     await waitFor(() => expect(onLoadOlder).toHaveBeenCalledTimes(1))
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
     answerBaseTop = -300
@@ -1795,24 +1804,27 @@ describe('CapstoneAssistantThread', () => {
     ]
     render(<CapstoneAssistantThread events={events} disabled={false} isRunning={false} activity={[]} onSend={async () => {}} onCancel={async () => {}} />)
     expect(projectAssistantMessages(events)[1].metadata?.custom?.instructionMessageId).toBe('user-evt_1')
-    const toggle = screen.getByRole('button', { name: '折叠回答' })
-    expect(toggle.textContent).toBe('')
-    expect(toggle.title).toBe('收起回答')
-    expect(toggle.querySelector('.lucide-chevron-up')).toBeTruthy()
+    const toggle = screen.getByRole('button', { name: '展开完整回答' })
+    expect(toggle.textContent).toBe('展开完整回答')
+    expect(toggle.title).toBe('展开完整回答')
+    expect(toggle.querySelector('.lucide-chevron-down')).toBeTruthy()
     expect(toggle.closest('.capstone-answer-header')?.querySelector('.capstone-chat-role')?.textContent).toBe('CAPSTONE')
     toggle.focus()
+    fireEvent.click(toggle)
+    expect(document.activeElement).toBe(toggle)
+    expect(screen.getAllByRole('button', { name: '折叠回答' })).toEqual([toggle])
+    expect(toggle.textContent).toBe('折叠完整回答')
+    expect(toggle.title).toBe('收起回答')
+    expect(toggle.querySelector('.lucide-chevron-up')).toBeTruthy()
     fireEvent.click(toggle)
     const folded = screen.getByRole('button', { name: '展开完整回答' }).closest('.capstone-answer')!
     expect(folded.getAttribute('data-answer-state')).toBe('collapsed')
     expect(within(folded as HTMLElement).queryByText('已折叠')).toBeNull()
     expect(screen.getByRole('button', { name: '展开完整回答' })).toBe(toggle)
     expect(toggle.title).toBe('展开完整回答')
-    expect(toggle.textContent).toBe('')
+    expect(toggle.textContent).toBe('展开完整回答')
     expect(toggle.querySelector('.lucide-chevron-down')).toBeTruthy()
     expect(document.activeElement).toBe(toggle)
-    fireEvent.click(toggle)
-    expect(document.activeElement).toBe(toggle)
-    expect(screen.getAllByRole('button', { name: '折叠回答' })).toEqual([toggle])
     expect(screen.queryByRole('button', { name: '折叠回答并返回指令' })).toBeNull()
   })
 
@@ -1820,11 +1832,41 @@ describe('CapstoneAssistantThread', () => {
     const events = [event('command_accepted', 1, { kind: 'send_auto', text: '窗口边界的用户指令' }, 'first'), event('attempt_completed', 2, { answer: '边界回答。'.repeat(160) }, 'first'), ...Array.from({length:49}, (_, i) => event('attempt_completed', i + 3, { answer: `其他回答 ${i}` }, `other_${i}`))]
     render(<CapstoneAssistantThread events={events} disabled={false} isRunning={false} activity={[]} onSend={async () => {}} onCancel={async () => {}} />)
     expect(screen.getByText('窗口边界的用户指令')).toBeTruthy()
+    // Historical long answer starts folded by default; expand then collapse while preserving focus.
+    const expandToggle = screen.getByRole('button', { name: '展开完整回答' })
+    expandToggle.focus()
+    fireEvent.click(expandToggle)
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('折叠回答')
     const toggle = screen.getByRole('button', { name: '折叠回答' })
-    toggle.focus()
     fireEvent.click(toggle)
     expect(screen.getByText('窗口边界的用户指令')).toBeTruthy()
     expect(document.activeElement?.getAttribute('aria-label')).toBe('展开完整回答')
+  })
+
+  it('pins the clicked answer toggle in place without yanking back to an offscreen instruction', () => {
+    render(<CapstoneAssistantThread events={[
+      event('command_accepted', 1, { kind: 'send_auto', text: '已经滚出顶部的长指令' }, 'first'),
+      event('attempt_completed', 2, { answer: '长回答内容。'.repeat(200) }, 'first'),
+    ]} disabled={false} isRunning={false} activity={[]} onSend={async () => {}} onCancel={async () => {}} />)
+    const viewport = document.querySelector('.capstone-chat-viewport') as HTMLElement
+    const question = document.querySelector('[data-message-id="user-evt_1"]') as HTMLElement
+    const toggle = screen.getByRole('button', { name: '展开完整回答' })
+    const rect = (top: number, height: number) => ({ top, bottom: top + height, height, left: 0, right: 600, width: 600, x: 0, y: top, toJSON: () => ({}) })
+    Object.defineProperties(viewport, { clientHeight: { configurable: true, value: 500 }, scrollHeight: { configurable: true, value: 4000 } })
+    viewport.scrollTop = 600
+    vi.spyOn(viewport, 'getBoundingClientRect').mockImplementation(() => rect(0, 500))
+    // User scrolled past the instruction box (top is -240px above viewport) while clicking toggle at y=120
+    vi.spyOn(question, 'getBoundingClientRect').mockImplementation(() => rect(360 - viewport.scrollTop, 80))
+    vi.spyOn(toggle, 'getBoundingClientRect').mockImplementation(() => rect(720 - viewport.scrollTop, 28))
+
+    fireEvent.click(toggle)
+    // ScrollTop stays at 600 so toggle remains pinned at y=120 instead of jumping back to instruction (y=360 -> scrollTop=352)
+    expect(viewport.scrollTop).toBe(600)
+    expect(toggle.getBoundingClientRect().top).toBe(120)
+
+    fireEvent.click(screen.getByRole('button', { name: '折叠回答' }))
+    expect(viewport.scrollTop).toBe(600)
+    expect(toggle.getBoundingClientRect().top).toBe(120)
   })
 
   it('keeps toggle focus when its instruction is not loaded instead of choosing another question', () => {
@@ -1832,7 +1874,7 @@ describe('CapstoneAssistantThread', () => {
       event('command_accepted', 1, { kind: 'send_auto', text: '无关用户指令' }, 'other'),
       event('attempt_completed', 2, { answer: '原始指令未加载的回答。'.repeat(100) }, 'missing_instruction'),
     ]} disabled={false} isRunning={false} activity={[]} onSend={async () => {}} onCancel={async () => {}} />)
-    const toggle = screen.getByRole('button', { name: '折叠回答' })
+    const toggle = screen.getByRole('button', { name: '展开完整回答' })
     toggle.focus()
     fireEvent.click(toggle)
     expect(document.activeElement).toBe(toggle)
@@ -2024,6 +2066,7 @@ describe('CapstoneAssistantThread', () => {
       event('attempt_completed', 2, { answer: '## 当前模型\n\n| 项目 | 值 |\n| --- | --- |\n| 母线 | 39 |' }, 'attempt_1'),
     ]} disabled={false} isRunning={false} activity={[]} onSend={async () => {}} onCancel={async () => {}} onRegenerate={async () => {}} />)
 
+    fireEvent.click(screen.getByRole('button', { name: '展开完整回答' }))
     expect(screen.getByRole('heading', { name: '当前模型' })).toBeTruthy()
     expect(screen.getByRole('heading', { name: '当前模型' }).closest('.capstone-chat-markdown')).toBeTruthy()
     expect(screen.getByRole('cell', { name: '39' })).toBeTruthy()
@@ -2111,8 +2154,6 @@ describe('CapstoneAssistantThread', () => {
       event('attempt_completed', 1, {answer:'已保存的正式回答。'}, 'attempt_1'),
       event('answer_summary_recovered', 2, {answer_core_summary:'补生成的摘要。'}, 'attempt_1'),
     ]} disabled={false} isRunning={false} activity={[]} onSend={async () => {}} onCancel={async () => {}} />)
-    expect(screen.queryByLabelText('答复摘要')).toBeNull()
-    fireEvent.click(screen.getByRole('button', {name:'折叠回答'}))
     expect(screen.getByLabelText('答复摘要').textContent).toBe('补生成的摘要。')
     fireEvent.click(screen.getByRole('button', {name:'展开完整回答'}))
     const viewport = screen.getByRole('region', {name:'会话内容'})
@@ -2170,6 +2211,8 @@ describe('CapstoneAssistantThread', () => {
       event('attempt_completed', 1, {answer:'本轮已生成草稿。', work}, 'attempt_1'),
       event('attempt_completed', 2, {answer:'普通问答。'}, 'attempt_2'),
     ]} disabled={false} isRunning={false} activity={[]} onSend={async () => {}} onCancel={async () => {}} />)
+    fireEvent.click(screen.getByRole('button', { name: '对话设置' }))
+    fireEvent.click(screen.getByRole('button', { name: '展开历史回答' }))
     const first = screen.getByText('本轮已生成草稿。').closest('.capstone-chat-message') as HTMLElement
     const progress = within(first).getByLabelText('本轮进展')
     expect(within(progress).getByText('草稿已保存').tagName).toBe('STRONG')
@@ -2198,7 +2241,6 @@ describe('CapstoneAssistantThread', () => {
     render(<CapstoneAssistantThread inlineExecution events={[
       event('attempt_completed', 1, {answer:'完整的正式回答。',answer_core_summary:summary}, 'attempt_1'),
     ]} disabled={false} isRunning={false} activity={[]} onSend={async () => {}} onCancel={async () => {}} />)
-    fireEvent.click(screen.getByRole('button', {name:'折叠回答'}))
     const block = screen.getByLabelText('答复摘要')
     expect(block.querySelectorAll('li')).toHaveLength(2)
     expect(block.querySelector('strong')?.textContent).toBe('线路 21')
@@ -2575,38 +2617,55 @@ const alignmentCatalog = {
   objects:[],materials:[],resource_profiles:{},operations:[],alignment_mode:{enabled:true},
 }
 
-it('retains an explicit opt-out through receipt recovery, sends and reload without changing other sessions',async()=>{
+it('defaults to aligned execution without a composer toggle and retains an explicit classic fallback opt-out per session',async()=>{
   const onSend=vi.fn().mockResolvedValue(undefined)
   const props={events:[],disabled:false,isRunning:false,activity:[],onSend,onCancel:async()=>{},inputCatalog:alignmentCatalog}
   const key='work-choice'
-  const toggle=()=>screen.getByRole('button',{name:'协作对齐'})
+  const settingsBtn=()=>screen.getByRole('button',{name:'对话设置'})
+  const toggleClassic=()=>{
+    fireEvent.click(settingsBtn())
+    fireEvent.click(screen.getByRole('button',{name:'经典执行模式（回退）'}))
+  }
   const text=()=>screen.getByLabelText('Thread 指令') as HTMLTextAreaElement
   const saved=(session=key)=>JSON.parse(sessionStorage.getItem(session+'.input')||'{}')
   const view=render(<CapstoneAssistantThread {...props} storageKey={key}/>)
-  expect(toggle().getAttribute('aria-pressed')).toBe('false')
+  // No prominent "协作对齐" toggle in composer; default new session sends work_mode='aligned'.
+  expect(screen.queryByRole('button',{name:'协作对齐'})).toBeNull()
+  expect(screen.queryByRole('button',{name:'退出经典模式，恢复默认执行'})).toBeNull()
   expect(saved().work_mode).toBeUndefined()
-  fireEvent.click(toggle())
-  expect(saved().work_mode).toBe('aligned')
-  fireEvent.click(toggle())
-  expect(saved().work_mode).toBe('standard')
-  fireEvent.change(text(),{target:{value:'first'}})
+  fireEvent.change(text(),{target:{value:'default-new'}})
   fireEvent.click(screen.getByRole('button',{name:'发送指令'}))
   await waitFor(()=>expect(onSend).toHaveBeenCalledTimes(1))
-  expect(onSend.mock.calls[0][2]).not.toHaveProperty('work_mode')
+  expect(onSend.mock.calls[0][2]).toEqual(expect.objectContaining({work_mode:'aligned'}))
+  await waitFor(()=>expect(text().value).toBe(''))
+
+  // Opt out to classic fallback via Settings menu; pill appears and opt-out persists through sends & recovery.
+  toggleClassic()
+  expect(saved().work_mode).toBe('standard')
+  expect(screen.getByRole('button',{name:'退出经典模式，恢复默认执行'})).toBeTruthy()
+  fireEvent.change(text(),{target:{value:'first'}})
+  fireEvent.click(screen.getByRole('button',{name:'发送指令'}))
+  await waitFor(()=>expect(onSend).toHaveBeenCalledTimes(2))
+  expect(onSend.mock.calls[1][2]).not.toHaveProperty('work_mode')
   await waitFor(()=>expect(text().value).toBe(''))
   expect(saved().work_mode).toBe('standard')
   fireEvent.change(text(),{target:{value:'recovered'}})
-  const accepted={commandId:'c1',text:'recovered',submission:buildInputSubmission('recovered',emptyInputDraft('capstone'))}
+  const accepted={commandId:'c1',text:'recovered',submission:buildInputSubmission('recovered',emptyInputDraft('capstone'),false)}
   view.rerender(<CapstoneAssistantThread {...props} storageKey={key} acceptedDraft={accepted}/>)
   await waitFor(()=>expect(text().value).toBe(''))
   expect(saved().work_mode).toBe('standard')
+
+  // Other sessions remain on default aligned mode independently.
   view.rerender(<CapstoneAssistantThread key="new" {...props} storageKey="other"/>)
   expect(saved('other').work_mode).toBeUndefined()
-  fireEvent.click(toggle())
+  expect(screen.queryByRole('button',{name:'退出经典模式，恢复默认执行'})).toBeNull()
+
+  // Returning to original session keeps its classic fallback until dismissed via pill.
   view.rerender(<CapstoneAssistantThread key="back" {...props} storageKey={key}/>)
-  expect(toggle().getAttribute('aria-pressed')).toBe('false')
   expect(saved().work_mode).toBe('standard')
-  expect(saved('other').work_mode).toBe('aligned')
+  fireEvent.click(screen.getByRole('button',{name:'退出经典模式，恢复默认执行'}))
+  expect(saved().work_mode).toBeUndefined()
+  expect(screen.queryByRole('button',{name:'退出经典模式，恢复默认执行'})).toBeNull()
 })
 
 it('does not activate an old aligned draft while its capability is unavailable',async()=>{
@@ -2626,7 +2685,6 @@ it('does not activate an old aligned draft while its capability is unavailable',
   await waitFor(()=>expect(onSend).toHaveBeenCalledTimes(1))
   expect(onSend.mock.calls[0][2]).not.toHaveProperty('work_mode')
   view.rerender(<CapstoneAssistantThread {...props} inputCatalog={alignmentCatalog}/>)
-  expect(screen.getByRole('button',{name:'协作对齐'}).getAttribute('aria-pressed')).toBe('true')
   fireEvent.change(screen.getByLabelText('Thread 指令'),{target:{value:'with'}})
   fireEvent.click(screen.getByRole('button',{name:'发送指令'}))
   await waitFor(()=>expect(onSend).toHaveBeenCalledWith('automatic','with',expect.objectContaining({work_mode:'aligned'})))
@@ -2647,6 +2705,7 @@ it('keeps formatted labels in expanded replies, tables and restored summaries', 
     expect(list.textContent).not.toContain('**')
     expect(screen.getByRole('table').querySelector('strong')?.textContent).toBe('【频率】')
   }
+  fireEvent.click(screen.getByRole('button', {name:'展开完整回答'}))
   expanded()
   fireEvent.click(screen.getByRole('button', {name:'折叠回答'}))
   expect(screen.getByLabelText('答复摘要').querySelector('strong')?.textContent).toBe('【摘要】')

@@ -169,12 +169,15 @@ describe('ArtifactStudioWorkspace', () => {
     const client = {
       productIndex: vi.fn().mockResolvedValue({ products: [htmlEntry], hasMore: false, nextCursor: null }),
       resolveProduct: vi.fn().mockResolvedValue({ entry: htmlEntry, bytes: new TextEncoder().encode('<h1>Report</h1>'), projection: null, record: null }),
+      supportsProductEdit: true,
+      editProduct: vi.fn(),
     }
-    const onOpenInArtifacts = vi.fn()
-    render(<ThreadProductsWorkspace client={client} threadId="thr_p" revision={1} onOpenInArtifacts={onOpenInArtifacts} />)
-    const convertBtn = await screen.findByRole('button', { name: '在制品工坊中编辑' })
-    fireEvent.click(convertBtn)
-    expect(onOpenInArtifacts).toHaveBeenCalledWith(htmlEntry)
+    const onAgentRevise = vi.fn()
+    render(<ThreadProductsWorkspace client={client} threadId="thr_p" revision={1} onAgentRevise={onAgentRevise} />)
+    expect(await screen.findByRole('button', { name: '就地编辑' })).toBeTruthy()
+    const reviseBtn = await screen.findByRole('button', { name: '让智能体修订' })
+    fireEvent.click(reviseBtn)
+    expect(onAgentRevise).toHaveBeenCalledWith(htmlEntry)
   })
 
   it('auto-collapses main thread pane under 1600px when artifacts and copilot are both open (State B) and restores on request', () => {
@@ -346,19 +349,18 @@ describe('ArtifactStudioWorkspace', () => {
       productIndex: vi.fn().mockResolvedValue({ products: [pdfEntry], hasMore: false, nextCursor: null }),
       resolveProduct: vi.fn().mockResolvedValue({ entry: pdfEntry, bytes: new TextEncoder().encode('%PDF-1.4'), projection: null, record: null }),
     }
+    const onAgentRevise = vi.fn()
     render(
       <ThreadProductsWorkspace
         client={productClient}
         threadId="thr_pdf"
         revision={1}
-        onOpenInArtifacts={vi.fn()}
-        openingInArtifacts
-        artifactOpenError="转入失败：后端不可用"
+        onAgentRevise={onAgentRevise}
       />,
     )
-    const busyBtn = await screen.findByRole('button', { name: '正在转入制品工坊' }) as HTMLButtonElement
-    expect(busyBtn.disabled).toBe(true)
-    expect(screen.getByRole('alert').textContent).toContain('转入失败：后端不可用')
+    const revisePdfBtn = await screen.findByRole('button', { name: '让智能体修订' })
+    fireEvent.click(revisePdfBtn)
+    expect(onAgentRevise).toHaveBeenCalledWith(pdfEntry)
 
     const makeArtifact = (id: string, title: string) => ({
       artifact_id: id,

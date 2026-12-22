@@ -1,14 +1,37 @@
 import {exceedsCapacity} from './applicationCapacity'
 import { parseSessionTitle, type SessionTitle } from './sessionTitle'
 
+export type ThreadGatewaySummary = {
+  connectionId?: string
+  instanceId?: string
+  instanceName?: string
+  locked: boolean
+}
+
 export type ThreadDescriptor = {
   sessionType?: 'grid-analysis'|'enterprise-research'|'general-chat'
   sessionTitle?: SessionTitle
+  gatewaySummary?: ThreadGatewaySummary
   threadId: string; modelId: string | null; implementationFamily: string | null
   minimumProtocolVersion?: number
   createdAt: string; updatedAt?:string; archived: boolean; lastEventSeq: number
 }
 export type ThreadListPage = { threads: ThreadDescriptor[]; nextBeforeThreadId: string | null; hasMore: boolean }
+
+function parseGatewaySummary(value: unknown): ThreadGatewaySummary | undefined {
+  if (!value || typeof value !== 'object') return undefined
+  const raw = value as Record<string, unknown>
+  const connectionId = typeof raw.connection_id === 'string' && raw.connection_id ? raw.connection_id : undefined
+  const instanceId = typeof raw.instance_id === 'string' && raw.instance_id ? raw.instance_id : undefined
+  const instanceName = typeof raw.instance_name === 'string' && raw.instance_name ? raw.instance_name : undefined
+  if (!connectionId && !instanceId) return undefined
+  return {
+    ...(connectionId ? { connectionId } : {}),
+    ...(instanceId ? { instanceId } : {}),
+    ...(instanceName ? { instanceName } : {}),
+    locked: raw.locked === true,
+  }
+}
 
 export function parseThreadDescriptor(value: unknown): ThreadDescriptor {
   if (!value || typeof value !== 'object') throw new Error('会话信息无效')
@@ -25,12 +48,14 @@ export function parseThreadDescriptor(value: unknown): ThreadDescriptor {
   if ((row.model_id === null) !== (row.implementation_family === null)) throw new Error('会话模型关联无效')
   if(row.session_type!=null && !['grid-analysis','enterprise-research','general-chat'].includes(String(row.session_type)))throw new Error('会话类型无效')
   if(row.updated_at!=null&&(typeof row.updated_at!=='string'||row.updated_at.length>200||!Number.isFinite(Date.parse(row.updated_at))))throw new Error('会话更新时间无效')
+  const gatewaySummary = parseGatewaySummary(row.gateway_summary)
   return { threadId: row.thread_id as string, modelId: row.model_id as string | null,
     implementationFamily: row.implementation_family as string | null, createdAt: row.created_at as string,
     ...(row.updated_at==null?{}:{updatedAt:row.updated_at as string}),
     ...(version === 2 ? { minimumProtocolVersion: 2 } : {}),
     ...(row.session_title == null ? {} : {sessionTitle: parseSessionTitle(row.session_title)}),
     ...(row.session_type == null ? {} : {sessionType: row.session_type as ThreadDescriptor['sessionType']}),
+    ...(gatewaySummary ? { gatewaySummary } : {}),
     archived: row.archived, lastEventSeq: row.last_event_seq as number }
 }
 

@@ -68,7 +68,7 @@ export default function ProductInspectorDrawer({
   return (
     <WorkbenchInspectorDrawer
       open={open}
-      title="产物检视与治理"
+      title="制品检视与治理"
       onClose={onClose}
       returnFocusTo={returnFocusTo}
       tabs={[
@@ -90,7 +90,7 @@ export default function ProductInspectorDrawer({
             />
           ) : (
             <div className="wb-card">
-              <p>当前产物类型不支持跨版本系列对照。</p>
+              <p>当前制品类型不支持跨版本系列对照。</p>
             </div>
           )}
           {adoptableArtifact && onPublishedDelivery && (
@@ -112,7 +112,7 @@ export default function ProductInspectorDrawer({
         <div className="wb-inspector-stack">
           {entry.dependencies.length > 0 && (
             <div className="wb-card">
-              <div className="wb-card-title"><span>上游支撑成果 ({entry.dependencies.length})</span></div>
+              <div className="wb-card-title"><span>上游支撑制品 ({entry.dependencies.length})</span></div>
               <div className="wb-dep-list">
                 {entry.dependencies.map(ref => (
                   <button
@@ -122,7 +122,7 @@ export default function ProductInspectorDrawer({
                     onClick={() => onOpenSource(ref)}
                   >
                     <ArrowUpRight size={13} aria-hidden="true" />
-                    <span>查看支撑{ref.scope === 'task' ? '交付' : '产物'}{ref.revision ? ` v${ref.revision}` : ''}</span>
+                    <span>查看支撑{ref.scope === 'task' ? '交付' : '制品'}{ref.revision ? ` v${ref.revision}` : ''}</span>
                   </button>
                 ))}
               </div>
@@ -138,7 +138,7 @@ export default function ProductInspectorDrawer({
           )}
           {!entry.dependencies.length && !showResourceReads && (
             <div className="wb-card">
-              <p>本产物没有上游依赖或外部文件读取记录。</p>
+              <p>本制品没有上游依赖或外部文件读取记录。</p>
             </div>
           )}
         </div>
@@ -172,7 +172,7 @@ export default function ProductInspectorDrawer({
                 onClick={() => onReference?.(entry)}
               >
                 <ArrowUpRight size={13} aria-hidden="true" />
-                <span>引用整份成果</span>
+                <span>引用整份制品</span>
               </button>
             ) : entry.capabilities.select_excerpt ? (
               <button
