@@ -17,13 +17,49 @@
 
 [WorkTrace.tla](WorkTrace.tla) 的状态变量 `pos` 指向本次回放的位置。`Next` 每次消费一条事件，`Check` 按事件检查约束。新版本交付时，下面的谓词检查已经写入的事实。
 
+下面是一个可单独运行的文件 `HandoffDemo.tla`。`Handoff` 逐行取自实际规格。`Cases` 是五个候选交付，依次为原样交付、漏掉成果、没有建议、给出未获准建议、漏掉第二项建议。实际系统用事件记录代替这五个候选。
+
 ```tla
+---------------------- MODULE HandoffDemo ----------------------
+EXTENDS Naturals, Sequences
+VARIABLE pos
+
 Handoff(h) ==
     /\ h.selected = h.shown
     /\ (h.pending => h.next # {})
     /\ h.next \subseteq h.offers
     /\ (h.pending => \A i \in DOMAIN h.selected : \E a \in h.next : a[1] = i)
+
+Good == [selected |-> <<"A", "B">>, shown |-> <<"A", "B">>, pending |-> TRUE,
+         offers |-> {<<1, "review">>, <<2, "compare">>},
+         next |-> {<<1, "review">>, <<2, "compare">>}]
+Cases == <<Good, [Good EXCEPT !.shown = <<"A">>],
+           [Good EXCEPT !.next = {}],
+           [Good EXCEPT !.next = {<<1, "review">>, <<2, "startLive">>}],
+           [Good EXCEPT !.next = {<<1, "review">>}]>>
+Init == pos = 1
+Next == IF pos < Len(Cases) THEN pos' = pos + 1 ELSE UNCHANGED pos
+Expected == Handoff(Cases[pos]) = (pos = 1)
+================================================================
 ```
+
+将下面的内容存为同目录下的 `HandoffDemo.cfg`。它指定初始状态、如何前进一步、每一步都必须满足的条件。
+
+```text
+INIT Init
+NEXT Next
+INVARIANT Expected
+```
+
+`Expected` 断言只有第一个候选可以交付。按[环境说明](README.md)准备 TLC。将两个示例文件放在 `runs/verification/handoff-example/`，从仓库根目录执行。
+
+```sh
+jar="$PWD/runs/verification/tla2tools.jar"
+cd runs/verification/handoff-example
+java -cp "$jar" tlc2.TLC -workers 1 HandoffDemo
+```
+
+可看到 `5 distinct states`。去掉 `Handoff` 中含 `DOMAIN` 的一整行，保留第 5 例，重新运行。TLC 将报告 `Invariant Expected is violated` 和 `pos = 5`。这说明规则放过了一个应该拒绝的候选。
 
 - `/\` 表示同时满足。`selected` 和 `shown` 是有序序列，分别表示应保留的成果和实际交付。
 - `=>` 是蕴含。`# {}` 表示集合非空。`pending` 表示这个交付还需继续处理。
@@ -64,6 +100,16 @@ theorem sameProducts {chosen shown : List Product} {pending : Bool}
 theorem nextStepRequired (chosen shown : List Product) (offers : List String) :
     handoff chosen shown true offers none = false := by
   simp [handoff, deliverable]
+
+theorem nextStepOffered {chosen shown : List Product} {pending : Bool}
+    {offers : List String} {action : String}
+    (ok : handoff chosen shown pending offers (some action) = true) : action ∈ offers := by
+  simp [handoff, deliverable] at ok
+  exact ok.2
+
+theorem progressCanShip (products : List Product) (step : String) (offers : List String)
+    (available : step ∈ offers) : handoff products products true offers (some step) = true := by
+  simp [handoff, deliverable, available]
 ```
 
 `decide` 把“两个列表是否相等”变成布尔值。`Option String` 区分没有建议的 `none` 和有建议的 `some action`。`!pending || proposed` 就是“如果还需继续，就得有建议”。当 `pending = true` 且 `next = none`，它化简成 `false || false`，整条验收必定返回 `false`。`simp` 展开定义并完成这一步，Lean 内核检查证明。无论成果列表多长、来源叫什么，结论都成立。
@@ -84,6 +130,17 @@ def resultB : Product := ⟨"peak", "receipt-B", "table-A"⟩
 
 ## 第三步，接入状态机的交付路径
 
+TLA+ 一次检查整条事件中的全部成果。上面的 Lean 函数接收一个可选行动，因此应用要对每项成果分别调用。下面四个值均由宿主计算。正式结果标识、回执和段落都相同，第一项才为真。
+
+```python
+return DELIVERABLE[chosen == shown, pending, next_step is not None,
+                   next_step is not None and next_step in offers]
+```
+
+例如两项都保留，第二项漏掉了建议。核验第二项时查到的行是 `(True, True, False, False)`，判定为 `False`。第一项的建议不能代替第二项。形式化保证还依赖外层确实逐项调用。为此要把两项同时写入日志，故意删掉第二项建议，再让另一套检查器独立读出这次错误。
+
+[跨层对照](handoff_agreement.py)枚举 1 到 3 项成果。每项都有两种来源状态和三种行动状态，整份报告还有待办与无待办两种情况。一共 `2 × (6 + 36 + 216) = 516` 种。Python 对每项使用由 Lean 生成的表，合并各项决定。TLC 对同一批输入独立计算 `Handoff`，逐项确认两边结果相同。合法的有 17 种，另外 499 种拒绝。该检查覆盖这个有限范围。源数据是否被正确抽取，仍要用前面的实际工作日志检查。
+
 1. 状态机推进已获授权的工作。需要解释、选择或判断时才调用模型。计算结果和来源凭据由执行记录提供。
 2. [生成程序](reader_check.py)用 Lean 执行四个布尔输入的全部 16 种组合，审计证明依赖并检查故障变体。Python 的[有限判定表](../../packages/capstone-agent/src/capstone_agent/reader_policy.py)要和输出逐项一致。
 3. [运行时适配](../../packages/capstone-agent/src/capstone_agent/reader_handoff.py)用实际列表比较、行动是否存在和集合成员关系查表。[时序报告](../../packages/capstone-agent/src/capstone_agent/native_series_report.py)按选定顺序逐段从回执重建结果，单独读取候选正文与引用。当前每段提供一个行动，外层还按完整报告检查顺序、附加说明与交付范围。
@@ -92,16 +149,36 @@ def resultB : Product := ⟨"peak", "receipt-B", "table-A"⟩
 
 ## 在本地运行
 
-按[环境说明](README.md)准备固定版本的 Lean、TLC 和项目环境。在仓库根目录执行以下命令。
+按[环境说明](README.md)准备固定版本的 Lean、TLC 和项目环境。用上面的两个 Lean 代码块依次组成 `HandoffDemo.lean`，执行 `lean HandoffDemo.lean` 即可查看四个返回值。在仓库根目录执行以下命令。
 
 ```sh
 make check-harness-handoff
 ```
 
-这条命令核对交付定理、有限表、实际 Python 例子和中英文双成果轨迹。反例用临时工作日志生成，重建校验链后送入同一回放器。这样可以确认错误由 `Handoff` 规则识别。先检查正常轨迹能通过，再逐个删除、替换或交换对应字段。[反例源码](trace_replay.py)中的函数名为 `progress_sample`。完整的跨层回归入口为 `make check-harness`。
+这条命令核对交付定理、有限表、实际 Python 例子和中英文双成果轨迹。反例用临时工作日志生成，重建校验链后送入同一回放器。这样可以确认错误由 `Handoff` 或 `Assessment` 规则识别。先检查正常轨迹能通过，再逐个删除、替换或交换对应字段。[反例源码](trace_replay.py)中的函数名为 `progress_sample`。完整的跨层回归入口为 `make check-harness`。
 
 ## 保证到哪里
 
-新报告契约 `measurement-delivery/6` 覆盖已选且有凭据的时序计算，包括引用交付、部分结果与模型解读超时后保留的计算。旧版本按原契约重放。普通问答、待确认和只有文件预览的场景有各自的规则。前端也只显示与当前指令和答复同源的进展。内部问题数量不能解释成用户尚未完成的任务数。
+报告契约 `measurement-delivery/6` 和 `/7` 覆盖已选且有凭据的时序计算，包括引用交付、部分结果与模型解读超时后保留的计算。旧版本按原契约重放。普通问答、待确认和只有文件预览的场景有各自的规则。前端也只显示与当前指令和答复同源的进展。内部问题数量不能解释成用户尚未完成的任务数。
 
 Lean 证明的是给定输入下的判定关系。源数据真实性、抽取与分类正确性、模型是否选全了用户关心的问题、下一步是否最有业务价值，各有独立验证责任。保留证据能让人复查。业务上是否足够由用户和领域验收决定。
+
+## 另一个例子，避免把“有依据”推成“问题都答完了”
+
+一次 WAMS 首问产生了四个问题，接着生成五条判断。每条判断都引用了同一份有效测量，但都没给出对应问题。用 `5 ≥ 4` 会得出错误结论。这里需要集合关系。
+
+在 [Acceptance.lean](Acceptance.lean) 里，`unlinkedRemainsOpen` 证明没有显式关联时，不论是否有在途动作、判断是否自称有依据、来源是否有效，该问题都保持未回答。[WorkTrace.tla](WorkTrace.tla) 的 `Questions` 逐个核对尚未解决的问题是否仍保留在交付记录中。模型本轮可见的判断结构使用 `refs` 列出数据来源，使用 `answers` 列出对应问题。没有回答任何开放问题时可以提供空列表。即使模型漏掉链接，系统也不会根据名称、数量或排序猜出关系。已取得的成果仍可交给用户继续使用。
+
+## 连上了问题与证据，为什么还要检查判断
+
+本地 WAMS 回放出现过这样一条记录。计算表里是 0.58 Hz，模型把它写成了 58 Hz。公开表格从计算回执重建，显示正确。内部判断引用了真实的结果，还关联了四个问题。只检查引用和关联，就会允许它把四个问题都标成已回答。
+
+解决办法是明确每条引用能够证明什么。引用整份计算只能定位那次计算。要认可某个数值主张，还需把来源、通道、字段、单位和对应值绑定起来。即使数值恰好相同，频率和幅值也不能互换。
+
+当前 `measurement-delivery/7` 的自由文本判断没有这样的字段绑定。对引用测量结果或它的检查视图、含十进制数字的判断，应用保留引用和问题关联，改为提示复核数值、通道与单位，状态为 `limited`。引用指向的结果和报告里的正式计算表均保持原样。这条保守规则同样拦下正确手抄的数字、全角数字和带编号的通道名。它没有检查数字的中文写法，也不自动判断定性解释的业务正确性。
+
+- [Reader.lean](Reader.lean) 中的 `reviewNumber` 判定是否需要复核。`numberNeedsReview` 证明满足条件后只能写入待复核的判断，`assessmentLinks` 证明无论输入如何，处理前后的引用与问题关联保持一致。`noticeCannotConfirm` 阻止把系统生成的复核说明直接提升成已确认结论。
+- [执行入口](../../packages/capstone-agent/src/capstone_agent/native_work.py)把两种判断输入都送到[同一个检查函数](../../packages/capstone-agent/src/capstone_agent/native_series_report.py)。线上查询 8 种布尔组合，原有的问题判定据此保留未结项。数值报告仍可以正常交付。
+- [WorkTrace.tla](WorkTrace.tla) 的 `Assessment` 逐次检查有测量来源的已记录判断。记录中不可保留未绑定的数字，保留的复核说明不得被标成已确认。投影重新查找来源和字符，不读在线结论。用 `trace_check.py --stdin --current-assessments` 可按新规则复查旧轨迹。该例按原契约通过，按新规则在第 28 个事件报出 `Assessment`。原事件和已发布答复不改写。
+
+把检查放在“这项判断能否关闭问题”的入口，用户就能先使用已有的计算结果。下一轮复查时仍知道要核对哪一项、证据在哪里。核心约束是对事实和状态转换的限制，不需要为原则设一个分数。

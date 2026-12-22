@@ -3011,3 +3011,5 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-22 15:03 [fca6d7fea] Four missing-schema cases reproduced. Fifty SDK checks passed with explicit, empty, partial and omitted question links.
 - 2026-12-22 15:03 [fb9f49082] Make question links explicit in the current tool schema without granting implicit coverage or triggering another model call.
 - 2026-12-22 15:21 [fb9f49082] Replayed WAMS. A false 58 Hz finding linked four questions. Lean, TLC and seventeen focused checks confirm review.
+- 2026-12-22 15:22 [1106dc0c6] Require review of numeric model findings to preserve verified measurements and open questions across turns.
+- 2026-12-22 15:47 [1106dc0c6] Matched per-section decisions against the full TLA+ report in 516 cases. Removing coverage fails case 50.

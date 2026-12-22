@@ -462,6 +462,9 @@ def range_sample(path, jar):
 def progress_sample(root, jar):
     """Two separate receipts need their own source, result range and offered step."""
     from capstone_agent.native_series_report import POLICY, _basis, _next_step, measurement_assessment
+    from handoff_agreement import compare_handoffs
+
+    compare_handoffs(jar)
 
     name = "agent_series_analyze"
     access = Access("private-session", "private-run", "private-owner", "access", "source",

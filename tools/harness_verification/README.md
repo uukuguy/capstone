@@ -41,7 +41,7 @@ packages/capstone-agent/.venv/bin/python tools/harness_verification/check.py run
 
 ## 交付判定及实现
 
-[Reader.lean](Reader.lean) 的十二个定理覆盖结构化开头、协议隔离、解码失败、流式片段、合法数据、原始输入独立性、摘要、完成状态和附件读取不足时的交付。七个单点变异须分别使对应证明失败。运行下列命令可在修改规格后重新生成判定表。
+[Reader.lean](Reader.lean) 覆盖协议隔离、流式片段、解码失败、摘要、完成状态、附件处理、交付、下一步和测量判断。完整的定理和故障变体列表分别见 [reader_check.py](reader_check.py) 的 `PROOFS` 与 `FAULTS`。每个变体必须使对应证明失败。运行下列命令可在修改规格后重新生成判定表。
 
 ```sh
 uv run --project packages/capstone-agent python tools/harness_verification/reader_check.py --write
@@ -237,3 +237,11 @@ python tools/harness_verification/trace_check.py --journal "$JOURNAL" --jar "$JA
 [WorkTrace.tla](WorkTrace.tla) 的 `Questions` 独立按标识、登记次序、最新判断、复用关系、回执和本次缺口集合核查。它不读取在线判定表。投影只保留核对所需的等值别名、布尔值和顺序，不传输问题或答案原文。用同一份观察、四个问题和四个判断对照。显式关联全部问题可以通过，判断未关联且逐项列为受限也可以通过。重算校验值后分别测试漏列、冒报完成、移除关联、指向重复目标、移除依据、旧判断和受限判断。每一种都须同时被事件恢复与 TLC 拒绝。
 
 这项验证可以核对问题是否有关联并确认各来源状态。它不能证明模型判断中的每一句话都能从来源推出。对未写入任务契约、也没有登记为问题的用户意图，仍需独立观察目标和语义验收。
+
+### 测量判断和问题核销
+
+[交付示例](HANDOFF.md)将“已选成果、来源和下一步”展开为可单独运行的 TLA+、Lean 4 以及应用回放。时序报告 `measurement-delivery/6` 和 `/7` 使用同一份成果检查。`/7` 还在模型判断生效前核实它是否带有未绑定的十进制数字。生成表管处理决定，宿主代码管来源、字符分类和字段复制。问题状态沿用 `Acceptance` 的判定。服务端复验时同时核对执行和交付的版本。
+
+`WorkTrace.Assessment` 检查每次事件写入后的判断，`WorkTrace.Questions` 再检查哪些问题仍开放。`--current-assessments` 在旧轨迹上复查前一项要求。默认按原记录版本重放。投影只交给 TLC 临时标识和布尔值。一次复查失败不会更改历史。新指令读取早期判断时应用当前的可见性规则。
+
+直接运行 `make check-harness-handoff` 检查定理、表、正反例、[逐项与整份报告的对照](handoff_agreement.py)及多成果轨迹。另用 `make check-harness` 覆盖 SDK、应用、会话与公开交付。
