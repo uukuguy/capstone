@@ -1,6 +1,6 @@
 """Select one verified reference effect trace. The application supplies authenticated facts."""
 
-from .reference_policy import ATTEMPT, CHOICES, EFFECTS, REPLACEMENT, RETAIN, ROUTES, SELECT
+from .reference_policy import ATTEMPT, CHOICES, EFFECTS, REPLACEMENT, RESUME, RETAIN, ROUTES, SELECT
 from .work_graph import require
 
 LEGACY = "work-reference/1"
@@ -36,6 +36,14 @@ def may_attempt(count, *, failed, retry):
 def replace_source(*, authorized, settled, compatible, unique, selected):
     facts = authorized, settled, compatible, unique, selected
     return REPLACEMENT.get(facts, "blocked") if all(type(v) is bool for v in facts) else "blocked"
+
+
+def resume_source(depth, *, authorized, settled, unchanged, passive, compatible, unique, selected):
+    """Only the receiving instruction can authorize evaluation of a pending choice."""
+    facts = authorized, settled, unchanged, passive, compatible, unique, selected
+    if type(depth) is not int or not all(type(v) is bool for v in facts):
+        return "blocked"
+    return RESUME.get((depth, *facts), "blocked")
 
 
 def select_scope(*, offered, selected, independent, opened):

@@ -185,6 +185,31 @@ theorem boundedChain (rows : List (Bool × Bool × Bool)) (d : Nat)
     obtain ⟨length, unchanged⟩ := ih (d + 1) (by omega) next
     exact ⟨by simp; omega, by simpa using unchanged⟩
 
+-- An unresolved choice may be offered after a verified, passive transition.
+-- The old selection never counts as an action in the receiving instruction.
+def resumeSource (d : Nat) (a s u p c one x : Bool) : Replacement :=
+  replaceSource a (retain d s u p) c one x
+
+theorem resumeSelected (d : Nat) (a s u p c one x : Bool) :
+    resumeSource d a s u p c one x = .evaluate ↔
+      a = true ∧ (s = true ∧ u = true ∧ p = true ∧ d < 8) ∧
+        c = true ∧ one = true ∧ x = true := by
+  simp only [resumeSource, replacementSelected, retainIff]
+
+theorem resumeOffered (d : Nat) (a s u p c one x : Bool) :
+    resumeSource d a s u p c one x = .offer ↔
+      a = true ∧ (s = true ∧ u = true ∧ p = true ∧ d < 8) ∧
+        c = true ∧ one = true ∧ x = false := by
+  simp only [resumeSource, replacementOffered, retainIff]
+
+theorem resumeNeedsSelection (d : Nat) (a s u p c one : Bool) :
+    resumeSource d a s u p c one false ≠ .evaluate := by
+  simp [resumeSelected]
+
+theorem resumeBounded (d : Nat) (a s u p c one x : Bool) (limit : 8 ≤ d) :
+    resumeSource d a s u p c one x = .blocked := by
+  simp [resumeSource, replaceSource, retain, Nat.not_lt.mpr limit]
+
 end Reference
 
 #print axioms Reference.savedIff
@@ -214,6 +239,10 @@ end Reference
 #print axioms Reference.cappedAttempts
 #print axioms Reference.retainIff
 #print axioms Reference.boundedChain
+#print axioms Reference.resumeSelected
+#print axioms Reference.resumeOffered
+#print axioms Reference.resumeNeedsSelection
+#print axioms Reference.resumeBounded
 
 open Reference
 
@@ -251,3 +280,12 @@ def main : IO Unit := do
     for f in [false, true] do
       for r in [false, true] do
         IO.println s!"{n} {f} {r} {mayAttempt n f r}"
+  for d in [:9] do
+    for a in [false, true] do
+      for s in [false, true] do
+        for u in [false, true] do
+          for p in [false, true] do
+            for c in [false, true] do
+              for b in [false, true] do
+                for x in [false, true] do
+                  IO.println s!"{d} {a} {s} {u} {p} {c} {b} {x} {repr (resumeSource d a s u p c b x)}"

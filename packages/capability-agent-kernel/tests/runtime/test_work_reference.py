@@ -6,7 +6,7 @@ import pytest
 
 from capability_agent.runtime.work_graph import InvalidPlan
 from capability_agent.runtime.work_reference import (
-    can_select, may_attempt, replace_source, resolve, retain, select_scope, verify_effects,
+    can_select, may_attempt, replace_source, resolve, resume_source, retain, select_scope, verify_effects,
 )
 
 
@@ -17,6 +17,19 @@ def test_direct_attempt_requires_an_unused_error_retry_or_initial_selection():
         assert not may_attempt(count, failed=True, retry=True)
     assert not may_attempt(1, failed=1, retry=True)
     assert not may_attempt(1, failed=True, retry=1)
+
+
+def test_resume_needs_an_unchanged_passive_chain_and_a_new_choice():
+    good = dict(authorized=True, settled=True, unchanged=True, passive=True,
+                compatible=True, unique=True, selected=True)
+    for depth, *flags in product(range(-1, 11), *[(False, True)] * len(good)):
+        route = resume_source(depth, **dict(zip(good, flags, strict=True)))
+        eligible = 0 <= depth < 8 and all(flags[:-1])
+        assert route == ("blocked" if not eligible else "evaluate" if flags[-1] else "offer")
+    for key in good:
+        assert resume_source(0, **{**good, key: 1}) == "blocked"
+    for depth in (False, 0.0, "1", 1000000):
+        assert resume_source(depth, **good) == "blocked"
 
 
 def test_preview_cannot_resolve_a_scope_choice():

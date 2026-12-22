@@ -70,6 +70,25 @@ CHOICES = {
     (True, True, False, True): 'carried',
 }
 
+RESUME = {
+    (0, True, True, True, True, True, True, False): 'offer',
+    (0, True, True, True, True, True, True, True): 'evaluate',
+    (1, True, True, True, True, True, True, False): 'offer',
+    (1, True, True, True, True, True, True, True): 'evaluate',
+    (2, True, True, True, True, True, True, False): 'offer',
+    (2, True, True, True, True, True, True, True): 'evaluate',
+    (3, True, True, True, True, True, True, False): 'offer',
+    (3, True, True, True, True, True, True, True): 'evaluate',
+    (4, True, True, True, True, True, True, False): 'offer',
+    (4, True, True, True, True, True, True, True): 'evaluate',
+    (5, True, True, True, True, True, True, False): 'offer',
+    (5, True, True, True, True, True, True, True): 'evaluate',
+    (6, True, True, True, True, True, True, False): 'offer',
+    (6, True, True, True, True, True, True, True): 'evaluate',
+    (7, True, True, True, True, True, True, False): 'offer',
+    (7, True, True, True, True, True, True, True): 'evaluate',
+}
+
 RETAIN = frozenset({
     (0, True, True, True),
     (1, True, True, True),
