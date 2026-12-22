@@ -323,14 +323,17 @@ def draft_quantity(text):
     lines = [re.sub(r"^[ \t]*\d+[.)、][ \t]+", "", line) for line in text.split("\n")]
     body = "\n".join(lines)
     symbol = r"[A-Za-zΑ-Ωα-ω]"
+    greek = ("alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma "
+             "tau upsilon phi chi psi omega Gamma Delta Theta Lambda Xi Pi Sigma Upsilon Phi Psi Omega").split()
+    variable = rf"(?:{symbol}|\\(?:{'|'.join(greek)}))"
     exempt = set()
     ends = set()
-    for m in re.finditer(rf"(?<![\w.,+\-])([0-9]{{1,9}})[ \t]*[≤<][ \t]*({symbol})[ \t]*[≤<][ \t]*"
+    for m in re.finditer(rf"(?<![\w.,+\-])([0-9]{{1,9}})[ \t]*[≤<][ \t]*({variable})[ \t]*[≤<][ \t]*"
                          r"([0-9]{1,9})(?![\d%％]|[.]\d)", body):
         for part in (1, 3):
             ends.add((m[2], m[part]))
             exempt.update(range(*m.span(part)))
-    for m in re.finditer(rf"(?<!\w)({symbol})[ \t]*[<>=≤≥][ \t]*([0-9]{{1,9}})(?![\d%％]|[.]\d|[ \t]*[A-Za-z])", body):
+    for m in re.finditer(rf"(?<![\w\\])({variable})[ \t]*[<>=≤≥][ \t]*([0-9]{{1,9}})(?![\d%％]|[.]\d|[ \t]*[A-Za-z])", body):
         if m.groups() in ends:
             exempt.update(range(*m.span(2)))
     for m in re.finditer(rf"\{{[1-9](?:{symbol}{{1,16}}|\\[A-Za-z]{{1,32}}\{{{symbol}{{1,16}}\}})\}}", body):

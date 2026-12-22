@@ -25,9 +25,12 @@ EMPTY_INPUTS = digest({"schema": "work-inputs/1", "attached": []})
 
 
 _SYMBOL = r"[a-zA-Zα-ωΑ-Ω]"
-_INTERVAL = re.compile(rf"(?<![\w.,+\-])([0-9]{{1,9}})[ \t]*[<≤][ \t]*({_SYMBOL})[ \t]*[<≤][ \t]*"
+_VARIABLE = (rf"(?:{_SYMBOL}|\\(?:alpha|beta|gamma|delta|epsilon|zeta|eta|theta|iota|kappa|lambda|mu|nu|xi|"
+             r"omicron|pi|rho|sigma|tau|upsilon|phi|chi|psi|omega|Gamma|Delta|Theta|Lambda|Xi|Pi|Sigma|"
+             r"Upsilon|Phi|Psi|Omega))")
+_INTERVAL = re.compile(rf"(?<![\w.,+\-])([0-9]{{1,9}})[ \t]*[<≤][ \t]*({_VARIABLE})[ \t]*[<≤][ \t]*"
                        r"([0-9]{1,9})(?![\d%％]|[.]\d)")
-_BOUNDARY = re.compile(rf"(?<!\w)({_SYMBOL})[ \t]*[=<>≤≥][ \t]*([0-9]{{1,9}})(?![\d%％]|[.]\d|[ \t]*[A-Za-z])")
+_BOUNDARY = re.compile(rf"(?<![\w\\])({_VARIABLE})[ \t]*[=<>≤≥][ \t]*([0-9]{{1,9}})(?![\d%％]|[.]\d|[ \t]*[A-Za-z])")
 _COEFFICIENT = re.compile(rf"\{{[1-9](?:\\[A-Za-z]{{1,32}}\{{{_SYMBOL}{{1,16}}\}}|{_SYMBOL}{{1,16}})\}}")
 
 

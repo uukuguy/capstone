@@ -186,7 +186,8 @@ def draft_sample(path, jar):
         work.bind_dispatch(claim["request"], "token")
         assert work.permit_dispatch(claim["request"], "token", claim["digest"])
         state = work.journal.load()
-        answer = r"1. When 0 < x < 1 the boundaries are x = 0, x = 1. $$x=\frac{a}{2\sqrt{bc}}$$"
+        answer = (r"1. When 0 < x < 1 the boundaries are x = 0, x = 1. $$x=\frac{a}{2\sqrt{bc}}$$"
+                  r" $0 < \zeta < 1$, $\zeta = 1$, $\zeta = 0$.")
         if prepared:
             answer = "I can stop here."
         else:
@@ -207,7 +208,8 @@ def draft_sample(path, jar):
                 assert (exc.rule, exc.position) == ("ObservationGoal", len(events)), str(exc)
             else:
                 raise AssertionError("A limited stop was counted as an independent answer")
-        for body in ([answer] if prepared else ["1.234 Hz", "1. ０.７８９", "x = 1e-3", "0 < x < 1, x = 0.789"]):
+        for body in ([answer] if prepared else ["1.234 Hz", "1. ０.７８９", "x = 1e-3", "0 < x < 1, x = 0.789",
+                                                r"$0 < \zeta < 1$, $\zeta = 0.789$"]):
             try:
                 check_draft(state, body)
             except InvalidPlan:
@@ -223,7 +225,7 @@ def draft_sample(path, jar):
                 assert (exc.rule, exc.position) == ("Draft", len(events)), str(exc)
             else:
                 raise AssertionError("Premature draft passed the trace check")
-    print("Host and WorkTrace rejected four unsupported quantities and one premature delivery.")
+    print("Host and WorkTrace rejected five unsupported quantities and one premature delivery.")
 
 
 def guidance_sample(path, jar):
