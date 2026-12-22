@@ -461,7 +461,7 @@ def range_sample(path, jar):
 
 def progress_sample(root, jar):
     """Two separate receipts need their own source, result range and offered step."""
-    from capstone_agent.native_series_report import POLICY, _basis, _next_step
+    from capstone_agent.native_series_report import POLICY, _basis, _next_step, measurement_assessment
 
     name = "agent_series_analyze"
     access = Access("private-session", "private-run", "private-owner", "access", "source",
@@ -492,12 +492,29 @@ def progress_sample(root, jar):
                                        "Data rows 1–100 contain 100 uniform samples at a fixed rate.",
                                        sources[-1], heading, steps[-1]]))
         text = "\n\n".join(panels)
-        work.deliver(dict(text=text, refs=["p1", "p2"], outcome="limited", limits=[]))
+        ticket = work.claim(managed=True)
+        work.bind_dispatch(ticket["request"], "review")
+        assert work.permit_dispatch(ticket["request"], "review", ticket["digest"])
+        finding = measurement_assessment(
+            dict(id="f", version=0, kind="finding", refs=["p1"], status="supported", text="58 Hz"),
+            work.journal.load()["nodes"], "继续分析" if zh else "Continue")
+        answer = dict(text=text, refs=["p1", "p2"], outcome="limited", limits=["f"])
+        work.decide(ticket["request"], {}, records=[finding], require_assessments=True, build_answer=lambda _: answer)
         events = open_rows(path)
         rows = project(events)
+        assert len(rows[-1]["assessments"]) == 1 and finding["status"] == "limited"
         assert rows[-1]["progress"]["enabled"] and len(rows[-1]["progress"]["selected"]) == 2
         assert all(v not in tla(tuple(rows)) for v in ("private-", *sources, *steps, "111111111111"))
         validate(rows, jar)
+        for wrong in [dict(text="58 Hz", status="supported"), dict(text="０.５８ Hz"), dict(status="supported")]:
+            changed = deepcopy(events)
+            changed[-1]["patch"]["nodes"]["f"].update(wrong)
+            try:
+                validate(project(checked_events(reseal(changed))), jar)
+            except TraceError as exc:
+                assert (exc.rule, exc.position) == ("Assessment", len(events)), str(exc)
+            else:
+                raise AssertionError("An unbound measurement judgment passed")
         for wrong in [panels[0], text.replace(sources[0], sources[1]), "\n\n".join(reversed(panels)),
                       text.replace("\n\n" + heading + "\n\n" + steps[1], ""),
                       text.replace(steps[0], steps[1]), text.replace(steps[0], "Monitoring is active."),
@@ -510,7 +527,7 @@ def progress_sample(root, jar):
                 assert (exc.rule, exc.position) == ("Handoff", len(events)), str(exc)
             else:
                 raise AssertionError("A broken result handoff passed")
-    print("WorkTrace checked two bilingual handoffs and rejected sixteen substitutions.")
+    print("WorkTrace checked two bilingual handoffs and rejected sixteen substitutions and six assessment faults.")
 
 
 def observation_sample(path, jar):

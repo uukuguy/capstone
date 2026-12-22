@@ -3009,3 +3009,5 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-22 15:00 [b76f7a201] Scoped gate passed in 573.70 seconds with temporary PostgreSQL. Verified documentation, links, working tree and graph layout.
 - 2026-12-22 15:00 [fca6d7fea] Recorded the delivery contract, offline proofs, actual runtime costs and the unresolved assessment links.
 - 2026-12-22 15:03 [fca6d7fea] Four missing-schema cases reproduced. Fifty SDK checks passed with explicit, empty, partial and omitted question links.
+- 2026-12-22 15:03 [fb9f49082] Make question links explicit in the current tool schema without granting implicit coverage or triggering another model call.
+- 2026-12-22 15:21 [fb9f49082] Replayed WAMS. A false 58 Hz finding linked four questions. Lean, TLC and seventeen focused checks confirm review.

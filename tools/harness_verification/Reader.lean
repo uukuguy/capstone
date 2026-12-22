@@ -305,6 +305,40 @@ theorem partialCanContinue (c : Bool) : display c .limited = .resume := by rfl
 
 theorem clarificationVisible (c : Bool) : display c .needsInput = .confirm := by rfl
 
+-- Free text can name a receipt without binding a quantity to a field.
+-- Preserve links, but do not certify that text as a measured fact.
+structure Finding where
+  text : String
+  status : String
+  refs : List String
+  targets : List String
+
+def reviewNumber (measured decimal notice : Bool) : Bool :=
+  measured && (decimal || notice)
+
+def assess (measured decimal : Bool) (note : String) (f : Finding) : Finding :=
+  if reviewNumber measured decimal (f.text == note)
+  then {f with text := note, status := "limited"}
+  else f
+
+theorem numberNeedsReview (note : String) (f : Finding) :
+    assess true true note f = {f with text := note, status := "limited"} := by
+  simp [assess, reviewNumber]
+
+theorem noticeCannotConfirm (f : Finding) :
+    (assess true false f.text f).status = "limited" := by simp [assess, reviewNumber]
+
+theorem assessmentLinks (m d : Bool) (note : String) (f : Finding) :
+    (assess m d note f).refs = f.refs ∧ (assess m d note f).targets = f.targets := by
+  unfold assess
+  split <;> exact ⟨rfl, rfl⟩
+
+theorem unrelatedUnchanged (d : Bool) (note : String) (f : Finding) :
+    assess false d note f = f := by rfl
+
+theorem qualitativeUnchanged (note : String) (f : Finding) (h : f.text ≠ note) :
+    assess true false note f = f := by simp [assess, reviewNumber, h]
+
 end Reader
 
 #print axioms Reader.noObjectFallback
@@ -346,6 +380,11 @@ end Reader
 #print axioms Reader.completionOnly
 #print axioms Reader.partialCanContinue
 #print axioms Reader.clarificationVisible
+#print axioms Reader.numberNeedsReview
+#print axioms Reader.noticeCannotConfirm
+#print axioms Reader.assessmentLinks
+#print axioms Reader.unrelatedUnchanged
+#print axioms Reader.qualitativeUnchanged
 
 open Reader
 
@@ -392,3 +431,7 @@ def main : IO Unit := do
   for c in [false, true] do
     for s in [Status.complete, .reported, .limited, .needsInput] do
       IO.println s!"{c} {repr s} {repr (display c s)}"
+  for m in [false, true] do
+    for d in [false, true] do
+      for n in [false, true] do
+        IO.println s!"{m} {d} {n} {reviewNumber m d n}"

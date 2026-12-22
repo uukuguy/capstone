@@ -705,6 +705,30 @@ OUTPUT_NOTICES = {
 }
 
 
+def assessment_projection(state, alias, current):
+    """Derive observation lineage independently. Keep all prose outside the trace."""
+    policy = state["scope"].get("product_policy")
+    for source in state["nodes"].values():
+        scope = source.get("scope", {})
+        if (source.get("tool") in MEASUREMENT_TOOLS and scope.get("instruction") == state["scope"].get("instruction")
+                and "measurement-delivery/7" in {policy, scope.get("product_policy")}
+                and policy != scope.get("product_policy")):
+            raise ValueError("Changed measurement policy")
+    if not current and policy != "measurement-delivery/7":
+        return set()
+    notes = {"对照计算结果表复核这项判断的数值、通道和单位。",
+             "Check the value, channel and unit against the measurement table."}
+    nodes, assessments = state["nodes"], set()
+    for key, node in nodes.items():
+        if node["kind"] != "finding" or node["status"] not in {"supported", "refuted", "limited"}:
+            continue
+        if any(nodes[nodes[ref].get("source_node", ref)].get("tool") in MEASUREMENT_TOOLS
+               for ref in node["refs"]):
+            assessments.add(record(node=alias(key), numeric=bool(re.search(r"\d", node["text"])),
+                                   notice=node["text"] in notes, limited=node["status"] == "limited"))
+    return assessments
+
+
 def question_projection(state, alias):
     """Keep identities and ordering for TLC. Do not use the online coverage decision."""
     sets = dict(qOpen=set(), qFindings=set(), qEvidence=set(), qActions=set())
@@ -878,7 +902,7 @@ def tla(value):
 
 def project(events, *, current_materials=False, current_references=False, expected_reference=None,
             current_planning=False, current_guidance=False, current_drafts=False, current_scopes=False,
-            expected_observation=None, history=None):
+            current_assessments=False, expected_observation=None, history=None):
     if expected_reference not in (None, "recall", "refresh", "replacement"):
         raise ValueError("Unknown reference expectation")
     if expected_observation is not None:
@@ -913,6 +937,7 @@ def project(events, *, current_materials=False, current_references=False, expect
                                           else dict(enabled=False))
             row.update(draft_projection(state, row, current_drafts))
             row.update(staging_projection(state, alias, current_drafts))
+            row["assessments"] = assessment_projection(state, alias, current_assessments)
             if current_scopes and "replacement" in state["scope"]:
                 row["scopeChoice"] = True
             row["retroPlan"] = current_planning
@@ -995,6 +1020,8 @@ def main():
                         help="Apply file-work evidence rules to an archived attachment task.")
     parser.add_argument("--current-drafts", action="store_true",
                         help="Check archived attachment responses for early unsupported model answers.")
+    parser.add_argument("--current-assessments", action="store_true",
+                        help="Check previous measurement findings for unbound numeric claims.")
     parser.add_argument("--current-scopes", action="store_true",
                         help="Check archived scope changes for a missing or implicit choice after opening a file.")
     parser.add_argument("--expect-reference", choices=("recall", "refresh", "replacement"),
@@ -1015,7 +1042,7 @@ def main():
         rows = project(events, current_materials=args.current_materials, current_references=args.current_references,
                        expected_reference=args.expect_reference, current_planning=args.current_planning,
                        current_guidance=args.current_guidance, current_drafts=args.current_drafts,
-                       current_scopes=args.current_scopes,
+                       current_scopes=args.current_scopes, current_assessments=args.current_assessments,
                        expected_observation=private_input(args.expect_observation, 65536),
                        history=private_input(args.history, MAX_BYTES))
         validate(rows, args.jar, closed=not args.prefix, managed=not args.unmanaged)

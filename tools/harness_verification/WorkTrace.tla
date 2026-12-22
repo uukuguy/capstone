@@ -187,6 +187,11 @@ Handoff(h) ==
     /\ h.next \subseteq h.offers
     /\ (h.pending => \A i \in DOMAIN h.selected : \E a \in h.next : a[1] = i)
 
+\* A reference to a calculation identifies its result, not a specific field.
+\* Inspect each intermediate finding before it can settle a question.
+Assessment(e) ==
+    \A f \in e.assessments : ~f.numeric /\ (f.notice => f.limited)
+
 \* Resolve each question by identity. New evidence needs a new assessment,
 \* unless it is a reused request or the same observation in another view.
 QuestionAnswered(e, q) ==
@@ -469,6 +474,7 @@ Check(i) ==
        ELSE IF ~RangeRead(p, e) THEN "RangeRead"
        ELSE IF ~Receipt(p, e) THEN "Receipt"
        ELSE IF ~Delivery(p, e) THEN "Delivery"
+       ELSE IF ~Assessment(e) THEN "Assessment"
        ELSE IF ~Questions(e) THEN "Questions"
        ELSE IF ~Scope(e) THEN "Scope"
        ELSE IF ~Output(p, e) THEN "Output"

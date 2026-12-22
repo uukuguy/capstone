@@ -12,7 +12,7 @@ from .native_materials import (DISCOVERY, DRAFT_POLICY, MEASUREMENTS, OPEN, RANG
                                _series_source, guidance_only, material_limits, staged_ranges, uncovered_previews)
 from .reader_handoff import Product, handoff
 from .reader_notation import unbound_number
-from .reader_policy import DRAFT_ROUTES, MATERIAL_ROUTES, RECOVERY_HINTS
+from .reader_policy import DRAFT_ROUTES, MATERIAL_ROUTES, RECOVERY_HINTS, REVIEW_NUMBER
 
 
 LEGACY_POLICY = "measurement-delivery/1"
@@ -20,14 +20,39 @@ PLAN_POLICY = "measurement-delivery/2"
 TIMEOUT_POLICY = "measurement-delivery/3"
 REFERENCE_POLICY = "measurement-delivery/4"
 RESUME_POLICY = "measurement-delivery/5"
-POLICY = "measurement-delivery/6"
-REPORT_POLICIES = (POLICY, RESUME_POLICY, REFERENCE_POLICY)
+POLICY = "measurement-delivery/7"
+HANDOFF_POLICIES = (POLICY, "measurement-delivery/6")
+REPORT_POLICIES = (*HANDOFF_POLICIES, RESUME_POLICY, REFERENCE_POLICY)
 TIMEOUT_POLICIES = (*REPORT_POLICIES, TIMEOUT_POLICY)
 POLICIES = (*TIMEOUT_POLICIES, PLAN_POLICY, LEGACY_POLICY)
 LEGACY_DRAFT = "file-draft/1"
 NOTICE_ROUTES = frozenset({"coverage", "partialReport", "directory", "previous", "limited"})
 EMPTY_INPUTS = digest({"schema": "work-inputs/1", "attached": []})
 RECOVERY_POLICY = "work-recovery-notice/1"
+REVIEW_NOTES = ("对照计算结果表复核这项判断的数值、通道和单位。",
+                "Check the value, channel and unit against the measurement table.")
+
+
+def measurement_assessment(item, sources, instruction):
+    """A model citation is not a field-level binding. Preserve the evidence and question links."""
+    if item.get("kind") != "finding" or item.get("status") not in ("supported", "refuted", "limited"):
+        return item
+    text, refs = item.get("text"), item.get("refs", [])
+    # Leave malformed proposals unchanged for the normal schema checks.
+    if (not isinstance(text, str) or len(text) > 1024 or not isinstance(refs, list)
+            or not all(isinstance(k, str) for k in refs)):
+        return item
+    roots = (sources.get(k, {}).get("source_node", k) for k in refs)
+    measured = any(sources.get(root, {}).get("tool") in MEASUREMENTS for root in roots)
+    if not REVIEW_NUMBER[measured, any(c.isdecimal() for c in text), text in REVIEW_NOTES]:
+        return item
+    note = REVIEW_NOTES[0 if re.search(r"[\u3400-\u9fff]", instruction) else 1]
+    return dict(item, status="limited", text=note)
+
+
+def assessment_view(nodes, instruction):
+    """Apply current visibility to legacy material without mutating its journal."""
+    return {k: measurement_assessment(row, nodes, instruction) for k, row in nodes.items()}
 
 
 def draft_route(state, text=None):
@@ -205,14 +230,14 @@ def _fits(record, zh, *, policy=POLICY):
         comparison = (f"同一拟合段内，两种方法的频率估计相差 {delta} Hz，阻尼比相差 {points} 个百分点。" if zh else
                       f"On the same segment the frequency estimates differ by {delta} Hz and the damping estimates "
                       f"differ by {points} percentage points.")
-        if (a < 0 < b or b < 0 < a) and policy == POLICY:
+        if (a < 0 < b or b < 0 < a) and policy in HANDOFF_POLICIES:
             comparison += ("两项阻尼估计符号相反，需对照相邻时窗中的幅值变化判断增长或衰减。" if zh else
                            " The estimates have opposite signs. Compare amplitudes in adjacent windows to check the trend.")
         elif a < 0 < b or b < 0 < a:
             comparison += ("两项阻尼估计符号相反，无法据此确定振幅增长或衰减。" if zh else
                            " The estimates have opposite signs. They do not establish growth or decay.")
         lines.append(comparison)
-    if policy == POLICY:
+    if policy in HANDOFF_POLICIES:
         lines.append("阻尼比受方法和时窗影响。请用其他时窗与通道复核，再结合运行记录判断振荡来源和风险等级。" if zh else
                      "Damping depends on the method and window. Check other windows, channels and operating records "
                      "before assigning a source or risk level.")
@@ -307,7 +332,7 @@ def render_series(record, zh, *, policy=POLICY):
 
 def _calculation_history(proof, zh, policy):
     if "replacement" in proof:
-        if policy in (RESUME_POLICY, POLICY) and "via" in proof["replacement"]["origin"]:
+        if policy in (*HANDOFF_POLICIES, RESUME_POLICY) and "via" in proof["replacement"]["origin"]:
             return ("已恢复上次未完成的文件切换。沿用前次选定的分析范围，本轮对上次换入的附件重新计算。" if zh else
                     "This run resumed the pending file change. It used the previous analysis bounds "
                     "and calculated new results for the previously selected file.")
@@ -388,7 +413,7 @@ def _assemblies(nodes, refs, zh, *, policy=POLICY, published=None):
         proof = nodes[key]["receipt"]["outline"]["calculation"]
         history = _calculation_history(proof, zh, policy) if policy in REPORT_POLICIES else ""
         section = "\n\n".join(s for s in (title, history, render_series(record, zh, policy=policy)) if s)
-        if policy == POLICY:
+        if policy in HANDOFF_POLICIES:
             receipt = nodes[key]["receipt"]
             source, = receipt["outline"]["program_inputs"]
             section += "\n\n" + _basis(source, zh)
@@ -436,7 +461,7 @@ def _compose(panel, notes, zh, limited, *, policy=POLICY):
     items = [panel]
     if notes:
         items += ["### 解读与建议" if zh else "### Interpretation and next steps", notes]
-    if limited and policy != POLICY:
+    if limited and policy not in HANDOFF_POLICIES:
         items.append("已保留上面的计算结果。还有要求或说明未能核实，可在本会话继续补充。" if zh else
                      "The measurements above are saved. Some requirements or explanations remain unverified. "
                      "You can continue in this conversation.")
@@ -603,7 +628,7 @@ def timeout_report(nodes, instruction, *, check_coverage=True, policy=POLICY, pu
     else:
         keys, panel = _assemblies(nodes, (), zh, policy=policy, published=published)
     require(keys, "No independent calculation to deliver")
-    if policy == POLICY:
+    if policy in HANDOFF_POLICIES:
         notice = ("本轮解读超时。计算结果已保存，可在本会话继续解读。" if zh else
                   "Interpretation timed out. The results are saved. Continue the interpretation here.")
         return keys, panel + "\n\n" + notice
@@ -617,6 +642,8 @@ def timeout_report(nodes, instruction, *, check_coverage=True, policy=POLICY, pu
 def verify_report(nodes, result, instruction, *, policy=POLICY, timed_out=False, check_coverage=True, direct=False):
     """Check the panel, its owner refs and its separation from prose on replay."""
     require(policy in POLICIES, "Unknown measurement delivery policy")
+    if policy == POLICY:
+        require(assessment_view(nodes, instruction) == nodes, "Unbound measurement assessment")
     if direct or "reported_from" in result:
         require(not direct or "reported_from" not in result, "Ambiguous delivery")
         reply = measurement_reply(nodes, instruction, policy=policy, selected=result.get("reported_from"), published=result)
@@ -653,7 +680,7 @@ def verify_report(nodes, result, instruction, *, policy=POLICY, timed_out=False,
     if limited:
         if text == _compose(panel, "", zh, True, policy=policy):
             return
-        if policy != POLICY:
+        if policy not in HANDOFF_POLICIES:
             notes = notes.removesuffix(_compose("", "", zh, True, policy=policy))
     require(bool(notes) and notes == _commentary(notes) and text == _compose(panel, notes, zh, limited, policy=policy),
             "Measurement delivery differs from its sources")

@@ -3625,6 +3625,74 @@ def numeric_python(monkeypatch):
     monkeypatch.setattr(sys.modules[__name__], "native_pi_launch", local_python)
 
 
+def test_measurement_assessment_follows_inspected_fields_without_changing_the_previous_journal():
+    from copy import deepcopy
+    from capstone_agent.native_series_report import REVIEW_NOTES, assessment_view
+
+    nodes = {"source": {"tool": "agent_series_analyze"},
+             "field": {"tool": "inspect", "source_node": "source"},
+             "ordinary": {"tool": "lookup"},
+             "f": dict(kind="finding", status="refuted", refs=["field"], targets=["quality"], text="58 Hz"),
+             "g": dict(kind="finding", status="supported", refs=["ordinary"], text="Version 3")}
+    original = deepcopy(nodes)
+    corrected = assessment_view(nodes, "继续")
+    assert nodes == original
+    assert corrected["f"] == dict(nodes["f"], status="limited", text=REVIEW_NOTES[0])
+    assert corrected["g"] == nodes["g"]
+    assert assessment_view(corrected, "继续") == corrected
+
+
+@pytest.mark.parametrize("claim,restricted", [
+    ("No low frequency oscillation. There is a 58 Hz harmonic.", True),
+    ("A peak at ０.５８ Hz.", True),
+    ("The amplitude is 1.25 Hz.", True),
+    ("The repeating peak warrants a second window.", False),
+])
+def test_measurement_finding_cannot_certify_its_own_number(tmp_path, numeric_python, claim, restricted):
+    from copy import deepcopy
+    from math import sin, pi
+    from capstone_agent.native_series_report import verify_report
+
+    data = ("s,A\n" + "".join(f"{i/40},{2*sin(2*pi*1.25*i/40)}\n" for i in range(3200))).encode()
+    cfg, first, _, _ = sdk_material(tmp_path, data)
+    second = select("agent_series_analyze", {"time_column": 1, "band_hz": [.3, 4]}, "measure")
+    sent = []
+
+    def finish():
+        packet = work_view(sent[-1])
+        key, = [k for k in packet["eligible_refs"] if packet["index"][k]["tool"] == "agent_series_analyze"]
+        return select("agent_work", {"deliver": "Check the trend in a separate window.",
+            "questions": [{"id": "peak", "text": "What repeats?"}],
+            "findings": [{"id": "f", "text": claim, "refs": [key], "answers": ["peak"], "status": "supported"}]},
+            "final")
+
+    answers = []
+    requests, _, state = run_sdk(tmp_path, cfg, [first, second, finish], on_request=sent.append,
+                                 on_checkpoint=lambda answer, events: answers.append(answer))
+    row, result = state["nodes"]["f"], state["result"]
+    assert answers == [result["text"]]
+    assert len(requests) == 3 and row["targets"] == ["peak"]
+    assert len(row["refs"]) == 1 and row["refs"][0] in result["references"]
+    assert "1.25 Hz" in result["text"] and "58 Hz" not in result["text"]
+    assert delivery_receipt(tmp_path, REQUEST, result["text"])["outcome"] == result["outcome"]
+    from capstone_agent.native_work import _bound_receipt
+    previous = deepcopy(state)
+    previous["scope"]["product_policy"] = "measurement-delivery/6"
+    with pytest.raises(ValueError, match="Measurement policy"):
+        _bound_receipt(previous, REQUEST.task_id, REQUEST.managed_workspace, REQUEST.parent_attempt_id,
+                       REQUEST.instruction, result["text"])
+    if not restricted:
+        assert row["text"] == claim and row["status"] == "supported" and result["outcome"] == "complete"
+        return
+    assert claim not in row["text"] and "measurement" in row["text"]
+    assert row["status"] == result["outcome"] == "limited" and set(result["limits"]) == {"peak", "f"}
+    for status, content in [("supported", claim), ("limited", claim), ("supported", row["text"])]:
+        forged = deepcopy(state["nodes"])
+        forged["f"].update(text=content, status=status)
+        with pytest.raises(ValueError, match="measurement assessment"):
+            verify_report(forged, result, REQUEST.instruction)
+
+
 @pytest.mark.parametrize("with_graph", [False, True])
 def test_sdk_series_calculation_is_an_optional_read_of_an_opened_version(tmp_path, numeric_python, with_graph):
     from math import sin, pi
@@ -3656,7 +3724,7 @@ def test_sdk_series_calculation_is_an_optional_read_of_an_opened_version(tmp_pat
         return _bound_receipt(updated, REQUEST.task_id, REQUEST.managed_workspace, REQUEST.parent_attempt_id,
                               REQUEST.instruction, updated["result"]["text"])
     assert "Proposed live feed" in body and "unconfirmed" in body and "no live feed" in body
-    assert state["scope"]["product_policy"] == "measurement-delivery/6"
+    assert state["scope"]["product_policy"] == "measurement-delivery/7"
     assert f"File version {resource['version']}." in body
     assert f"Content fingerprint `{str(resource['sha256'])[:12]}`" in body and len(body.split("#### Next step")) == 2
     assert "maximum window amplitude" in body and "different frequencies" in body
@@ -3716,6 +3784,9 @@ def test_sdk_series_calculation_is_an_optional_read_of_an_opened_version(tmp_pat
             verify_report(mixed, dict(state["result"], outcome="limited"), QUERY, timed_out=timeout)
     legacy = deepcopy(state)
     legacy["scope"]["product_policy"] = LEGACY_POLICY
+    for row in legacy["nodes"].values():
+        if "product_policy" in row["scope"]:
+            row["scope"]["product_policy"] = LEGACY_POLICY
     _, panel = _assemblies(state["nodes"], state["result"]["references"], False, policy=LEGACY_POLICY)
     legacy["result"]["text"] = _compose(panel, "Retain the original interpretation.", False, False)
     assert "Proposed live feed" not in legacy["result"]["text"]

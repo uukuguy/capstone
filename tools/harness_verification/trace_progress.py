@@ -6,7 +6,7 @@ section equality is checked separately when the application reopens a receipt.
 import json
 import re
 
-# Golden public phrases for measurement-delivery/6. These are finite actions,
+# Golden public phrases for measurement-delivery/6 and /7. These are finite actions,
 # not a classifier for model text. Never transfer response text to TLC.
 ACTIONS = (
     ("请补充连续采样记录或扩大分析时窗，再复核峰频并进行滑窗回放。",
@@ -50,9 +50,9 @@ def _selection(nodes, refs, tools):
 
 def progress_projection(state, result, alias, tools):
     policy = state["scope"].get("product_policy")
-    if policy is not None and policy not in {f"measurement-delivery/{n}" for n in range(1, 7)}:
+    if policy is not None and policy not in {f"measurement-delivery/{n}" for n in range(1, 8)}:
         raise ValueError("Unknown product policy")
-    if (policy != "measurement-delivery/6" or state["status"] != "done"
+    if (policy not in {"measurement-delivery/6", "measurement-delivery/7"} or state["status"] != "done"
             or not result or result["outcome"] == "needs_input"):
         return dict(enabled=False)
     refs = result["references"]

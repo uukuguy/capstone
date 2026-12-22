@@ -34,6 +34,7 @@ from .native_materials import (CHOICE_POLICY, DISCOVERY, MATERIAL_POLICY, MEASUR
                                series_fingerprint, series_receipt, unresolved_scope,
                                verify_predecessor)
 from .native_series_report import (POLICY as REPORT_POLICY, REPORT_POLICIES, TIMEOUT_POLICIES, bind_report, check_draft,
+                                   assessment_view, measurement_assessment,
                                    check_projected_draft, draft_route, measurement_reply, output_notice, timeout_report,
                                    RECOVERY_POLICY, recovery_notice, verify_report)
 from .work_selection import parameter_edit, plan_references, selected_report, series_action, series_reference
@@ -497,7 +498,7 @@ def _selected_work(storage, request, config, source_revision, *, depth=0, select
             return None
         recovery = recovery_view(state)
         historical = {"historical_only": True, "source_attempt": previous,
-                      **handoff_view(state["nodes"]), "prior_stage": state["status"],
+                      **handoff_view(assessment_view(state["nodes"], state["instruction"])), "prior_stage": state["status"],
                       "unconfirmed_requests": recovery["unconfirmed"],
                       "notice": "Recheck relevant findings. No evidence or pending action was transferred. "
                                 "Check unconfirmed requests with the original owner before repeating work."}
@@ -1110,7 +1111,7 @@ class NativeWork:
         changes = proposal.get("changes", [])
         require(isinstance(changes, list) and all(isinstance(item, dict) and item.get("tool") != INSPECT
                 for item in changes), "Use inspect for stored fields")
-        edits = [{"version": 0, **item} for item in changes]
+        edits = [measurement_assessment({"version": 0, **item}, self.index, self.input) for item in changes]
         for edit in edits:
             if "tool" not in edit:
                 continue
@@ -1146,8 +1147,10 @@ class NativeWork:
             links = self._links(finding.get("refs", []))
             status = ("supported" if not links.get("diagnostics")
                       and all(self.index[k]["status"] == "ok" for k in links["refs"]) else "limited")
-            item = dict(status=finding.get("status", status), text=text(finding.get("text")), **links,
+            item = dict(kind="finding", status=finding.get("status", status), text=text(finding.get("text")), **links,
                         **({"targets": finding["answers"]} if "answers" in finding else {}))
+            item = measurement_assessment(item, self.index, self.input)
+            item.pop("kind")
             if key in self.basis:
                 require(self.basis[key] == item, "Use a new finding id for a changed assessment")
             elif "id" in finding or item not in self.basis.values():
@@ -1765,6 +1768,10 @@ def _bound_receipt(state, task, workspace, attempt, instruction, answer, *, nati
                 for row in nodes.values() if row["kind"] in {"external", "read"}
                 and row.get("scope", {}).get("instruction") == state["scope"].get("instruction")),
             "Material policy differs from the execution scope")
+    require(all(row.get("scope", {}).get("product_policy") == state["scope"].get("product_policy")
+                for row in nodes.values() if row.get("tool") in MEASUREMENTS
+                and row.get("scope", {}).get("instruction") == state["scope"].get("instruction")),
+            "Measurement policy differs from the execution scope")
     if "product_policy" in state["scope"] or check_coverage:
         if state["scope"].get("draft_policy") in STAGED_POLICIES:
             require(all(row.get("scope") == state["scope"] and row["revision"] == state["revision"]
