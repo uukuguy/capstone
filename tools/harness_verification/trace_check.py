@@ -30,6 +30,8 @@ REASONS = {"failed", "cancelled", "timeout", "cleanup_unconfirmed"}
 RECOVERY = {"clear", "correct", "replan", "held", "changed", "repair"}
 OUTCOMES = {"complete", "limited", "needs_input"}
 PENDING = {"waiting", "running", "ready", "suspended"}
+SHOW_TOOL = "agent_show_saved_result"
+MEASUREMENT_TOOLS = frozenset({"agent_series_analyze", SHOW_TOOL})
 REFERENCE_VALUES = {"saved", "evaluate", "lookup", "bind", "run", "preview", "model", "recall",
                     "calculate", "refresh", "replacement", "unknown"}
 MAX_ROWS = 4096
@@ -203,7 +205,7 @@ def reference_projection(state, alias):
         raise ValueError("Unknown scope selection policy")
     uses = "reference_policy" in scope and "parameter_edit" in scope
     extra, measured = False, False
-    raw_reads, selected = set(), set()
+    raw_reads, selected, shows = set(), set(), set()
 
     def tag(value):
         return value if value in REFERENCE_VALUES else "unknown"
@@ -213,12 +215,14 @@ def reference_projection(state, alias):
             continue
         if row.get("tool") in {"agent_resource_open", "agent_resource_read", "bash"} and row.get("request"):
             raw_reads.add(alias(key))
-        if row.get("tool") == "agent_series_analyze" and row.get("request"):
+        if row.get("tool") in MEASUREMENT_TOOLS and row.get("request"):
             selected.add(alias(key))
         if row.get("tool") == "agent_resource_open" and row.get("request"):
             extra = True
-        if row.get("tool") != "agent_series_analyze" or row["status"] != "ok":
+        if row.get("tool") not in MEASUREMENT_TOOLS or row["status"] != "ok":
             continue
+        if row["tool"] == SHOW_TOOL:
+            shows.add(alias(key))
         measured = True
         receipt = row["receipt"]
         outline = receipt.get("outline") or {}
@@ -307,7 +311,8 @@ def reference_projection(state, alias):
                          repeated="repetition" in proof, amended="origin" in ref and "parameters" in ref))
     return dict(resolutions=facts, replacements=replacements, referenceEdit=uses, redundantOpen=extra, measured=measured,
                 scopeUses=selections, scopeChoice="scope_choice" in scope,
-                rawReads=raw_reads, selectedCalculations=selected,
+                rawReads=raw_reads, selectedCalculations=selected, shows=shows,
+                showTool=alias(SHOW_TOOL), measurementTools=alias.many(MEASUREMENT_TOOLS),
                 referencePriority=scope.get("reference_policy") == "work-reference/2")
 
 
@@ -375,7 +380,7 @@ def draft_projection(state, row, current):
             elif name == "bash":
                 processed |= bool(data.get("program_inputs"))
             else:
-                processed |= name in {series, "agent_resource_read"} or bool(data.get("observation_ref"))
+                processed |= name in MEASUREMENT_TOOLS or name == "agent_resource_read" or bool(data.get("observation_ref"))
     return dict(fileDraft=policy and (source or opened), draftData=processed,
                 clockReady=preview and not other and series in state["binding"].get("direct", ()),
                 draftNumber=bool(policy and state["result"] and draft_quantity(state["result"]["text"])))
@@ -422,7 +427,7 @@ def material_projection(state, result, alias, current):
                  if r.get("host_requirement") and r["status"] == "resolved"}
     for key, row in nodes.items():
         tool = row.get("tool")
-        series = tool == "agent_series_analyze"
+        series = tool in MEASUREMENT_TOOLS
         if row["status"] != "ok":
             if series and row["status"] in {"error", "gap", "unknown", "partial", "conflict"}:
                 facts["calcFailed"] = True
@@ -530,7 +535,6 @@ def projection(state, patch, details, kind, alias, current_materials=False, curr
                                      for n in nodes.values())),
                 reportReceipt=alias(result.get("reported_from")),
                 reportDelivery=details.get("reason") == "selected_report" and details.get("author") == "host",
-                seriesTool=alias("agent_series_analyze"),
                 kind=kind, seq=state["seq"], rev=state["revision"], phase=phase, owner=alias.fingerprint(binding),
                 policy=alias.fingerprint(policy), scope=alias.fingerprint(state["scope"]), reset=details.get("reset", False),
                 models=state["model_count"], reads=state["read_count"],

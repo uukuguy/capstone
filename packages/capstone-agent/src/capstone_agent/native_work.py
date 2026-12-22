@@ -23,7 +23,8 @@ from .data_gateway_relay import work_query_label
 from .native_tool_composition import COMPOSITION_POLICY
 from .general_pi_storage import request_hash
 from .reader_update import ReaderUpdates
-from .native_materials import (CHOICE_POLICY, DISCOVERY, MATERIAL_POLICY, SERIES, NativeMaterials, ScopeCandidate,
+from .native_materials import (CHOICE_POLICY, DISCOVERY, MATERIAL_POLICY, MEASUREMENTS, SERIES, SHOW,
+                               NativeMaterials, ScopeCandidate,
                                bind_reference, current_citation,
                                material_limits, passive_revision,
                                prior_calculations, program_inputs, reference_actions, relink_calculation, result_ref,
@@ -38,6 +39,7 @@ _SELECTIONS = {
     "agent_tool_search": {},
     "agent_resource_open": {"max_retries": 1},
     SERIES: {},
+    SHOW: {},
     "agent_runtime_tools": {"until": "agent_tool_load"},
     "agent_tool_load": {"until": "agent_tool_load"},
 }
@@ -598,6 +600,9 @@ class NativeWork:
         prior = _selected_work(storage, request, config, self.source)
         self.predecessor = prior.predecessor if prior else None
         self.products = prior.products if prior and SERIES in self.allowed else []
+        self.showable: tuple[str, ...] = ()
+        if self.products and not read_plan and not requirements:
+            self.allowed |= {SHOW}
         self.replacement = (prior.replacement if prior and SERIES in self.allowed
                             and read_plan is None and requirements is None else None)
         if any(not self.materials.admits(item["source"]) for item in self.products):
@@ -716,7 +721,7 @@ class NativeWork:
         return Access(self.session, self.attempt, self.task, self.permission, self.source, grants, self.publication,
                       selections={name: rule for name, rule in _SELECTIONS.items() if name in self.allowed},
                       direct=self.allowed, guidance=self.allowed & DISCOVERY if self.materials.records else frozenset(),
-                      reports=self.allowed & {SERIES})
+                      reports=self.allowed & MEASUREMENTS)
 
     def _can_inspect(self, args):
         return _valid_selection(args) and any(
@@ -763,6 +768,7 @@ class NativeWork:
                            expected=self.work.snapshot()["revision"], source_text=content)
         self.supplements[identity] = content
         self.referenced = []
+        self.showable = ()
         self.updates.applied(identity, content, self.work.snapshot())
         # The old transports can still drain. Their receipts stay in the
         # original host trace and cannot enter the new decision.
@@ -794,6 +800,12 @@ class NativeWork:
         requested = call.get("selection")
         require(isinstance(requested, dict) and digest(requested) == call["fingerprint"],
                 "Unmatched series proposal")
+        if call["tool"] == SHOW:
+            require(not requested.keys() - {"result_ref"} and self.showable and not state["nodes"]
+                    and not self.supplements, "Select one available saved result without other operations")
+            ref = requested.get("result_ref", self.showable[0] if len(self.showable) == 1 else None)
+            require(ref in self.showable, "Select one issued result")
+            requested = {"result_ref": ref}
         if "delivery" in requested:
             requested = dict(requested)
             require(requested.pop("delivery") in ("report", "inspect"), "Unknown result disposition")
@@ -856,7 +868,7 @@ class NativeWork:
         variable = requested.get("input", next(iter(opened)) if len(opened) == 1 else None)
         require(isinstance(variable, str) and variable in opened, "Select one current opened input")
         prior = [row for row in state["nodes"].values() if row["status"] == "ok"
-                 and row.get("tool") == SERIES and row["revision"] == state["revision"]
+                 and row.get("tool") in MEASUREMENTS and row["revision"] == state["revision"]
                  and row["receipt"]["outline"]["calculation"]["variable"] == variable]
         bounds = json.loads(state["scope"]["series_reference"])
         selected = series_action(dict(requested, input=variable), bounds, comparison=bool(prior),
@@ -938,6 +950,14 @@ class NativeWork:
             state = self.work.journal.load()
             observations = state["nodes"]
             inputs: dict[str, Any] | None = self.materials.available(products, observations)
+            self.showable = ()
+            if inputs and not observations and SHOW in self.allowed and not self.supplements:
+                bounds = json.loads(state["scope"]["series_reference"])
+                for entry in inputs.get("results", []):
+                    if ("recall" in entry["actions"]
+                            and all(entry["parameters"].get(k) == v for k, v in bounds.items())):
+                        entry.update(show=SHOW, available=True)
+                        self.showable += (entry["result_ref"],)
             if inputs and (check := draft_route(state)) != "review":
                 inputs["draft"] = check
             if (inputs and usable and self.replacement and usable.replacement == self.replacement
@@ -1272,7 +1292,7 @@ class NativeWork:
         references = {}
         for call in calls:
             require(isinstance(call, dict) and set(call) - {"original_fingerprint", "selection"}
-                    == {"id", "tool", "fingerprint"} and ("selection" in call) == (call["tool"] == SERIES),
+                    == {"id", "tool", "fingerprint"} and ("selection" in call) == (call["tool"] in MEASUREMENTS),
                     "Invalid tool binding")
             call_id = text(call["id"], 128)
             require(text(call["tool"], 256) in self.allowed, "Tool not admitted")
@@ -1284,15 +1304,20 @@ class NativeWork:
                                  fingerprint=text(call["fingerprint"], 128)))
             if "original_fingerprint" in call:
                 external[-1]["original_fingerprint"] = text(call["original_fingerprint"], 128)
-            if call["tool"] == SERIES:
+            if call["tool"] in MEASUREMENTS:
+                if call["tool"] == SHOW:
+                    require(len(calls) == 1 and not self.calls and not proposal and not records and not questions,
+                            "Display one result without combining actions")
                 selected, role, host, binding = self._series_selection(call)
-                if call["selection"].get("delivery") == "report":
+                if call["tool"] == SHOW or call["selection"].get("delivery") == "report":
                     require(role in ("result", "replacement") and not self.supplements,
                             "Only a current reference can request a result report")
                     external[-1]["report"] = True
                 require(all(item["selection"]["input"] != selected["input"] for item in series.values()),
                         "Review the first calculation before selecting a second view of the same input")
                 series[call_id] = dict(binding, request=call_id, selection=selected, role=role)
+                if call["tool"] == SHOW:
+                    series[call_id]["result_ref"] = host["reference"]["result_ref"]
                 if host:
                     references[call_id] = host
                 external[-1].update(fingerprint=series_fingerprint(selected, host.get("scope_choice")),
@@ -1508,7 +1533,7 @@ class NativeWork:
         else:
             if name in self.resources and not failed:
                 preview, outline = self.materials.receipt(name, call, result)
-            if name == SERIES and not failed:
+            if name in MEASUREMENTS and not failed:
                 current = self.work.journal.load()["nodes"]
                 try:
                     preview, outline = series_receipt(current, call, result, task=self.task, call_id=call_id)
@@ -1583,7 +1608,7 @@ class NativeWork:
                 or self.supplements or self.cancelled() or SERIES not in self.allowed):
             return None
         state = self.work.journal.load()
-        if (not any(n.get("tool") == SERIES and n["status"] == "ok" and n["revision"] == state["revision"]
+        if (not any(n.get("tool") in MEASUREMENTS and n["status"] == "ok" and n["revision"] == state["revision"]
                     for n in state["nodes"].values()) or state["recent"] or state["unresolved"] or direct_guards(state)):
             return None
 
@@ -1663,8 +1688,8 @@ def _bound_receipt(state, task, workspace, attempt, instruction, answer):
                     "Reference scope does not match the instruction")
         verify_predecessor(state)
     else:
-        require(all(json.loads(row["receipt"]["summary"])["schema"] == "sampled-series/1"
-                    for row in nodes.values() if row.get("tool") == SERIES and row["status"] == "ok"),
+        require(all(row["tool"] == SERIES and json.loads(row["receipt"]["summary"])["schema"] == "sampled-series/1"
+                    for row in nodes.values() if row.get("tool") in MEASUREMENTS and row["status"] == "ok"),
                 "Missing report policy")
     check_coverage = state["scope"].get("material_policy") in {"material-receipt/2", MATERIAL_POLICY}
     if result["outcome"] != "needs_input" and not marker and "draft_policy" in state["scope"]:
@@ -1737,7 +1762,7 @@ def configure_work(root, request, config, gateway, cancelled, *, storage=None, r
         require(read_plan is None and requirements is None, "Cannot apply a host contract outside the work runtime")
         return None
     policy = config["applicationPolicy"]
-    tools = list(policy["allowed_tools"])
+    tools = [name for name in policy["allowed_tools"] if name != SHOW]
     if config.get("context", {}).get("messages") and "agent_runtime_tools" not in tools:
         tools.append("agent_runtime_tools")
     if {"read", "bash"}.intersection(tools) and "agent_observation_read" not in tools:
@@ -1752,5 +1777,7 @@ def configure_work(root, request, config, gateway, cancelled, *, storage=None, r
     if "session_work" in native and "agent_runtime_tools" in tools:
         config["workRuntime"]["history"] = "index"
     config["modelRequestPool"] = dict(MODEL_REQUEST_POOL_POLICY)
+    if SHOW in port.allowed:
+        tools.append(SHOW)
     config["applicationPolicy"] = {**policy, "allowed_tools": [*tools, "agent_work"]}
     return port

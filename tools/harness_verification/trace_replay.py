@@ -351,6 +351,52 @@ def reference_sample(path, jar):
                 raise AssertionError("An invalid reference effect was accepted")
     print("WorkTrace checked lookup, changed scope and refresh. Rejected twelve reference substitutions.")
 
+    # This direct action is irrevocably a display before observation. Even
+    # a valid fresh measurement cannot fulfill it.
+    show = "agent_show_saved_result"
+    display = Access("session", "run", "owner", "access", "source", {}, direct=frozenset({show}),
+                     reports=frozenset({show}))
+    work = Work(WorkJournal(path, "ws", "work"), lambda: display)
+    work.instruct("input", "Display", expected=0, scope=dict(scope, acceptance_policy="work-acceptance/1"),
+                  predecessor=parent)
+    call = work.claim(managed=True)
+    work.bind_dispatch(call["request"], "channel")
+    assert work.permit_dispatch(call["request"], "channel", call["digest"])
+    args = dict(input=variable, **options)
+    host, binding = bind_reference(inputs, item, "recall", args)
+    assert binding["body"] == item["body"]
+    work.decide(call["request"], {}, external=[
+        dict(tool=show, request="private-request", id="show", fingerprint=stamp(args), report=True)])
+    proof = dict(options=args, variable=variable, role="result", result_digest=saved["result_digest"],
+                 reference=dict(host["reference"], effects=["lookup"]), revalidation=saved)
+    assert work.observe("private-request", status="ok", ref="private-receipt", summary=item["body"],
+                        outline=dict(program_inputs=[source], calculation=proof))
+    selected = work.next()
+    assert selected["action"] == "report"
+    work.report(dict(text="Done.", outcome="complete", refs=["show"], limits=[]),
+                target=selected["target"], expected=selected["through"])
+    events = open_rows(path)
+    validate(project(events, expected_reference="recall"), jar)
+    for change in ("compute", "missing", "preview"):
+        bad = deepcopy(events)
+        calc = bad[-2]["patch"]["nodes"]["show"]["receipt"]["outline"]["calculation"]
+        if change == "missing":
+            calc.pop("revalidation")
+            calc.pop("reference")
+        elif change == "compute":
+            calc["reference"].update(operation="refresh", route="evaluate", effects=["bind", "run"])
+            calc["repetition"] = calc.pop("revalidation")
+            calc["options"]["fresh"] = True
+        else:
+            calc["reference"]["effects"].insert(0, "preview")
+        try:
+            validate(project(checked_events(reseal(bad))), jar)
+        except TraceError as exc:
+            assert (exc.rule, exc.position) == ("ShowSaved", len(events) - 1), str(exc)
+        else:
+            raise AssertionError("Saved display accepted a substituted operation")
+    print("WorkTrace checked a saved display. Rejected calculation, missing receipt and preview.")
+
     # Keep both outcomes of the real failure. The second lookup is useful only
     # if the newly computed digest differs. The live adapter would stop the
     # redundant call, so submit the two selections directly to the Kernel.

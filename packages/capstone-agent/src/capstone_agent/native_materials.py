@@ -18,6 +18,8 @@ from capability_agent.runtime.work_graph import digest, require
 
 OPEN = "agent_resource_open"
 SERIES = "agent_series_analyze"
+SHOW = "agent_show_saved_result"
+MEASUREMENTS = frozenset({SERIES, SHOW})
 RANGE = "agent_resource_read"
 DISCOVERY = frozenset({"agent_tool_load", "agent_tool_search", "agent_runtime_tools"})
 MATERIAL_POLICY = "material-receipt/3"
@@ -405,7 +407,7 @@ def unresolved_scope(scope, nodes, *, before=None):
     require(scope["scope_choice"] == CHOICE_POLICY and scope.get("replacement")
             and scope.get("work_inputs"), "Invalid source selection policy")
     for row in nodes.values():
-        if (row.get("scope") != scope or row.get("tool") != SERIES or row["status"] != "ok"
+        if (row.get("scope") != scope or row.get("tool") not in MEASUREMENTS or row["status"] != "ok"
                 or before is not None and row["observed_at"] >= before):
             continue
         source, = row["receipt"]["outline"]["program_inputs"]
@@ -473,12 +475,16 @@ def series_receipt(nodes, call, result, *, task, call_id):
     args = details["selection"]
     content = result.get("content") or []
     expected = digest(call["arguments"]) if "arguments" in call else call.get("fingerprint")
-    require(details.get("capability") == SERIES and details.get("ok") is True
+    require(call["tool"] in MEASUREMENTS and details.get("capability") == call["tool"] and details.get("ok") is True
             and isinstance(args, dict) and series_fingerprint(args, call.get("scope_choice")) == expected,
             "Unmatched calculation")
     opened = {item["variable"]: item for row in nodes.values() if row["status"] == "ok"
               and (item := row.get("receipt", {}).get("outline", {}).get("material")) and "variable" in item}
     binding = "replacement" if "replacement" in call else "reference"
+    if call["tool"] == SHOW:
+        require(binding == "reference" and call.get("reference", {}).get("operation") == "recall"
+                and call.get("report") and call.get("revalidation") and not args.get("fresh"),
+                "Only a current saved result can be shown")
     if binding in call:
         require(args.get("input") == variable, "Changed result reference input")
         work_reference.verify_effects(call[binding]["route"], details.get("effects"))
@@ -532,6 +538,8 @@ def _series_source(row, nodes):
             and (materials or "reference" in proof or "replacement" in proof),
             "Invalid calculation history")
     _verify_series(summary, source, options, history=True)
+    if row.get("tool") == SHOW:
+        require("reference" in proof and "replacement" not in proof, "Missing saved result reference")
     if "replacement" in proof:
         _verify_replacement(row, source, proof)
         if "scope_choice" in proof and materials and (clock := materials[-1].get("clock")):
@@ -541,7 +549,7 @@ def _series_source(row, nodes):
     elif row["kind"] == "external" and "series_reference" in row["scope"]:
         from .work_selection import series_action
         earlier = any(
-            previous["status"] == "ok" and previous.get("tool") == SERIES
+            previous["status"] == "ok" and previous.get("tool") in MEASUREMENTS
             and previous["revision"] == row["revision"] and previous["observed_at"] < row["recorded_at"]
             and previous["receipt"]["outline"]["calculation"]["variable"] == proof["variable"]
             for previous in nodes.values())
@@ -584,7 +592,7 @@ def uncovered_previews(nodes):
             selected[key] = _source(item)
         if row.get("tool") == "bash":
             programs.update(_source(item) for item in outline.get("program_inputs", ()))
-        if row.get("tool") == SERIES:
+        if row.get("tool") in MEASUREMENTS:
             programs.add(_series_source(row, nodes))
     return sorted(key for key, source in selected.items() if source not in programs)
 
@@ -610,7 +618,7 @@ def material_limits(nodes, basis):
             gaps.extend(key for seq, key in observed if seq == last and (
                 nodes[key].get("tool") in DISCOVERY or
                 nodes[key]["kind"] == "external" and nodes[key]["status"] == "error"
-                and nodes[key].get("tool") in {OPEN, RANGE, SERIES, "bash", "read", "write", "edit"}))
+                and nodes[key].get("tool") in {OPEN, RANGE, *MEASUREMENTS, "bash", "read", "write", "edit"}))
     return gaps
 
 
@@ -635,7 +643,7 @@ def reference_actions(origin, nodes, *, before=None):
     """Use observations from this revision only. No saved body is needed to compare digests."""
     seen = repeated = equal = False
     for row in nodes.values():
-        if (row.get("tool") != SERIES or row["status"] != "ok"
+        if (row.get("tool") not in MEASUREMENTS or row["status"] != "ok"
                 or before is not None and row["observed_at"] >= before):
             continue
         proof = row["receipt"]["outline"]["calculation"]
@@ -653,7 +661,7 @@ def current_citation(product, state, eligible):
     origin, name = product["proof"], result_ref(product)
     matches = []
     for key, row in state["nodes"].items():
-        if row.get("tool") != SERIES or row["status"] != "ok":
+        if row.get("tool") not in MEASUREMENTS or row["status"] != "ok":
             continue
         outline = row["receipt"]["outline"]
         proof = outline["calculation"]
@@ -701,6 +709,9 @@ def bind_reference(materials, product, operation, selection):
 def _verify_reference(row, source, proof):
     ref = proof["reference"]
     operation = ref["operation"]
+    if row.get("tool") == SHOW:
+        require(operation == "recall" and row.get("report") is True and row["kind"] == "external"
+                and "revalidation" in proof, "A saved result operation cannot calculate")
     scope = row["scope"]
     options = proof["options"]
     saved = proof.get("revalidation")
@@ -739,7 +750,7 @@ def prior_calculations(state, predecessor, previous_executor, executor):
         return []
     nodes = state["nodes"]
     refs = state["result"]["references"]
-    eligible = sorted((k for k in refs if k in nodes and nodes[k].get("tool") == SERIES
+    eligible = sorted((k for k in refs if k in nodes and nodes[k].get("tool") in MEASUREMENTS
                        and nodes[k]["status"] == "ok" and nodes[k]["receipt"]["ref"] == refs[k]),
                       key=lambda k: (-nodes[k]["observed_at"], k))
     choices = []
@@ -890,9 +901,11 @@ def verify_predecessor(state):
     verify_parameter_edit(state)
     replaced = False
     for row in state["nodes"].values():
-        if row.get("tool") != SERIES or row["status"] != "ok":
+        if row.get("tool") not in MEASUREMENTS or row["status"] != "ok":
             continue
         proof = row["receipt"]["outline"]["calculation"]
+        if row.get("tool") == SHOW:
+            require("reference" in proof and "replacement" not in proof, "Invalid saved result")
         _verify_scope_choice(row, proof, state["nodes"])
         if "replacement" in proof or proof.get("role") == "replacement":
             source, = row["receipt"]["outline"]["program_inputs"]

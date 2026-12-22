@@ -8,7 +8,8 @@ from capability_agent.runtime.work_graph import digest, require
 from capability_agent.runtime.work_runtime import delivery_limits
 
 from .answer_presentation import UNCONFIRMED
-from .native_materials import DISCOVERY, OPEN, RANGE, SERIES, _series_source, guidance_only, material_limits, uncovered_previews
+from .native_materials import (DISCOVERY, MEASUREMENTS, OPEN, RANGE, SERIES, _series_source, guidance_only,
+                               material_limits, uncovered_previews)
 from .reader_policy import DRAFT_ROUTES, MATERIAL_ROUTES
 
 
@@ -80,7 +81,7 @@ def draft_route(state, text=None):
         if row["tool"] == "bash":
             return bool(row["receipt"].get("outline", {}).get("program_inputs"))
         outline = row["receipt"].get("outline") or {}
-        return row["tool"] == SERIES or bool(outline.get("observation_ref"))
+        return row["tool"] in MEASUREMENTS or bool(outline.get("observation_ref"))
 
     evidence = any(usable(k, row) for k, row in current.items())
     prepared = (any(k in previews and item.get("clock") and item.get("variable") for k, item in opened.items())
@@ -335,7 +336,7 @@ def _assemblies(nodes, refs, zh, *, policy=POLICY):
     history and invalidated receipts cannot become calculation products.
     """
     rows = sorted(((key, row) for key, row in nodes.items()
-                   if row.get("tool") == SERIES and row["status"] == "ok"
+                   if row.get("tool") in MEASUREMENTS and row["status"] == "ok"
                    and row["kind"] in {"read", "external"}), key=lambda pair: (pair[1]["observed_at"], pair[0]))
     latest = {}
     selected = {}
@@ -400,8 +401,8 @@ def _compose(panel, notes, zh, limited):
 
 def _material_route(nodes, *, timed_out=False):
     missing = uncovered_previews(nodes)
-    computed = any(r.get("tool") == SERIES and r["status"] == "ok" for r in nodes.values())
-    failed = any(r.get("tool") == SERIES and r["status"] in {"error", "gap", "unknown", "partial", "conflict"}
+    computed = any(r.get("tool") in MEASUREMENTS and r["status"] == "ok" for r in nodes.values())
+    failed = any(r.get("tool") in MEASUREMENTS and r["status"] in {"error", "gap", "unknown", "partial", "conflict"}
                  for r in nodes.values())
     return MATERIAL_ROUTES[timed_out, computed, bool(missing) or (failed and not computed), guidance_only(nodes)], missing
 

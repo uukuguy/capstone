@@ -416,3 +416,31 @@ test('work history exposes record positions first and reads unselected text only
   assert.equal(selected.reason,'explicit_message_reference');
   assert.deepEqual([...selected.inline],[1]);
 });
+
+
+test('saved display accepts exactly the current issued result without a file or process',async()=>{
+  const {savedResultTool,showName,projectWorkTools,workToolName}=await import('../src/capstone_agent/resources/native-work.mjs');
+  const workCalculations=new Map(),tool=savedResultTool({workCalculations});
+  const result_ref='result_'+'1'.repeat(32),variable='CAPSTONE_INPUT_2',sha256='a'.repeat(64);
+  const body=JSON.stringify({schema:'sampled-series/2',sha256});
+  const bound={request:'one',role:'result',route:'saved',result_ref,body,variable,selection:{input:variable},material:{sha256}};
+  const menu=results=>projectWorkTools({tools:[{name:workToolName},tool]},()=>false,{},false,null,{},{results})
+    .tools.find(t=>t.name===showName);
+  assert.equal(menu([]),undefined);
+  assert.equal(menu([{result_ref,show:showName}]),undefined);
+  const issued={result_ref,available:true,show:showName};
+  assert.deepEqual(menu([issued]).parameters.required,[]);
+  assert.deepEqual(menu([issued,{...issued,result_ref:'result_'+'2'.repeat(32)}]).parameters.required,['result_ref']);
+  for(const [edits,args] of [[{request:'two'},{}],[{route:'evaluate'},{}],[{role:'replacement'},{}],
+    [{selection:{input:variable,fresh:true}},{}],[{material:{sha256:'b'.repeat(64)}},{}],
+    [{},{fresh:true}],[{},{result_ref:'result_'+'2'.repeat(32)}]]){
+    workCalculations.set('one',{...bound,...edits});
+    await assert.rejects(tool.execute('one',args));
+    assert.equal(workCalculations.size,0);
+  }
+  workCalculations.set('one',bound);
+  const {content,details}=await tool.execute('one',{result_ref});
+  assert.equal(content[0].text,body);
+  assert.deepEqual(details.effects,['lookup']);
+  await assert.rejects(tool.execute('one',{result_ref}));
+});

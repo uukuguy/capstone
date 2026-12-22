@@ -8,6 +8,7 @@ import shutil
 import threading
 import time
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -4117,7 +4118,7 @@ def test_new_attachment_can_take_the_previous_window_but_never_its_results(tmp_p
         if case == "changed_method":
             request.executor_identity = dict(executor, executor_revision="c"*64)
         elif case == "different_catalog":
-            cfg["resourceReferences"][0] = dict(a, version=a["version"] + 1)
+            cfg["resourceReferences"][0] = dict(a, version=int(a["version"]) + 1)
         elif case == "ambiguous":
             request.native_context["work_inputs"]["attached"].append("A")
         requests, _, passive = run_sdk(tmp_path, cfg, [DONE], task=request, storage=storage)
@@ -4176,7 +4177,8 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
     previous = None
 
     def execute(index, args, *, body=data, executor=runtime, tamper=False, goal=1, protected=False,
-                amendment=False, passive=None, lookup=False, program=False, report=False, premature=False):
+                amendment=False, passive=None, lookup: bool | str = False, program=False,
+                report=False, premature=False, show=False):
         nonlocal previous
         session, request = same_work_request(index, previous)
         request.instruction += "\nBand 0.1–4 Hz"
@@ -4215,7 +4217,7 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
             item = {key: resource[key] for key in ("resource_id", "version", "sha256")}
             request.native_context["work_selection"] = dict(schema="work-selection/1", requirements=[
                 dict(item, id="selection", quote="Inspect", start=0, operation="series", parameters=args)])
-        responses = [] if amendment else [DONE] if protected else [first, choice, DONE]
+        responses: list[Any] = [] if amendment else [DONE] if protected else [first, choice, DONE]
         sent = []
         if passive:
             responses = [DONE] if passive == "concept" else [first, DONE]
@@ -4246,6 +4248,11 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
                 ref, = work_view(sent[0])["inputs"]["results"]
                 tools = {t["function"]["name"]: t["function"] for t in sent[0]["tools"]}
                 props = tools["agent_series_analyze"]["parameters"]["properties"]
+                shortcut = tools["agent_show_saved_result"]["parameters"]
+                assert set(shortcut["properties"]) == {"result_ref"}
+                assert shortcut["properties"]["result_ref"]["enum"] == [ref["result_ref"]]
+                assert not shortcut.get("required")
+                assert ref["show"] == "agent_show_saved_result" and ref["available"] is True
                 assert props["result_ref"]["enum"] == [ref["result_ref"]]
                 assert set(props) == {"result_ref", "fresh", "delivery"}
                 assert props["delivery"]["enum"] == ["report", "inspect"]
@@ -4256,15 +4263,19 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
                 assert "bind_recheck_0" not in work_view(sent[0])["scope"]
                 assert "source-1" == ref["resource_id"] and ref["parameters"]["last_seconds"] == 60
                 assert "proof" not in ref and "body" not in ref
-                args = dict(fresh=True) if lookup == "refresh" else dict(result_ref=ref["result_ref"])
+                args: dict[str, Any] = dict(fresh=True) if lookup == "refresh" else dict(result_ref=ref["result_ref"])
                 if report:
                     args.update(delivery="report")
+                if show:
+                    return select("agent_show_saved_result", {}, "lookup")
                 return select("agent_series_analyze", args, "lookup")
             def cite():
                 product, = work_view(sent[0])["inputs"]["results"]
                 return select("agent_work", dict(deliver="The checked measurement is available.",
                                                    basis=[product["result_ref"]]), "cite")
             responses = [recall] if report else [recall, cite]
+            if show:
+                responses.insert(0, select("agent_show_saved_result", {"result_ref": "result_" + "b" * 32}, "forged"))
             if premature:
                 responses.insert(0, {"content": "<capstone-answer>1.234 Hz, ０.７８９</capstone-answer>"})
         _, observed_events, state = run_sdk(tmp_path, cfg, responses, task=request, storage=storage, on_request=sent.append,
@@ -4312,10 +4323,11 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
         if lookup or amendment or protected:
             requests = list((Path(cfg["resourceReferencePath"]) / "requests").iterdir())
             assert len(requests) == (1 if lookup == "refresh" or amendment else 0)
-            assert [r["tool"] for r in state["nodes"].values() if r.get("tool")] == ["agent_series_analyze"]
+            assert [r["tool"] for r in state["nodes"].values() if r.get("tool")] == [
+                "agent_show_saved_result" if show else "agent_series_analyze"]
         if lookup:
-            assert state["model_count"] == (1 if report else 2) + int(premature)
-            if premature:
+            assert state["model_count"] == (1 if report else 2) + int(premature) + int(show)
+            if premature or show:
                 assert work_view(sent[1])["decision_need"]["recovery"]["stage"] == "correct"
                 assert work_view(sent[1])["inputs"]["results"] == work_view(sent[0])["inputs"]["results"]
                 assert "1.234" not in json.dumps([sent[1:], answers])
@@ -4329,7 +4341,7 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
             view, = [r["outline"]["calculation"] for r in work_view(sent[-1])["index"].values()
                      if "calculation" in r.get("outline", {})]
             assert view["comparison"] == "equal" and "repetition" not in view
-        calc, = [r for r in state["nodes"].values() if r.get("tool") == "agent_series_analyze"]
+        calc, = [r for r in state["nodes"].values() if r.get("tool") in {"agent_series_analyze", "agent_show_saved_result"}]
         if tamper:
             assert calc["status"] == "error" and "1.25 Hz" not in answers[0]
             return state, {}
@@ -4461,12 +4473,13 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
         else:
             changed["instructions"]["another"] = {}
         assert not passive_revision(changed, 0, upgraded, upgraded)
-    selected, retained = execute(18, {}, body=replacement, executor=upgraded, goal=2, lookup=True, report=True)
+    selected, retained = execute(18, {}, body=replacement, executor=upgraded, goal=2, lookup=True, report=True, show=True)
+    assert retained["reference"]["effects"] == ["lookup"]
     assert retained["revalidation"]["via"] == 2 and retained["result_digest"] == saved["result_digest"]
     repeated, measured = execute(19, {}, body=replacement, executor=upgraded, goal=2, lookup="refresh", report=True)
     assert measured["repetition"]["result_digest"] == retained["result_digest"] == measured["result_digest"]
     assert "recomputed" in repeated["result"]["text"] and "without reopening" in selected["result"]["text"]
-    for mutation in ("claim", "answer", "extra", "grant", "choice", "cited", "stripped", "stale"):
+    for mutation in ("claim", "answer", "extra", "grant", "choice", "cited", "stripped", "stale", "legacy"):
         forged = deepcopy(selected)
         key = forged["result"]["reported_from"]
         if mutation == "claim":
@@ -4483,6 +4496,8 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
             forged["result"]["references"] = {}
         elif mutation == "stripped":
             forged["result"].pop("reported_from")
+        elif mutation == "legacy":
+            forged["scope"].pop("product_policy")
         else:
             forged["seq"] += 1
         with pytest.raises(ValueError):
@@ -4650,7 +4665,7 @@ def test_materialized_fragment_is_not_a_measurement_or_an_escape_from_preview(tm
     assert [n["status"] for n in state["nodes"].values() if n.get("tool")] == ["ok"] * 3
     before = dict(state, nodes={k: r for k, r in state["nodes"].items() if r.get("tool") != "agent_series_analyze"})
     assert draft_route(before, "Done") == "advance"
-    legacy = dict(before, scope=dict(state["scope"], draft_policy="file-draft/1"))
+    legacy: dict[str, Any] = dict(before, scope=dict(state["scope"], draft_policy="file-draft/1"))
     legacy["nodes"] = {k: dict(row, scope=legacy["scope"]) for k, row in before["nodes"].items()}
     assert draft_route(legacy, "Done") == "review"
 
@@ -4982,7 +4997,7 @@ def test_timeout_cannot_publish_without_a_product_or_use_a_late_model_permit(tmp
 @pytest.mark.parametrize("other,opposed", [(0.00393, False), (-0.00393, True), (0., False)])
 def test_measurement_fit_comparison_discloses_method_spread_without_claiming_a_cause(other, opposed):
     from capstone_agent.native_series_report import _fits, TIMEOUT_POLICY
-    record = dict(signals=[dict(column=2, label="sensor")], modes=dict(
+    record: dict[str, Any] = dict(signals=[dict(column=2, label="sensor")], modes=dict(
         prony=dict(frequency_hz=.599, damping_ratio=.05335),
         matrix_pencil=dict(frequency_hz=.586, damping_ratio=other)))
     cn = "\n".join(_fits(record, True))

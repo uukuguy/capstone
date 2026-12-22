@@ -238,6 +238,19 @@ Reference(e) ==
            THEN r.route = "saved" /\ r.effects = <<"lookup">> /\ r.old = r.receipt
            ELSE r.route = "evaluate" /\ r.effects = <<"bind", "run">>
 
+\* The display operation commits to one saved result before dispatch.
+\* No execution or extra read can serve as a substitute for lookup.
+ShowSaved(e) ==
+    /\ \A s \in e.starts :
+         s.tool = e.showTool =>
+             /\ e.reportAlone
+             /\ <<s.node, s.tool, s.req>> \in e.reports
+    /\ \A k \in e.shows :
+         /\ \E t \in e.reports : t[1] = k /\ t[2] = e.showTool
+         /\ \E r \in e.resolutions :
+               /\ r.node = k /\ r.op = "recall" /\ ~r.host
+               /\ r.reused /\ ~r.renewed /\ r.effects = <<"lookup">>
+
 \* Only a completed calculation on the offered source discharges its choice.
 \* The operation's original fingerprint commits to both selection and bounds.
 ScopeChoice(e) ==
@@ -299,7 +312,7 @@ Report(p, e) ==
                  /\ e.cited = p.products /\ e.limits = {}
                  /\ \E r \in p.reports :
                        /\ e.reportReceipt = r[1]
-                       /\ (r[2] = e.seriesTool =>
+                       /\ (r[2] \in e.measurementTools =>
                             \E m \in e.resolutions \cup e.replacements : m.node = r[1])
             ELSE TRUE
 
@@ -339,6 +352,7 @@ Check(i) ==
        ELSE IF ~Guidance(e) THEN "Guidance"
        ELSE IF ~ScopeChoice(e) THEN "ScopeChoice"
        ELSE IF ~Replacement(e) THEN "Replacement"
+       ELSE IF ~ShowSaved(e) THEN "ShowSaved"
        ELSE IF ~Reference(e) THEN "Reference"
        ELSE IF ~Report(p, e) THEN "Report"
        ELSE IF ~Material(e) THEN "Material"
