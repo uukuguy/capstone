@@ -468,7 +468,7 @@ it('clears activeCaseResult and resets ElectricalModelWorkspace/GridCaseWorkspac
   expect(JSON.parse(screen.getByTestId('formal-pane').textContent!).gridCaseResult).toBeNull()
 })
 
-it('shows the clickable 电网图 tab in a brand-new session when a data gateway is connected',async()=>{
+it('keeps brand-new sessions clean without the experimental gateway grid tab or unfinished Skills/MCP menu',async()=>{
   const server=fixture(null)
   const electricalModels=vi.fn().mockResolvedValue({
     schema:'capstone-grid-electrical-models/1',
@@ -498,10 +498,7 @@ it('shows the clickable 电网图 tab in a brand-new session when a data gateway
   )
 
   fireEvent.click(screen.getByText('Show resources'))
-  const gridTab=await screen.findByText('电网图')
-  // Content stays lazy until the user actually clicks the 电网图 tab.
+  expect(screen.queryByText('电网图')).toBeNull()
+  expect(screen.queryByText('Skills / MCP 管理')).toBeNull()
   expect(electricalModels).not.toHaveBeenCalled()
-  fireEvent.click(gridTab)
-  await screen.findByRole('option',{name:'SGAI-AH4'})
-  expect(screen.getByRole('button',{name:'真实电网算例'})).toBeTruthy()
 })

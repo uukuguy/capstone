@@ -71,6 +71,7 @@ packages/trajectory-workbench/coverage/
 /deploy/demo-local-pins.json
 /packages/capstone-app/build-environment.json
 /deploy/local-model-assets/*.nc
+/deploy/local-sgai-models/*.json
 /deploy/local-debug-sources/
 **/__pycache__/
 **/.pytest_cache/

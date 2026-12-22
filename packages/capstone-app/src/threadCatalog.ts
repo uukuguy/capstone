@@ -5,6 +5,7 @@ export type ThreadCatalogModel = {
   displayName: string
   diagramProviderId: string
   implementationFamily: string
+  catalogGroup?: string
   available?: boolean
   unavailableReason?: string
 }
@@ -58,6 +59,7 @@ export class ThreadCatalogProtocolError extends Error {
 }
 
 const identifierPattern = /^[a-z][a-z0-9_-]{0,63}$/
+const catalogGroupPattern = /^[A-Za-z][A-Za-z0-9_-]{0,31}$/
 const modelIdentifierPattern = /^(?:[A-Za-z][A-Za-z0-9_-]{0,63}|[a-z][a-z0-9_-]{0,63}\/[a-z0-9][a-z0-9._-]{0,63})$/
 
 function record(value: unknown, name: string): Record<string, unknown> {
@@ -82,16 +84,18 @@ function string(value: unknown, name: string, pattern = /^.{1,256}$/): string {
 
 function parseModel(value: unknown, index: number): ThreadCatalogModel {
   const item = record(value, `catalog.models[${index}]`)
-  const keys = ['model_id', 'authority_model_ref', 'display_name', 'diagram_provider_id', 'implementation_family', 'available', 'unavailable_reason']
+  const keys = ['model_id', 'authority_model_ref', 'display_name', 'diagram_provider_id', 'implementation_family', 'catalog_group', 'available', 'unavailable_reason']
   fields(item, keys, `catalog.models[${index}]`); required(item, keys.slice(0, 5), `catalog.models[${index}]`)
   if (item.available !== undefined && typeof item.available !== 'boolean') throw new ThreadCatalogProtocolError(`catalog.models[${index}].available is invalid`)
   if (item.unavailable_reason !== undefined) string(item.unavailable_reason, `catalog.models[${index}].unavailable_reason`, identifierPattern)
+  if (item.catalog_group !== undefined) string(item.catalog_group, `catalog.models[${index}].catalog_group`, catalogGroupPattern)
   return {
     modelId: string(item.model_id, `catalog.models[${index}].model_id`, modelIdentifierPattern),
     authorityModelRef: string(item.authority_model_ref, `catalog.models[${index}].authority_model_ref`),
     displayName: string(item.display_name, `catalog.models[${index}].display_name`),
     diagramProviderId: string(item.diagram_provider_id, `catalog.models[${index}].diagram_provider_id`, identifierPattern),
     implementationFamily: string(item.implementation_family, `catalog.models[${index}].implementation_family`, identifierPattern),
+    ...(item.catalog_group === undefined ? {} : { catalogGroup: item.catalog_group as string }),
     available: item.available === undefined ? true : item.available as boolean,
     ...(item.unavailable_reason === undefined ? {} : { unavailableReason: item.unavailable_reason as string }),
   }
@@ -166,7 +170,7 @@ export function resolveThreadModelReference(catalog: ThreadCatalog, reference: s
   const direct = resolveExactThreadModelReference(catalog, reference)
   if (direct.kind !== 'unknown') return direct
   const trimmed = reference.trim()
-  const base = trimmed.replace(/\s*(?:电网模型|网络模型|电网|网络|模型|\s+grid model|\s+network model|\s+network|\s+model)$/iu, '').trim()
+  const base = trimmed.replace(/\s*(?:电网算例|算例|电网模型|网络模型|电网|网络|模型|\s+grid case|\s+case|\s+grid model|\s+network model|\s+network|\s+model)$/iu, '').trim()
   return base !== trimmed ? resolveExactThreadModelReference(catalog, base) : direct
 }
 

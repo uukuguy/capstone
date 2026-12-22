@@ -26,6 +26,7 @@ def build_catalog_document() -> dict[str, object]:
                 "diagram_provider_id": "gridctl",
                 "implementation_family": model.engine,
                 "revision_ref": registry.trusted_revision_ref(model.model_id),
+                **({"catalog_group": model.catalog_group} if model.catalog_group else {}),
                 **({"available": False, "unavailable_reason": reason}
                    if (reason := registry.operator_diagram_unavailable_reason(model.model_id)) else {}),
             }

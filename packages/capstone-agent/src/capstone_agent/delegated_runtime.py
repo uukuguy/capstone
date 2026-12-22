@@ -126,7 +126,7 @@ class DelegatedRuntime:
         return self._network_projection_requested
 
     def admitted_task_diagram(self, claim, receipts):
-        if not receipts or claim.model_context is not None:
+        if not receipts or self._network_projection_requested:
             return None
         from .domain_tool_client import project_task_diagram
         return project_task_diagram(self._resources.get('structural_context'),
@@ -266,7 +266,10 @@ class DelegatedRuntime:
             task_fields['skill_scope'] = skill_scope
         from .domain_tool_grant import domain_tool_grant
         granted_tools = domain_tool_grant(
-            resources.get('application_catalog'), self._claim.model_context) if task_fields else None
+            resources.get('application_catalog'),
+            self._claim.model_context,
+            require_open_model_for_model_packs=True,
+        ) if task_fields else None
         structural = resources.get('structural_context') if task_fields else None
         from .structural_context import (AUTHORITY_REFERENCE_SOURCE, GATEWAY_OPERATION_SOURCE,
                                          checked_authority_references, checked_gateway_operations)

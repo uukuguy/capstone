@@ -336,9 +336,7 @@ def test_registered_domain_runtime_executes_without_an_open_model():
     assert result.status == 'completed', failed_detail(store)
     assert domain.claims == []
     assert [request.instruction for request in executor.requests] == [INSTRUCTION]
-    assert [dict(item) for item in executor.requests[0].domain_tools['profiles']] == [{
-        'profile_id': 'pandapower-static-analysis', 'profile_version': '1.0.0',
-        'implementation_family': 'pandapower'}]
+    assert executor.requests[0].domain_tools is None
     assert 'General answer' in result.answer
     assert UNSCOPED_DOMAIN_GAP not in result.answer
     routes = [event.payload for event in store.read_events('thr_unscoped', 0).events
@@ -362,7 +360,7 @@ def test_domain_tool_stays_inside_the_lightweight_attempt(tmp_path, monkeypatch)
         worker_id='native', implementation_family='native')
     assert result.status == 'completed', failed_detail(store)
     assert domain.claims == []
-    assert executor.requests[0].domain_tools['profiles'][0]['implementation_family'] == 'pandapower'
+    assert executor.requests[0].domain_tools is None
     assert woken == []
     assert not store.has_pending_attempts('pandapower')
 
@@ -387,7 +385,7 @@ def test_available_domain_calculation_is_released_then_replayed_once(tmp_path):
     assert domain.claims == []
     assert not store.has_pending_attempts('pandapower')
     assert [request.instruction for request in executor.requests] == [INSTRUCTION]
-    assert executor.requests[0].domain_tools['profiles'][0]['profile_id'] == 'pandapower-static-analysis'
+    assert executor.requests[0].domain_tools is None
     assert 'General answer' in result.answer
     assert UNSCOPED_DOMAIN_GAP not in result.answer
     routes = [event.payload for event in store.read_events('thr_unscoped', 0).events
@@ -407,7 +405,7 @@ def test_conflicting_domain_families_stay_on_this_worker_as_a_gap(tmp_path):
         worker_id='native', implementation_family='native')
     assert result.status == 'completed', failed_detail(store)
     assert [request.instruction for request in executor.requests] == [INSTRUCTION]
-    assert {item['implementation_family'] for item in executor.requests[0].domain_tools['profiles']} == {'pandapower', 'pypsa'}
+    assert executor.requests[0].domain_tools is None
     assert DOMAIN_EXECUTOR_UNREGISTERED not in result.answer
     assert not store.has_pending_attempts('pandapower')
 
@@ -456,7 +454,7 @@ def test_clarification_does_not_withhold_a_ready_published_calculation(tmp_path)
     assert 'pandapower-case' in {item['object_id'] for item in gate.requests[-1]['objects']}
     assert domain.claims == []
     assert not store.has_pending_attempts('pandapower')
-    assert executor.requests[0].domain_tools['profiles'][0]['profile_id'] == 'pandapower-static-analysis'
+    assert executor.requests[0].domain_tools is None
     assert [request.instruction for request in executor.requests] == [INSTRUCTION]
 
 
@@ -474,7 +472,7 @@ def test_answer_decision_stays_general_when_a_domain_capability_is_available(tmp
     assert result.status == 'completed', failed_detail(store)
     assert executor.requests[0].instruction == INSTRUCTION
     assert domain.claims == []
-    assert executor.requests[0].domain_tools['profiles'][0]['profile_id'] == 'pandapower-static-analysis'
+    assert executor.requests[0].domain_tools is None
     assert UNSCOPED_DOMAIN_GAP not in result.answer
 
 
@@ -560,8 +558,8 @@ def test_default_native_execution_receives_admitted_domain_tool_grant():
     assert result.status == 'completed', failed_detail(store)
     request = executor.requests[0]
     assert request.to_document()['schema'] == 'capstone-pi-task/2'
-    assert request.domain_tools is not None
-    assert {item['implementation_family'] for item in request.domain_tools['profiles']} == {'pandapower', 'pypsa'}
+    # Without an opened grid case, pandapower/PyPSA schemas stay out of LLM context.
+    assert request.domain_tools is None
     assert request.dependency_results == ()
 
 

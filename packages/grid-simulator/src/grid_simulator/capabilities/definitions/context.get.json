@@ -29,6 +29,9 @@
       "context_ref": {"type": "string", "pattern": "^context:sha256:[0-9a-f]{64}$"},
       "revision_ref": {"type": "string", "pattern": "^revision:sha256:[0-9a-f]{64}$"},
       "model": {"type": "string", "minLength": 1},
+      "catalog_group": {"type": "string", "minLength": 1},
+      "observation_time": {"type": "string", "minLength": 1},
+      "scope_note": {"type": "string", "minLength": 1},
       "overview": {
         "type": "array", "items": {
           "type": "object", "additionalProperties": false,

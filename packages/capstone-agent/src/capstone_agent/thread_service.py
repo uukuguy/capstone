@@ -1300,6 +1300,7 @@ def _thread_catalog_document(
             worker_available = available_families is None or family_name in available_families
             available = worker_available and getattr(entry, "available", True)
             reason = "worker_unavailable" if not worker_available else getattr(entry, "unavailable_reason", None)
+            catalog_group = getattr(entry, "catalog_group", None)
             models.append({
                 "model_id": model_id,
                 "authority_model_ref": authority_model_ref,
@@ -1307,6 +1308,7 @@ def _thread_catalog_document(
                 "diagram_provider_id": diagram_provider_id,
                 "implementation_family": implementation_family,
                 "available": available,
+                **({"catalog_group": catalog_group} if isinstance(catalog_group, str) and catalog_group.strip() else {}),
                 **({"unavailable_reason": reason or "model_unavailable"} if not available else {}),
             })
 
@@ -2311,9 +2313,9 @@ class InMemoryThreadService(NativeExecutionOwner):
                         stored_submission['_application_catalog'] = published
                 else:
                     stored_submission = freeze_activated_submission(submission, updated.professional_context)
-                    if native_binding is not None and updated.session_type == 'enterprise-research':
+                    if native_binding is not None and updated.session_type in {'enterprise-research', 'general-chat'}:
                         # The open model stays a management object. This session's
-                        # later instructions remain on the main chain.
+                        # later instructions remain on the unified state-machine main chain.
                         stored_submission = {**(stored_submission or {}),
                             '_native_execution': binding_for_session(native_binding, updated.session_type)}
                         published = _published_application_catalog(self)
@@ -3623,10 +3625,13 @@ class ThreadModelDescriptor:
     diagram_provider_id: str | None = None
     available: bool = True
     unavailable_reason: str | None = None
+    catalog_group: str | None = None
 
     def __post_init__(self) -> None:
         if type(self.available) is not bool or (self.unavailable_reason is not None and not _IDENTIFIER.fullmatch(self.unavailable_reason)):
             raise ValueError("model availability is invalid")
+        if self.catalog_group is not None and (not isinstance(self.catalog_group, str) or not re.fullmatch(r"^[A-Za-z][A-Za-z0-9_-]{0,31}$", self.catalog_group)):
+            raise ValueError("catalog_group is invalid")
         validate_model_id(self.model_id)
         if not isinstance(self.model_revision, str) or not self.model_revision.strip():
             raise ValueError("model_revision is invalid")
@@ -4207,9 +4212,9 @@ class PostgresThreadService(NativeExecutionOwner):
                         submission['_application_catalog'] = published
                 else:
                     submission = freeze_activated_submission(submission, context)
-                    if native_binding is not None and snapshot.session_type == 'enterprise-research':
+                    if native_binding is not None and snapshot.session_type in {'enterprise-research', 'general-chat'}:
                         # The open model stays a management object. This session's
-                        # later instructions remain on the main chain.
+                        # later instructions remain on the unified state-machine main chain.
                         submission = {**(submission or {}),
                             '_native_execution': binding_for_session(native_binding, snapshot.session_type)}
                         published = _published_application_catalog(self)

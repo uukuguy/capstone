@@ -132,6 +132,7 @@ def project_task_diagram(structural, catalog, model_context, references, tool_ca
     refs = tuple(ref for receipt in references for key in ('result_refs', 'evidence_refs') for ref in receipt[key])
     result_refs = {ref for receipt in references for ref in receipt['result_refs']}
     diagrams = []
+    preferred_family = getattr(model_context, 'implementation_family', None)
     for family in dict.fromkeys(profile['implementation_family'] for profile in grant['profiles']):
         if family not in origins:
             continue
@@ -152,11 +153,18 @@ def project_task_diagram(structural, catalog, model_context, references, tool_ca
             ]
         try:
             diagram = _request(origin, '/domain-tools/task-diagram', token, body=json.dumps(body).encode(), timeout=10)
-            diagrams.append(normalize_network_projection(diagram, admitted_refs=refs) if focused
-                            else normalize_network_diagram(diagram))
+            normalized = (normalize_network_projection(diagram, admitted_refs=refs) if focused
+                          else normalize_network_diagram(diagram))
+            diagrams.append((family, normalized))
         except (OSError, TypeError, ValueError):
             continue
-    return diagrams[0] if len(diagrams) == 1 else None
+    if len(diagrams) == 1:
+        return diagrams[0][1]
+    if preferred_family:
+        matched = [item for family, item in diagrams if family == preferred_family]
+        if len(matched) == 1:
+            return matched[0]
+    return None
 
 
 def recover_legacy_authority_inputs(receipts, grant, checkpoint):

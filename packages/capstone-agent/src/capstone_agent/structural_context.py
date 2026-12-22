@@ -80,9 +80,10 @@ def checked_authority_references(value: object) -> dict:
         if kind == 'context' and key not in value:
             continue
         refs = value[key]
+        pattern = r'(?:context|pypsa-model):sha256:[0-9a-f]{64}' if kind == 'context' else r'(?:pypsa-)?' + kind + r':sha256:[0-9a-f]{64}'
         if (not isinstance(refs, (list, tuple)) or len(refs) > 64
                 or any(not isinstance(ref, str)
-                       or not re.fullmatch(kind + r':sha256:[0-9a-f]{64}', ref) for ref in refs)):
+                       or not re.fullmatch(pattern, ref) for ref in refs)):
             raise ValueError('authority references are invalid')
         receipt[key] = list(dict.fromkeys(refs))
     if 'view_refs' in value:

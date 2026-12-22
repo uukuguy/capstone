@@ -15,7 +15,6 @@ const DEFAULT_ACTIONS: readonly WorkbenchJumpAction[] = [
   { id: 'jump-products', label: '打开制品目录', view: 'products', hint: '右侧工作台' },
   { id: 'jump-task-plan', label: '打开任务计划', view: 'task-plan', hint: '右侧工作台' },
   { id: 'jump-context', label: '打开上下文', view: 'instruction-context', hint: '右侧工作台' },
-  { id: 'jump-source-topology', label: '打开电网图 / 真实电网算例', view: 'source-topology', hint: '右侧工作台' },
 ]
 
 /** Keyboard-accessible Cmd+K quick palette for switching sessions, workbench tabs, and shell actions. */

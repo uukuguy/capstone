@@ -461,7 +461,14 @@ def _analysis_result_risk_rank(
 def _model_list(engine: Pandapower340Engine) -> dict[str, Any]:
     return {
         "models": [
-            {"model": model.model_id, "source": model.source, "pandapower_version": model.engine_version}
+            {
+                "model": model.model_id,
+                "source": model.source,
+                "pandapower_version": model.engine_version,
+                **({"catalog_group": model.catalog_group} if model.catalog_group else {}),
+                **({"observation_time": model.observation_time} if model.observation_time else {}),
+                **({"scope_note": model.scope_note} if model.scope_note else {}),
+            }
             for model in ModelRegistry(engine).list()
         ]
     }
@@ -660,6 +667,9 @@ def _context_open(workspace: SimulatorWorkspace, engine: Pandapower340Engine, ar
         "source": model.source,
         "semantic_sha256": context.revision_ref.removeprefix("revision:sha256:"),
         "counts": {"buses": int(len(net.bus)), "lines": int(len(net.line)), "transformers": int(len(net.trafo))},
+        **({"catalog_group": model.catalog_group} if model.catalog_group else {}),
+        **({"observation_time": model.observation_time} if model.observation_time else {}),
+        **({"scope_note": model.scope_note} if model.scope_note else {}),
         **({"overview": _model_input_overview(net, context.revision_ref)}
            if arguments.get("include_overview") else {}),
     }
@@ -667,11 +677,19 @@ def _context_open(workspace: SimulatorWorkspace, engine: Pandapower340Engine, ar
 
 def _context_get(workspace: SimulatorWorkspace, engine: Pandapower340Engine, arguments: dict[str, Any]) -> dict[str, Any]:
     context, net = _load_context_and_network(workspace, engine, str(arguments["context_ref"]))
+    registered = None
+    try:
+        registered = ModelRegistry(engine).get(context.model_id)
+    except ModelNotFoundError:
+        registered = None
     result = {
         "context_ref": context.context_ref,
         "revision_ref": context.revision_ref,
         "model": context.model_id,
         "counts": {"buses": int(len(net.bus)), "lines": int(len(net.line)), "transformers": int(len(net.trafo))},
+        **({"catalog_group": registered.catalog_group} if registered and registered.catalog_group else {}),
+        **({"observation_time": registered.observation_time} if registered and registered.observation_time else {}),
+        **({"scope_note": registered.scope_note} if registered and registered.scope_note else {}),
     }
     if arguments.get("include_overview"):
         result["overview"] = _model_input_overview(net, context.revision_ref)

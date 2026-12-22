@@ -86,6 +86,35 @@ then
   fail "local PyPSA model library is missing or invalid at $model_source; run make install-pypsa-models"
 fi
 
+sgai_source="${CAPSTONE_SGAI_MODEL_SOURCE_DIR:-$repo_root/.grid-agent/runtime/sgai-models}"
+sgai_stage="$repo_root/deploy/local-sgai-models"
+mkdir -p "$sgai_stage"
+rm -f "$sgai_stage"/*.json
+if [ -f "$sgai_source/manifest.json" ]; then
+  printf '%s\n' "==> Verifying and staging local SGAI preset cases"
+  if ! CAPSTONE_GRID_MODEL_LIBRARY_DIR="$sgai_source" uv run --no-sync --project "$repo_root/packages/grid-simulator" \
+    python - "$sgai_source" "$sgai_stage" <<'PY'
+from pathlib import Path
+import shutil
+import sys
+
+from grid_simulator.model_catalog import load_external_model_catalog
+
+source = Path(sys.argv[1]).resolve()
+stage = Path(sys.argv[2]).resolve()
+rows = load_external_model_catalog(source)
+if rows:
+    shutil.copy2(source / "manifest.json", stage / "manifest.json")
+    for row in rows:
+        asset = Path(row["asset_path"])
+        shutil.copy2(asset, stage / asset.name)
+    print(f"Staged {len(rows)} SGAI preset cases")
+PY
+  then
+    fail "local SGAI preset library is invalid at $sgai_source; re-run deploy/stage_sgai_presets.py"
+  fi
+fi
+
 printf '%s\n' "==> Validating local Compose configuration"
 "${compose[@]}" config --quiet
 "${compose[@]}" config --format json | python3 "$repo_root/deploy/prepare_resource_policy.py" --compose-config-stdin

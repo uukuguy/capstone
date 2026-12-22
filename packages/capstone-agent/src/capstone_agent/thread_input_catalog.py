@@ -113,8 +113,12 @@ def historical_objects(service, snapshot) -> list[dict]:
 
 def catalog_provider(service, resource_profiles, *, family_available):
     def provide(snapshot):
+        if snapshot.active_model_context is None:
+            model_control_ready = bool(family_available('pandapower') or family_available('pypsa'))
+        else:
+            model_control_ready = bool(family_available(snapshot.active_model_context.implementation_family))
         return input_catalog_document(snapshot, resource_profiles(snapshot), historical_objects(service, snapshot),
-            family_available=False if snapshot.active_model_context is None else family_available(snapshot.active_model_context.implementation_family))
+            family_available=model_control_ready)
     return provide
 
 

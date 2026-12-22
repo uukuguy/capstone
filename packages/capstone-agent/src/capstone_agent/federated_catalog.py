@@ -25,6 +25,7 @@ from .thread_service import ThreadModelDescriptor
 
 FEDERATED_CATALOG_SCHEMA = "capstone-federated-catalog/1"
 _IDENTIFIER = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
+_CATALOG_GROUP = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,31}$")
 _REVISION = re.compile(r"^revision:[a-z0-9_-]+:[a-f0-9]{64}$")
 _VERSION = re.compile(r"^[0-9]+(?:\.[0-9]+){1,3}(?:[-+][a-z0-9.-]+)?$")
 _MAX_DOCUMENT_BYTES = 512 * 1024
@@ -60,6 +61,7 @@ class FederatedModelRecord:
     revision_ref: str
     available: bool = True
     unavailable_reason: str | None = None
+    catalog_group: str | None = None
 
     def descriptor(self) -> ThreadModelDescriptor:
         return ThreadModelDescriptor(
@@ -71,6 +73,7 @@ class FederatedModelRecord:
             diagram_provider_id=self.diagram_provider_id,
             available=self.available,
             unavailable_reason=self.unavailable_reason,
+            catalog_group=self.catalog_group,
         )
 
     def to_document(self) -> dict[str, Any]:
@@ -81,6 +84,7 @@ class FederatedModelRecord:
             "diagram_provider_id": self.diagram_provider_id,
             "implementation_family": self.implementation_family,
             "revision_ref": self.revision_ref,
+            **({"catalog_group": self.catalog_group} if self.catalog_group else {}),
             **({"available": False, "unavailable_reason": self.unavailable_reason or "model_unavailable"} if not self.available else {}),
         }
 
@@ -205,14 +209,17 @@ def _parse_model(value: Any, index: int) -> FederatedModelRecord:
         "model_id", "authority_model_ref", "display_name", "diagram_provider_id",
         "implementation_family", "revision_ref",
     }
-    if set(document) - (expected | {"available", "unavailable_reason"}) or expected - set(document):
+    if set(document) - (expected | {"available", "unavailable_reason", "catalog_group"}) or expected - set(document):
         raise ValueError(f"models[{index}] fields are invalid")
     available = document.get("available", True)
     reason = document.get("unavailable_reason")
+    catalog_group = document.get("catalog_group")
     if type(available) is not bool:
         raise ValueError(f"models[{index}].available is invalid")
     if reason is not None:
         reason = _identifier(reason, f"models[{index}].unavailable_reason")
+    if catalog_group is not None and (not isinstance(catalog_group, str) or not _CATALOG_GROUP.fullmatch(catalog_group)):
+        raise ValueError(f"models[{index}].catalog_group is invalid")
     model_id = validate_model_id(document["model_id"], name=f"models[{index}].model_id")
     revision = document["revision_ref"]
     if not isinstance(revision, str) or not _REVISION.fullmatch(revision):
@@ -226,6 +233,7 @@ def _parse_model(value: Any, index: int) -> FederatedModelRecord:
         revision_ref=revision,
         available=available,
         unavailable_reason=reason,
+        catalog_group=catalog_group,
     )
 
 
