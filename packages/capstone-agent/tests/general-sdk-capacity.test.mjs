@@ -169,6 +169,15 @@ test('one referenced input keeps analysis active and defers alternate reads unti
   await deferred.loader().execute('open-input',{names:[open.name]});
   assert.deepEqual(deferred.project(expanded,true,true).tools,[analysis,directory,loader,open]);
   assert.deepEqual(deferred.project(expanded).tools,[directory,loader,range,analysis,open]);
+  const shell={name:'bash',parameters:{type:'object'}},write={name:'write',parameters:{type:'object'}};
+  const target=createThinToolView([...names,open.name,'bash','write'],[analysis.name,open.name,'bash','write']);
+  const scoping={tools:[...tools,open,shell,write]};
+  assert.deepEqual(target.project(scoping,true,true,true).tools,[analysis,directory,loader]);
+  await target.tool.execute('catalog',{});
+  assert.ok(target.availableForLoad().includes('bash')&&target.availableForLoad().includes('write'));
+  await target.loader().execute('select-shell',{names:['bash']});
+  assert.deepEqual(target.project(scoping,true,true,true).tools,[analysis,directory,loader,shell]);
+  assert.deepEqual(target.project(scoping,true,true,false).tools,[analysis,shell,write,directory,loader]);
   assert.deepEqual(view.project({tools},true).tools,[analysis,directory,loader]);
   assert.deepEqual(view.availableForLoad(),[]);
   await view.tool.execute('guide',{guide:true});

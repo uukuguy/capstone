@@ -421,7 +421,7 @@ export function createThinToolView(admitted, residents, loadRuntimeGuide=()=>{},
   let listed=new Map();
   const text=value=>({type:'text',text:JSON.stringify(value)});
   return {
-    project(context,deferRanges=false,deferOpen=false){
+    project(context,deferRanges=false,deferOpen=false,deferWorkspace=false){
       // With a bound input, present the operations on that input first.
       // Other reads remain discoverable in the ordinary tool directory.
       stable=defaults;
@@ -432,6 +432,10 @@ export function createThinToolView(admitted, residents, loadRuntimeGuide=()=>{},
         stable.delete('agent_resource_read');
         if(!current.has('agent_tool_search')||!stable.has('agent_tool_search')){
           if(deferOpen)stable.delete('agent_resource_open');
+          if(deferWorkspace){
+            stable.delete('bash');
+            stable.delete('write');
+          }
           stable.delete('agent_runtime_tools');
           stable.delete('agent_tool_load');
           stable.add('agent_runtime_tools');
@@ -2104,7 +2108,9 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
       const deferOpen=Boolean(config.workMenu?.compact&&config.workMenu.previousScope);
       const deferRanges=deferOpen||config.workMenu?.compact&&(
         config.workMenu.referenced===1&&config.workMenu.materialCount===1||config.workMenu.draft==='advance');
-      const active=config.thinToolView?config.thinToolView.project(projected,deferRanges,deferOpen):projected;
+      const deferWorkspace=deferOpen&&!config.workMenu.opened?.size&&!config.workMenu.referenced;
+      const active=config.thinToolView?
+        config.thinToolView.project(projected,deferRanges,deferOpen,deferWorkspace):projected;
       if(!config.workRuntime)return active;
       return projectWorkTools(active,tool=>{
         const schema=config.dataGateway?.catalog.tools[tool.name];

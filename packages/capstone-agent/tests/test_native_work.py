@@ -4105,6 +4105,7 @@ def test_new_attachment_can_take_the_previous_window_but_never_its_results(tmp_p
         assert "result_digest" not in str(offer) and "0.75 Hz" not in str(offer)
         tools = {t["function"]["name"]: t["function"] for t in sent[0]["tools"]}
         assert not {"agent_work", "agent_resource_open", "agent_tool_load", "agent_resource_read"} & tools.keys()
+        assert not {"bash", "write"} & tools.keys()
         assert "agent_runtime_tools" in tools
         schema = next(t["function"] for t in sent[0]["tools"] if t["function"]["name"] == "agent_series_analyze")
         assert "result_ref" not in schema["parameters"]["properties"]
@@ -4180,8 +4181,10 @@ def test_new_attachment_can_take_the_previous_window_but_never_its_results(tmp_p
             loader = next(t["function"]["parameters"] for t in sent[1]["tools"]
                           if t["function"]["name"] == "agent_tool_load")
             assert "agent_resource_open" in loader["properties"]["names"]["items"]["enum"]
+            assert "bash" in loader["properties"]["names"]["items"]["enum"]
             for step in sent[3:]:
                 options = {t["function"]["name"]: t["function"]["parameters"] for t in step["tools"]}
+                assert "bash" in options
                 assert options["agent_resource_open"]["properties"]["resource_id"]["enum"] == ["A"]
                 entries = {item["resource_id"]: item for item in work_view(step)["inputs"]["available"]}
                 assert entries["B"]["opened_as"] == "CAPSTONE_INPUT_2" and "opened_as" not in entries["A"]
