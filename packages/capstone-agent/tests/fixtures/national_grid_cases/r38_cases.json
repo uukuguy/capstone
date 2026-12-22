@@ -1,0 +1,85 @@
+{
+  "schema": "national-grid-products/1",
+  "cases": {
+    "topology": {
+      "case_id": "1111111111111111111111111111111111111111111111111111111111111111",
+      "name": "测试省网 220kV 拓扑模型",
+      "grid": "测试省网",
+      "kind": "topology",
+      "observation_time": "2026-12-20T23:59:00+08:00",
+      "demo_only": false,
+      "power_flow_ready": false,
+      "real_power_flow_ready": false,
+      "engines": [],
+      "preview": {"model_ref": "grid:test-province", "station_count": 12, "branch_count": 28}
+    },
+    "branch": {
+      "case_id": "2222222222222222222222222222222222222222222222222222222222222222",
+      "name": "测试省网 220kV 线路甲",
+      "grid": "测试省网",
+      "kind": "branch",
+      "observation_time": "2026-12-20T23:59:00+08:00",
+      "demo_only": false,
+      "power_flow_ready": true,
+      "real_power_flow_ready": false,
+      "engines": ["pandapower", "pypsa"],
+      "preview": {
+        "ends": ["1001", "1002"],
+        "node_ids": ["2001", "2002"],
+        "vn_kv": 220,
+        "measured": [[120.5, 18.2, 320.1, 224.8], [-118.9, -15.0, 318.4, 221.3]]
+      }
+    },
+    "section": {
+      "case_id": "3333333333333333333333333333333333333333333333333333333333333333",
+      "name": "测试断面甲",
+      "grid": "测试省网",
+      "kind": "section",
+      "observation_time": "2026-12-20T23:59:00+08:00",
+      "demo_only": false,
+      "power_flow_ready": false,
+      "real_power_flow_ready": false,
+      "engines": [],
+      "preview": {"member_count": 3, "reported": 412.6}
+    },
+    "station_equivalent": {
+      "case_id": "5555555555555555555555555555555555555555555555555555555555555555",
+      "name": "SGAI-AH4 四站500kV等值网架 12:38",
+      "grid": "SGAI-AH4",
+      "kind": "station_equivalent",
+      "observation_time": "2026-12-18T12:38:00+08:00",
+      "demo_only": false,
+      "power_flow_ready": true,
+      "real_power_flow_ready": false,
+      "engines": ["pandapower"],
+      "series_code": "SGAI-AH4",
+      "series_version": "r39-v1",
+      "reference_case": true,
+      "analysis": "station_equivalent_ac_replay",
+      "limitations": [
+        "多站等值实验，不代表完整省网历史运行方式",
+        "当前不支持 PyPSA、输电断面成员复算或生产安全结论"
+      ],
+      "preview": {
+        "stations": ["站甲", "站乙", "站丙", "站丁"],
+        "buses": 4,
+        "lines": 6,
+        "voltage_kv": 500,
+        "boundaries": 27,
+        "model_ref": "grid:sgai-ah4"
+      }
+    },
+    "full": {
+      "case_id": "4444444444444444444444444444444444444444444444444444444444444444",
+      "name": "测试省网 完整历史断面",
+      "grid": "测试省网",
+      "kind": "full",
+      "observation_time": "2026-12-20T23:59:00+08:00",
+      "demo_only": false,
+      "power_flow_ready": true,
+      "real_power_flow_ready": true,
+      "engines": ["pandapower", "pypsa"],
+      "preview": {"bus_count": 120, "branch_count": 185, "model_ref": "grid:test-province"}
+    }
+  }
+}

@@ -1193,6 +1193,46 @@ export class HttpThreadTransport implements ThreadTransport {
     return this.request(this.resourcePath, {method:'POST',signal,body:JSON.stringify(selection)})
   }
 
+  async gridCasePage(
+    query: import('./GridCaseWorkspace').GridCaseQuery,
+    signal?: AbortSignal,
+  ): Promise<import('./GridCaseWorkspace').GridCasePage> {
+    if (!this.gridThreadId) throw new Error('需要会话绑定的数据网关')
+    const body: Record<string, unknown> = { kind: query.kind, page: query.page }
+    if (query.grid !== undefined && query.grid.trim() !== '') body.grid = query.grid.trim()
+    if (query.history_at !== undefined && query.history_at.trim() !== '') body.history_at = query.history_at.trim()
+    const raw = await this.request(
+      this.gridSourcePath + '/data-gateway/cases',
+      { method: 'POST', signal, body: JSON.stringify(body) },
+      4 * 1024 * 1024,
+      'event_page_bytes',
+      false,
+    )
+    return parseGridCasePage(raw)
+  }
+
+  async executeGridCase(
+    request: import('./GridCaseWorkspace').GridCaseExecuteRequest,
+    signal?: AbortSignal,
+  ): Promise<import('./GridCaseWorkspace').GridCaseExecutionResult> {
+    if (!this.gridThreadId) throw new Error('需要会话绑定的数据网关')
+    const body: Record<string, unknown> = {
+      case_item: request.case_item,
+      action: request.action,
+      ...(request.engine ? { engine: request.engine } : {}),
+      ...(request.force_refresh ? { force_refresh: true } : {}),
+      ...(request.expected_revision !== undefined ? { expected_revision: request.expected_revision } : {}),
+    }
+    const raw = await this.request(
+      this.gridSourcePath + '/data-gateway/cases/execute',
+      { method: 'POST', signal, body: JSON.stringify(body) },
+      4 * 1024 * 1024,
+      'event_page_bytes',
+      false,
+    )
+    return parseGridCaseExecutionResult(raw)
+  }
+
   gridSourceScopes(signal?:AbortSignal) {
     return this.request(this.gridSourcePath+'/data-gateway/scopes',{signal},4*1024*1024,'event_page_bytes',false)
       .then(parseGridSourceScopes).catch(cause=>{
@@ -1348,4 +1388,212 @@ function debugProgressReport(result: Record<string, unknown>): DebugProgressRepo
     }
   }
   return report
+}
+
+const GRID_CASE_KINDS = new Set(['topology', 'branch', 'section', 'station_equivalent', 'full'])
+const GRID_CASE_TIERS = new Set([
+  'topology_only',
+  'local_experiment',
+  'station_equivalent_experiment',
+  'full_operating_case',
+])
+const GRID_CASE_ACTIONS = new Set([
+  'open_topology',
+  'run_ac_powerflow',
+  'run_section_recalc',
+  'claim_full_operating_case',
+])
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value)
+}
+
+function parseGridCasePage(value: unknown): import('./GridCaseWorkspace').GridCasePage {
+  if (
+    !isPlainRecord(value) ||
+    !Array.isArray(value.cases) ||
+    typeof value.more !== 'boolean' ||
+    typeof value.server_filtered !== 'boolean'
+  ) {
+    throw new Error('算例目录响应无效。')
+  }
+  if (
+    value.supported_case_kinds !== undefined &&
+    (!Array.isArray(value.supported_case_kinds) ||
+      !value.supported_case_kinds.every(k => typeof k === 'string' && GRID_CASE_KINDS.has(k)))
+  ) {
+    throw new Error('算例目录响应无效。')
+  }
+  for (const row of value.cases) {
+    if (
+      !isPlainRecord(row) ||
+      typeof row.case_id !== 'string' ||
+      !row.case_id ||
+      typeof row.grid !== 'string' ||
+      !row.grid ||
+      typeof row.name !== 'string' ||
+      !row.name ||
+      typeof row.observation_time !== 'string' ||
+      !row.observation_time ||
+      typeof row.kind !== 'string' ||
+      !GRID_CASE_KINDS.has(row.kind) ||
+      typeof row.demo_only !== 'boolean' ||
+      typeof row.power_flow_ready !== 'boolean' ||
+      typeof row.real_power_flow_ready !== 'boolean' ||
+      !Array.isArray(row.engines) ||
+      !row.engines.every(engine => typeof engine === 'string') ||
+      typeof row.capability_tier !== 'string' ||
+      !GRID_CASE_TIERS.has(row.capability_tier) ||
+      !Array.isArray(row.allowed_actions) ||
+      !row.allowed_actions.every(action => typeof action === 'string' && GRID_CASE_ACTIONS.has(action))
+    ) {
+      throw new Error('算例目录响应无效。')
+    }
+    if (row.kind === 'topology') {
+      if (typeof row.model_ref !== 'string' || !row.model_ref) {
+        throw new Error('算例目录响应无效。')
+      }
+    } else if (row.kind === 'branch') {
+      if (
+        !isFiniteNumber(row.vn_kv) ||
+        row.vn_kv <= 0 ||
+        !Array.isArray(row.ends) ||
+        row.ends.length !== 2 ||
+        !row.ends.every(end => typeof end === 'string' && end.length > 0) ||
+        !Array.isArray(row.node_ids) ||
+        row.node_ids.length !== 2 ||
+        !row.node_ids.every(node => typeof node === 'string' && node.length > 0) ||
+        !Array.isArray(row.measured) ||
+        row.measured.length !== 2 ||
+        !row.measured.every(
+          terminal =>
+            Array.isArray(terminal) &&
+            terminal.length === 4 &&
+            terminal.every(isFiniteNumber),
+        )
+      ) {
+        throw new Error('算例目录响应无效。')
+      }
+    } else if (row.kind === 'section') {
+      if (
+        typeof row.member_count !== 'number' ||
+        !Number.isSafeInteger(row.member_count) ||
+        row.member_count < 1 ||
+        !isFiniteNumber(row.reported)
+      ) {
+        throw new Error('算例目录响应无效。')
+      }
+    } else if (row.kind === 'station_equivalent') {
+      const preview = row.preview
+      if (
+        !isPlainRecord(preview) ||
+        !Array.isArray(preview.stations) ||
+        preview.stations.length < 1 ||
+        !preview.stations.every(s => typeof s === 'string' && s.trim().length > 0) ||
+        typeof preview.buses !== 'number' ||
+        !Number.isSafeInteger(preview.buses) ||
+        preview.buses < 1 ||
+        typeof preview.lines !== 'number' ||
+        !Number.isSafeInteger(preview.lines) ||
+        preview.lines < 1 ||
+        !isFiniteNumber(preview.voltage_kv) ||
+        preview.voltage_kv <= 0 ||
+        typeof preview.boundaries !== 'number' ||
+        !Number.isSafeInteger(preview.boundaries) ||
+        preview.boundaries < 0
+      ) {
+        throw new Error('算例目录响应无效。')
+      }
+      if (
+        (row.series_code !== undefined && typeof row.series_code !== 'string') ||
+        (row.series_version !== undefined && typeof row.series_version !== 'string') ||
+        (row.reference_case !== undefined && typeof row.reference_case !== 'boolean') ||
+        (row.analysis !== undefined && typeof row.analysis !== 'string') ||
+        (row.model_ref !== undefined && typeof row.model_ref !== 'string') ||
+        (row.limitations !== undefined &&
+          typeof row.limitations !== 'string' &&
+          (!Array.isArray(row.limitations) || !row.limitations.every(item => typeof item === 'string')))
+      ) {
+        throw new Error('算例目录响应无效。')
+      }
+    }
+  }
+  return value as unknown as import('./GridCaseWorkspace').GridCasePage
+}
+
+const GRID_CASE_EXEC_STATUSES = new Set(['delivered', 'limited', 'blocked', 'stale_ignored'])
+const GRID_CASE_EXEC_MODES = new Set(['refresh', 'recall', 'blocked', 'stale_ignored'])
+
+function isNullableString(value: unknown): boolean {
+  return value === undefined || value === null || typeof value === 'string'
+}
+
+function parseGridCaseExecutionResult(value: unknown): import('./GridCaseWorkspace').GridCaseExecutionResult {
+  if (
+    !isPlainRecord(value) ||
+    value.schema !== 'capstone-grid-case-execution/1' ||
+    typeof value.status !== 'string' ||
+    !GRID_CASE_EXEC_STATUSES.has(value.status) ||
+    typeof value.mode !== 'string' ||
+    !GRID_CASE_EXEC_MODES.has(value.mode) ||
+    typeof value.revision !== 'number' ||
+    !Number.isSafeInteger(value.revision) ||
+    value.revision < 0 ||
+    typeof value.model_wakes !== 'number' ||
+    !Number.isSafeInteger(value.model_wakes) ||
+    value.model_wakes < 0 ||
+    !isNullableString(value.case_id) ||
+    (value.kind !== undefined &&
+      value.kind !== null &&
+      (typeof value.kind !== 'string' || !GRID_CASE_KINDS.has(value.kind))) ||
+    !isNullableString(value.observation_time) ||
+    !isNullableString(value.action) ||
+    !isNullableString(value.engine) ||
+    !isNullableString(value.artifact_ref) ||
+    !isNullableString(value.input_ref) ||
+    !isNullableString(value.model_revision) ||
+    !isNullableString(value.selection_ref) ||
+    !isNullableString(value.source_snapshot_ref) ||
+    !isNullableString(value.scenario_revision) ||
+    !isNullableString(value.authority_ref) ||
+    !isNullableString(value.run_ref) ||
+    !isNullableString(value.solver_status) ||
+    !isNullableString(value.diagnostic_ref) ||
+    !isNullableString(value.evidence_ref) ||
+    !isNullableString(value.gap) ||
+    typeof value.overlay_allowed !== 'boolean' ||
+    typeof value.claim_full_operating_case !== 'boolean' ||
+    !Array.isArray(value.next_offers) ||
+    !value.next_offers.every(offer => typeof offer === 'string')
+  ) {
+    throw new Error('算例执行结果响应无效。')
+  }
+  if (value.metrics !== undefined && !isPlainRecord(value.metrics)) {
+    throw new Error('算例执行结果响应无效。')
+  }
+  if (
+    value.baseline_review !== undefined &&
+    value.baseline_review !== null &&
+    !isPlainRecord(value.baseline_review)
+  ) {
+    throw new Error('算例执行结果响应无效。')
+  }
+  if (value.section_recalc !== undefined && value.section_recalc !== null) {
+    if (
+      !isPlainRecord(value.section_recalc) ||
+      !isFiniteNumber(value.section_recalc.reported_mw) ||
+      !isFiniteNumber(value.section_recalc.computed_sum_mw) ||
+      !isFiniteNumber(value.section_recalc.delta_mw) ||
+      typeof value.section_recalc.member_count !== 'number' ||
+      !Number.isSafeInteger(value.section_recalc.member_count) ||
+      value.section_recalc.member_count < 1
+    ) {
+      throw new Error('算例执行结果响应无效。')
+    }
+  }
+  return value as unknown as import('./GridCaseWorkspace').GridCaseExecutionResult
 }

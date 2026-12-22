@@ -623,3 +623,215 @@ def test_postgres_closed_model_replays_exact_attempt_layer_after_compaction(post
     latest = service.read_network_events(thread_id, context_id=original_context.id)
     assert next(event for event in latest["events"] if event["event_type"] == "network_layer")["attempt_id"] == attempts[1]
     assert any(event["event_type"] == "command_accepted" for event in service.read_history(thread_id)["events"])
+
+
+def _gateway_entry(*, source_case_overrides: dict | None = None, **entry_overrides) -> dict:
+    source_case = {
+        "schema": "capstone-gateway-case-entry/1",
+        "gateway_connection_id": "conn-1",
+        "gateway_instance_id": "inst-r38",
+        "case_id": "2" * 64,
+        "grid": "测试省网",
+        "case_kind": "branch",
+        "observation_time": "2026-12-20T23:59:00+08:00",
+        "engines": ["pandapower", "pypsa"],
+        "capability_tier": "local_experiment",
+        "demo_only": False,
+        "power_flow_ready": True,
+        "real_power_flow_ready": False,
+        "artifact_ref": None,
+    }
+    if source_case_overrides:
+        source_case.update(source_case_overrides)
+    entry = {
+        "entry_id": "mdl_gatewaycase000000000001",
+        "model_id": "gateway-case/222222222222",
+        "model_revision": "2026-12-20T23:59:00+08:00",
+        "implementation_family": "pandapower",
+        "authority_model_ref": "gateway:case:222222222222",
+        "display_name": "测试省网 · 线路甲 · 2026-12-20 23:59",
+        "diagram_provider_id": "data-gateway",
+        "last_active_seq": 3,
+        "work_context": None,
+        "source_case": source_case,
+    }
+    entry.update(entry_overrides)
+    return entry
+
+
+def test_workspace_accepts_gateway_source_case_entry_and_blocks_demo():
+    from capstone_agent.thread_model_workspace import validate_workspace
+    from capstone_agent.thread_protocol import ThreadProtocolError
+
+    entry = {
+        "entry_id": "mdl_gatewaycase000000000001",
+        "model_id": "gateway-case/222222222222",
+        "model_revision": "2026-12-20T23:59:00+08:00",
+        "implementation_family": "pandapower",
+        "authority_model_ref": "gateway:case:222222222222",
+        "display_name": "测试省网 · 线路甲 · 2026-12-20 23:59",
+        "diagram_provider_id": "data-gateway",
+        "last_active_seq": 3,
+        "work_context": None,
+        "source_case": {
+            "schema": "capstone-gateway-case-entry/1",
+            "gateway_connection_id": "conn-1",
+            "gateway_instance_id": "inst-r38",
+            "case_id": "2" * 64,
+            "grid": "测试省网",
+            "case_kind": "branch",
+            "observation_time": "2026-12-20T23:59:00+08:00",
+            "engines": ["pandapower", "pypsa"],
+            "capability_tier": "local_experiment",
+            "demo_only": False,
+            "power_flow_ready": True,
+            "real_power_flow_ready": False,
+            "artifact_ref": None,
+        },
+    }
+    validated = validate_workspace({"models": [entry], "current_entry_id": entry["entry_id"]})
+    assert validated["models"][0]["source_case"]["case_id"] == "2" * 64
+
+    bad = dict(entry, source_case={**entry["source_case"], "demo_only": True})
+    with pytest.raises(ThreadProtocolError):
+        validate_workspace({"models": [bad], "current_entry_id": bad["entry_id"]})
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"engines": ["pandapower", "pandapower"]},
+        {"engines": ["matpower"]},
+        {"engines": "pandapower"},
+        {"artifact_ref": 123},
+        {"artifact_ref": ""},
+        {"artifact_ref": "   "},
+        {"artifact_ref": "art\n1"},
+        {"artifact_ref": "art\x001"},
+        {"artifact_ref": "a" * 129},
+        {"observation_time": "2026-12-20T23:59:00Z"},
+        {"observation_time": "2026-12-20T23:59:00+00:00"},
+        {"observation_time": "2026-12-20T23:59:00"},
+        {"observation_time": "2026-12-20T23:59:30+08:00"},
+        {"observation_time": "2026-12-20T23:59:00.000001+08:00"},
+        {"observation_time": "not-a-timestamp"},
+        {"real_power_flow_ready": True, "power_flow_ready": False},
+        {"demo_only": True},
+        {"demo_only": 0},
+        {"power_flow_ready": 1},
+        {"real_power_flow_ready": 0},
+        {"case_id": "2" * 63},
+        {"case_id": "A" * 64},
+        {"case_kind": "unknown"},
+        {"capability_tier": "invalid"},
+        {"schema": "capstone-gateway-case-entry/2"},
+        {"gateway_connection_id": "   "},
+        {"grid": "bad\x07grid"},
+    ],
+)
+def test_validate_source_case_rejects_invalid_variants(overrides):
+    from capstone_agent.thread_model_workspace import validate_source_case
+    from capstone_agent.thread_protocol import ThreadProtocolError
+
+    candidate = {**_gateway_entry()["source_case"], **overrides}
+    with pytest.raises(ThreadProtocolError):
+        validate_source_case(candidate)
+
+
+def test_validate_source_case_rejects_missing_or_extra_keys_and_accepts_artifact_ref():
+    from capstone_agent.thread_model_workspace import validate_source_case, validate_workspace
+    from capstone_agent.thread_protocol import ThreadProtocolError
+
+    valid = _gateway_entry(source_case_overrides={"artifact_ref": "art_gateway_001"})
+    validated = validate_workspace({"models": [valid], "current_entry_id": valid["entry_id"]})
+    assert validated["models"][0]["source_case"]["artifact_ref"] == "art_gateway_001"
+
+    base = valid["source_case"]
+    missing = {k: v for k, v in base.items() if k != "artifact_ref"}
+    with pytest.raises(ThreadProtocolError):
+        validate_source_case(missing)
+    with pytest.raises(ThreadProtocolError):
+        validate_source_case({**base, "extra": 1})
+    assert validate_source_case(base) == base
+
+
+def test_synchronize_workspace_preserves_source_case_and_keeps_legacy_entries_untouched():
+    from types import SimpleNamespace
+    from capstone_agent.thread_model_workspace import model_entry, synchronize_workspace, validate_workspace
+
+    service = _model_service()
+    snapshot = service.snapshot("thr_attempts")
+    legacy_ws = synchronize_workspace(None, snapshot)
+    assert "source_case" not in legacy_ws["models"][0]
+
+    gw_entry = _gateway_entry()
+    gw_context = replace(
+        snapshot.active_model_context,
+        id="ctx_gateway_001",
+        model_id=gw_entry["model_id"],
+        model_revision=gw_entry["model_revision"],
+        implementation_family=gw_entry["implementation_family"],
+    )
+    gw_entry_with_id = model_entry(
+        gw_context,
+        3,
+        SimpleNamespace(
+            authority_model_ref=gw_entry["authority_model_ref"],
+            display_name=gw_entry["display_name"],
+            diagram_provider_id=gw_entry["diagram_provider_id"],
+            source_case=gw_entry["source_case"],
+        ),
+    )
+    assert gw_entry_with_id["source_case"] == gw_entry["source_case"]
+
+    ws = validate_workspace(
+        {"models": [gw_entry_with_id], "current_entry_id": gw_entry_with_id["entry_id"]}
+    )
+    synced_same = synchronize_workspace(
+        ws, replace(snapshot, active_model_context=gw_context, last_event_seq=5)
+    )
+    assert synced_same["models"][0]["source_case"] == gw_entry["source_case"]
+
+    synced_other = synchronize_workspace(ws, snapshot)
+    preserved = next(
+        item for item in synced_other["models"] if item["entry_id"] == gw_entry_with_id["entry_id"]
+    )
+    assert preserved["source_case"] == gw_entry["source_case"]
+    legacy_after = next(item for item in synced_other["models"] if item["model_id"] == "ieee39")
+    assert "source_case" not in legacy_after
+
+    synced_model_free = synchronize_workspace(
+        ws,
+        replace(
+            snapshot,
+            active_model_context=None,
+            active_grid_page_id=None,
+            minimum_protocol_version=2,
+        ),
+    )
+    assert synced_model_free["models"][0]["source_case"] == gw_entry["source_case"]
+
+    none_sc_entry = {**gw_entry_with_id, "source_case": None}
+    validated_none = validate_workspace(
+        {"models": [none_sc_entry], "current_entry_id": none_sc_entry["entry_id"]}
+    )
+    assert validated_none["models"][0]["source_case"] is None
+
+
+def test_validate_source_case_accepts_station_equivalent_experiment():
+    from capstone_agent.thread_model_workspace import validate_source_case
+
+    entry = _gateway_entry(
+        source_case_overrides={
+            "grid": "SGAI-AH4",
+            "case_kind": "station_equivalent",
+            "capability_tier": "station_equivalent_experiment",
+            "engines": ["pandapower"],
+            "power_flow_ready": True,
+            "real_power_flow_ready": False,
+        }
+    )
+    validated = validate_source_case(entry["source_case"])
+    assert validated["case_kind"] == "station_equivalent"
+    assert validated["capability_tier"] == "station_equivalent_experiment"
+    assert validated["engines"] == ["pandapower"]

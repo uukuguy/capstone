@@ -108,7 +108,13 @@ def is_gateway_event(event: Mapping) -> bool:
     return name.startswith('data_gateway_')
 
 
-def _json_document(value: object, *, native_events: bool = False, native_result: bool = False) -> dict:
+def _json_document(
+    value: object,
+    *,
+    native_events: bool = False,
+    native_result: bool = False,
+    allow_case_execution: bool = False,
+) -> dict:
     nodes = 0
 
     def visit(item, depth=0, path=(), presentation=False):
@@ -120,7 +126,14 @@ def _json_document(value: object, *, native_events: bool = False, native_result:
             if any(not isinstance(k, str) or len(k) > 256 for k in item):
                 raise ValueError("Pi JSON keys are invalid")
             protected = set(item) & _FORBIDDEN
-            if protected and not (presentation and protected == {'model_revision'}):
+            model_revision = item.get('model_revision')
+            case_execution_root = (
+                allow_case_execution
+                and not path
+                and item.get('schema') == 'capstone-grid-case-execution/1'
+                and (model_revision is None or isinstance(model_revision, str))
+            )
+            if protected and not ((presentation or case_execution_root) and protected == {'model_revision'}):
                 raise ValueError("Pi JSON contains protected fields")
             # Only the typed presentation descriptor on a native gateway end
             # event may carry a source model revision. This is not an Authority
@@ -651,7 +664,8 @@ class HttpGeneralPiExecutor:
         return self._call('POST', '/gateway-connections/source',
             document={'binding': binding, 'operation': operation, 'arguments': document},
             timeout=EXCHANGE_SECONDS + 2, total_timeout=EXCHANGE_SECONDS + 3,
-            electrical_transport=operation.startswith('electrical_'))
+            electrical_transport=operation.startswith('electrical_'),
+            allow_case_execution=(operation == 'national_case_execute'))
 
     def managed_resources(self, workspace, operation, document):
         from .managed_resources import ResourceConflict, ResourceStateError
@@ -730,7 +744,8 @@ class HttpGeneralPiExecutor:
 
     def _call(self, method, path, *, document=None, timeout=None,
               total_timeout=None, checkpoint=lambda: None, research_transport=False,
-              capacity_dimension=None, capacity_phase='native_http', electrical_transport=False):
+              capacity_dimension=None, capacity_phase='native_http', electrical_transport=False,
+              allow_case_execution=False):
         """Bound the entire exchange, including response headers and slow reads.
 
         Application workers call this synchronous API from their worker threads.
@@ -801,7 +816,12 @@ class HttpGeneralPiExecutor:
             else:
                 task_status = method == 'GET' and re.fullmatch(r'/tasks/[^/?]+(?:\?after=[0-9]+)?', path) is not None
                 task_recovery = method == 'POST' and re.fullmatch(r'/tasks/[^/?]+/recover', path) is not None
-                result = _json_document(result, native_events=task_status, native_result=task_recovery)
+                result = _json_document(
+                    result,
+                    native_events=task_status,
+                    native_result=task_recovery,
+                    allow_case_execution=allow_case_execution,
+                )
             checkpoint()
             return result
 

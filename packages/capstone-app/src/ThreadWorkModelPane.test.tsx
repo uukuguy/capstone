@@ -12,6 +12,8 @@ import {sampleDiagramView} from './networkFixture'
 import type GridSourceWorkspace from './GridSourceWorkspace'
 import type {EventEnvelope} from './threadProtocol'
 import {SessionReadingProvider} from './workspaceSessionCache'
+import {notifyWorkspace} from './workspaceEvents'
+import {WorkspaceNavigationContext, type WorkspaceNavigationState} from './workspaceNavigationContext'
 
 vi.mock('./ThreadWorkspace',()=>({default:(props:ComponentProps<typeof ThreadWorkspace>)=><>
   {props.children}<button onClick={()=>props.onResourcePanelOpenChange?.(true)}>Show resources</button>
@@ -33,6 +35,7 @@ vi.mock('./ThreadModelPane',()=>({default:(props:ThreadModelPaneProps)=><output 
   context:props.snapshot.activeModelContext.id,view:props.networkView?.diagram.ref??null,
   preview:props.previewDiagram,historical:props.isHistorical,page:props.viewedPage,feedback:props.feedback,
   instructionLabel:props.instructionLabel,networkTaskId:props.networkTaskId??null,
+  gridCaseResult:props.gridCaseResult??null,
 })}</output>}))
 vi.mock('./ThreadProductsWorkspace',()=>({default:()=>null}))
 vi.mock('./ThreadMaterialUpload',()=>({default:()=>null}))
@@ -66,7 +69,7 @@ function fixture(initialContext:string|null='ctx_one'){
     const next=work('ctx_one');state={...state,workSnapshot:next,snapshot:next.professionalSnapshot!};publish()
     return {status:'accepted',target:{kind:'model_workspace',id:'thr_formal'},commandId:command.command_id}
   })
-  const store={get state(){return state},get publicEvents(){return publicEvents},get conversationEvents(){return publicEvents},canStreamEvents:false,
+  const store={get state(){return state},get publicEvents(){return publicEvents},get conversationEvents(){return publicEvents},get conversationAttemptEvents(){return []},canStreamEvents:false,
     get networkTasks(){return tasks},
     get modelWorkingPages(){return []},subscribe:(fn:()=>void)=>{listeners.add(fn);return()=>listeners.delete(fn)},
     catchUp:async()=>{},load:async()=>{},dispose:()=>{},refreshWorkSnapshot:async()=>{},dispatch,
@@ -291,4 +294,172 @@ it('does not retain a stale professional context after the Work model is cleared
   expect(screen.queryByTestId('formal-pane')).toBeNull()
   expect(screen.queryByText('电气拓扑')).toBeNull()
   expect(server.store.state.snapshot?.activeModelContext.id).toBe('ctx_one')
+})
+
+it('clears activeCaseResult and resets ElectricalModelWorkspace/GridCaseWorkspace on same-thread gateway switch (r39 to r38)',async()=>{
+  const server=fixture();server.admit('ctx_one')
+  let activeGateway:'r39'|'r38'='r39'
+  const casePageRequests:{gateway:'r39'|'r38';body:Record<string,unknown>}[]=[]
+  const caseExecRequests:{gateway:'r39'|'r38';body:Record<string,unknown>}[]=[]
+
+  const branchRow={
+    case_id:'2'.repeat(64),
+    grid:'测试省网',
+    kind:'branch',
+    name:'线路甲',
+    observation_time:'2026-12-20T23:59:00+08:00',
+    demo_only:false,
+    power_flow_ready:true,
+    real_power_flow_ready:false,
+    engines:['pandapower'],
+    capability_tier:'local_experiment',
+    allowed_actions:['open_topology','run_ac_powerflow'],
+    vn_kv:220,
+    ends:['11','12'],
+    node_ids:['21','22'],
+    measured:[[10,2,3,4],[-9,5,6,7]],
+  }
+  const seRow={
+    case_id:'5'.repeat(64),
+    grid:'SGAI-AH4',
+    kind:'station_equivalent',
+    name:'SGAI-AH4 四站500kV等值网架 12:38',
+    observation_time:'2026-12-18T12:38:00+08:00',
+    demo_only:false,
+    power_flow_ready:true,
+    real_power_flow_ready:false,
+    engines:['pandapower'],
+    capability_tier:'station_equivalent_experiment',
+    allowed_actions:['open_topology','run_ac_powerflow'],
+    series_code:'SGAI-AH4',
+    series_version:'r39-v1',
+    reference_case:true,
+    analysis:'station_equivalent_ac_replay',
+    model_ref:'grid:sgai-ah4',
+    preview:{stations:['站甲','站乙'],buses:4,lines:6,voltage_kv:500,boundaries:27,model_ref:'grid:sgai-ah4'},
+  }
+
+  const gwFetcher=vi.fn(async(url:RequestInfo|URL,init?:RequestInit)=>{
+    const href=String(url)
+    if(href.includes('/grid-sources/data-gateway/electrical/models')){
+      return Response.json({
+        scopes:[activeGateway==='r39'?{model_ref:'grid:sgai-ah4',name:'SGAI-AH4'}:{model_ref:'grid:r38',name:'R38省网'}],
+      })
+    }
+    if(href.includes('/grid-sources/data-gateway/cases/execute')){
+      const parsed=JSON.parse(String(init?.body||'{}')) as Record<string,unknown>
+      caseExecRequests.push({gateway:activeGateway,body:parsed})
+      const caseItem=parsed.case_item as {case_id:string;kind:string;observation_time:string}
+      return Response.json({
+        schema:'capstone-grid-case-execution/1',
+        status:'delivered',
+        mode:'refresh',
+        revision:activeGateway==='r39'?7:1,
+        case_id:caseItem.case_id,
+        kind:caseItem.kind,
+        observation_time:caseItem.observation_time,
+        action:parsed.action,
+        engine:parsed.engine,
+        artifact_ref:'a'.repeat(64),
+        authority_ref:'registered:grid-simulator',
+        run_ref:activeGateway==='r39'?'run-r39-se':'run-r38-branch',
+        solver_status:'converged',
+        converged:true,
+        overlay_allowed:true,
+        claim_full_operating_case:false,
+        metrics:{loss_mw:1.6},
+        gap:null,
+        next_offers:['inspect_results'],
+        model_wakes:0,
+      })
+    }
+    if(href.includes('/grid-sources/data-gateway/cases')){
+      const parsed=JSON.parse(String(init?.body||'{}')) as Record<string,unknown>
+      casePageRequests.push({gateway:activeGateway,body:parsed})
+      if(activeGateway==='r39'){
+        return Response.json({
+          cases:parsed.kind==='station_equivalent'?[seRow]:[branchRow],
+          more:false,
+          server_filtered:true,
+          supported_case_kinds:['topology','branch','section','station_equivalent'],
+        })
+      }
+      return Response.json({
+        cases:[branchRow],
+        more:false,
+        server_filtered:true,
+        supported_case_kinds:['topology','branch','section'],
+      })
+    }
+    return new Response('{}',{status:404})
+  })
+  const gwTransport=new HttpThreadTransport('','',gwFetcher,'/api/v1/threads','2')
+
+  const makeNav=(instanceId:string):WorkspaceNavigationState=>({
+    open:true,
+    toggle:vi.fn(),
+    panelId:'nav',
+    toggleRef:{current:null},
+    gateway:{available:true,instance_id:instanceId,connection_name:instanceId},
+    catalog:null,
+    refreshCatalog:vi.fn(),
+  })
+
+  const {rerender}=render(
+    <WorkspaceNavigationContext.Provider value={makeNav('inst-r39')}>
+      <ThreadWorkAdapter transport={gwTransport} threadId="thr_formal" namespace="gw-switch" preparedStore={server.store}/>
+    </WorkspaceNavigationContext.Provider>,
+  )
+
+  // Open ElectricalModelWorkspace -> GridCaseWorkspace on r39 and execute station_equivalent case.
+  act(()=>{window.dispatchEvent(new CustomEvent('capstone-workbench-jump',{detail:{view:'source-topology'}}))})
+  await screen.findByRole('option',{name:'SGAI-AH4'})
+  fireEvent.click(screen.getByRole('button',{name:'真实电网算例'}))
+  await screen.findByRole('option',{name:'多站等值实验'})
+  fireEvent.change(screen.getByRole('combobox',{name:'算例类别'}),{target:{value:'station_equivalent'}})
+  await waitFor(()=>expect((screen.getByRole('combobox',{name:/选择历史算例/}) as HTMLSelectElement).value).toBe(seRow.case_id))
+  fireEvent.click(screen.getByRole('button',{name:'导入并执行交流潮流'}))
+  await screen.findByText('run-r39-se')
+
+  // Verify activeCaseResult propagated to ThreadModelPane.
+  fireEvent.click(screen.getByText('电气拓扑'))
+  expect(JSON.parse(screen.getByTestId('formal-pane').textContent!).gridCaseResult?.run_ref).toBe('run-r39-se')
+
+  // Return to GridCaseWorkspace before switching gateway on the SAME thread.
+  act(()=>{window.dispatchEvent(new CustomEvent('capstone-workbench-jump',{detail:{view:'source-topology'}}))})
+  await screen.findByText('run-r39-se')
+
+  // 1) Switch bound gateway from r39 to r38 via selectedGateway.instance_id change (same threadId).
+  activeGateway='r38'
+  rerender(
+    <WorkspaceNavigationContext.Provider value={makeNav('inst-r38')}>
+      <ThreadWorkAdapter transport={gwTransport} threadId="thr_formal" namespace="gw-switch" preparedStore={server.store}/>
+    </WorkspaceNavigationContext.Provider>,
+  )
+
+  // ElectricalModelWorkspace remounted cleanly and loaded r38 catalog; old r39 result is gone.
+  await screen.findByRole('option',{name:'R38省网'})
+  expect(screen.queryByText('run-r39-se')).toBeNull()
+  fireEvent.click(screen.getByText('电气拓扑'))
+  expect(JSON.parse(screen.getByTestId('formal-pane').textContent!).gridCaseResult).toBeNull()
+
+  // Re-open GridCaseWorkspace on r38 -> station_equivalent option MUST be absent and no stale expected_revision sent.
+  act(()=>{window.dispatchEvent(new CustomEvent('capstone-workbench-jump',{detail:{view:'source-topology'}}))})
+  fireEvent.click(await screen.findByRole('button',{name:'真实电网算例'}))
+  fireEvent.change(await screen.findByRole('combobox',{name:/选择历史算例/}),{target:{value:branchRow.case_id}})
+  expect(screen.queryByRole('option',{name:'多站等值实验'})).toBeNull()
+  expect(casePageRequests.filter(r=>r.gateway==='r38').every(r=>r.body.kind==='branch')).toBe(true)
+
+  fireEvent.click(screen.getByRole('button',{name:'导入并执行交流潮流'}))
+  await screen.findByText('run-r38-branch')
+  const r38Exec=caseExecRequests.find(r=>r.gateway==='r38')
+  expect(r38Exec).toBeDefined()
+  expect(r38Exec?.body.expected_revision).toBeUndefined()
+
+  // 2) Also verify capstone-gateway-changed signal on the same thread clears activeCaseResult and remounts workspace.
+  act(()=>{notifyWorkspace('capstone-gateway-changed')})
+  await screen.findByRole('option',{name:'R38省网'})
+  expect(screen.queryByText('run-r38-branch')).toBeNull()
+  fireEvent.click(screen.getByText('电气拓扑'))
+  expect(JSON.parse(screen.getByTestId('formal-pane').textContent!).gridCaseResult).toBeNull()
 })

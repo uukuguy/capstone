@@ -15,7 +15,8 @@ from typing import Any
 _REFERENCE = re.compile(r"^pypsa-(model|result|evidence):sha256:[0-9a-f]{64}$")
 _CAPABILITIES = frozenset({
     "operations.dispatch", "operations.commitment", "operations.security_dispatch",
-    "operations.ac_validate", "operations.rolling_dispatch", "operations.congested_opf",
+    "operations.ac_validate", "operations.ac_powerflow",
+    "operations.rolling_dispatch", "operations.congested_opf",
 })
 _MAX_ROWS = 128
 
@@ -72,8 +73,8 @@ def _component_table(
         raise TypeError(f"{table_id} is invalid")
     component_id = {
         "generator_dispatch": "generator", "generation_by_carrier": "carrier",
-        "store_energy": "store", "line_active_power": "line", "line_flow": "line",
-        "bus_voltage": "bus", "bus_marginal_price": "bus",
+        "store_energy": "store", "line_active_power": "line", "line_reactive_power": "line",
+        "line_flow": "line", "bus_voltage": "bus", "bus_marginal_price": "bus",
         "commitment_status": "generator",
     }.get(table_id, "component")
     rows: list[dict[str, object]] = []
@@ -192,6 +193,21 @@ class PypsaOperationsResultProjector:
         omitted = details.get("omitted_line_count")
         if omitted is not None:
             summary.append(_summary("omitted_lines", "未展示线路", _finite(omitted, "omitted_line_count"), "条"))
+        omitted_buses = details.get("omitted_bus_count")
+        if omitted_buses is not None:
+            summary.append(_summary("omitted_buses", "未展示母线", _finite(omitted_buses, "omitted_bus_count"), "个"))
+        omitted_snapshots = details.get("omitted_snapshot_count")
+        if omitted_snapshots is not None:
+            summary.append(_summary("omitted_snapshots", "未展示时段", _finite(omitted_snapshots, "omitted_snapshot_count"), "个"))
+        for key, metric_id, label, unit in (
+            ("min_voltage_pu", "min_voltage_pu", "最低母线电压", "pu"),
+            ("max_voltage_pu", "max_voltage_pu", "最高母线电压", "pu"),
+            ("max_line_loading_mw", "max_line_loading_mw", "最大线路有功潮流", "MW"),
+            ("total_line_active_loss_mw", "total_line_active_loss_mw", "线路总有功损耗", "MW"),
+        ):
+            metric_value = details.get(key)
+            if metric_value is not None:
+                summary.append(_summary(metric_id, label, _finite(metric_value, key), unit))
         if "outage_set_id" in details and isinstance(details["outage_set_id"], str):
             summary.append(_summary("outage_set", "故障集合", details["outage_set_id"]))
         tables: list[dict[str, object]] = []
@@ -201,6 +217,7 @@ class PypsaOperationsResultProjector:
             ("generation_by_carrier_mw", "generation_by_carrier", "按能源类型出力", "能源类型", "MW"),
             ("store_energy_mwh", "store_energy", "储能水平", "储能单元", "MWh"),
             ("line_active_power_mw", "line_active_power", "线路有功功率", "线路", "MW"),
+            ("line_reactive_power_mvar", "line_reactive_power", "线路无功功率", "线路", "Mvar"),
             ("line_flow_mw", "line_flow", "线路潮流", "线路", "MW"),
             ("bus_voltage_pu", "bus_voltage", "母线电压", "母线", "pu"),
             ("bus_marginal_price", "bus_marginal_price", "母线边际价格", "母线", "€/MWh"),

@@ -119,6 +119,33 @@ def test_prepared_operations_binding_requires_receipt_and_admits_dispatch(tmp_pa
     assert ac["converged"] is True
     assert target.runtime.authority.verify_result(ac["result_ref"]).document["details"]["dispatch_result_ref"] == result["result_ref"]
 
+    ac_pf, _ = service.invoke_target(
+        source_binding_id="model", target_binding_id="operations",
+        reference=opened["model_ref"], reference_kind="model",
+        purpose="operations", capability="operations.ac_powerflow",
+        arguments={},
+    )
+    assert ac_pf["converged"] is True
+    assert ac_pf["objective"] is None
+    assert "south" in ac_pf["bus_voltage_pu"]
+    assert target.runtime.authority.admit(
+        "operations.ac_powerflow", ac_pf, tuple(ac_pf["evidence_refs"])
+    ).results[0].document["formulation"] == "standalone-ac-power-flow/1.0"
+    ac_pf_projection = operations.projector_registry.result_projector.project_admitted(
+        authority=target.runtime.authority,
+        invoke=target.endpoint.executor.invoke,
+        context_ref=opened["model_ref"],
+        model_revision="revision:sha256:" + "a" * 64,
+        model_context_id="ctx-ops",
+        model_id="two-bus",
+        thread_id="thread-ops", run_id="ops-app", turn_id="turn-1",
+        attempt_id="attempt-1", result_refs=(ac_pf["result_ref"],),
+        result_evidence={ac_pf["result_ref"]: tuple(ac_pf["evidence_refs"])},
+    )
+    assert ac_pf_projection[0]["status"] == "completed"
+    projected_tables = {item["table_id"] for item in ac_pf_projection[0]["tables"]}
+    assert {"bus_voltage", "line_active_power", "line_reactive_power"} <= projected_tables
+
     for catalog_id, capability, arguments in (
         ("unit-commitment", "operations.commitment", {}),
         ("security-triangle", "operations.security_dispatch", {"outage_set_id": "triangle-l3"}),

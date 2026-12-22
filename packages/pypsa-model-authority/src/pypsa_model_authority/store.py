@@ -7,6 +7,7 @@ import json
 import math
 import os
 import re
+import stat
 from collections.abc import Mapping, Sequence
 from importlib.metadata import version
 from pathlib import Path
@@ -22,6 +23,10 @@ Kind = Literal["model", "result", "evidence"]
 _DIRECTORY = {"model": "models", "result": "results", "evidence": "evidence"}
 _REF = re.compile(r"^pypsa-(model|result|evidence):sha256:([a-f0-9]{64})$")
 _RUN_ID = re.compile(r"^[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+_SHA256 = re.compile(r"^[0-9a-f]{64}$")
+_IMPORTED_RELPATH = re.compile(r"^imported/([0-9a-f]{64})\.nc$")
+_QUALITY_KEYS = frozenset({"demo_only", "power_flow_ready", "real_power_flow_ready"})
+MAX_GRANTED_NETCDF_BYTES = 128 * 1024 * 1024
 
 
 class ModelStoreError(RuntimeError):
@@ -126,6 +131,9 @@ class ModelStore:
             except model_library.ModelLibraryError as exc:
                 raise ModelStoreError("official model asset is unavailable or changed") from exc
             return document
+        if document.get("schema") == "pypsa-model-revision/1.2":
+            _verify_granted_netcdf_asset(self.root, document)
+            return document
         components = document.get("components")
         if not isinstance(components, dict) or document.get("component_digest") != hashlib.sha256(
             canonical_bytes(components)
@@ -138,7 +146,7 @@ class ModelStore:
         return document
 
     def load_network(self, reference: str) -> pypsa.Network:
-        return network_from_revision(self.load_model(reference))
+        return network_from_revision(self.load_model(reference), root=self.root)
 
     def _path(self, reference: str, expected_kind: Kind) -> Path:
         matched = _REF.fullmatch(reference) if isinstance(reference, str) else None
@@ -147,7 +155,89 @@ class ModelStore:
         return self.root / _DIRECTORY[expected_kind] / f"{matched.group(2)}.json"
 
 
-def network_from_revision(document: Mapping[str, object]) -> pypsa.Network:
+def _verify_granted_netcdf_asset(root: Path, document: Mapping[str, object]) -> Path:
+    relpath = document.get("source_object_relpath")
+    source_sha = document.get("source_sha256")
+    source_size = document.get("source_size_bytes")
+    model_id = document.get("model_id")
+    quality = document.get("quality")
+    if (
+        document.get("source_kind") != "granted-gateway-netcdf"
+        or document.get("pypsa_version") != version("pypsa")
+        or document.get("parent_ref") is not None
+        or document.get("edits") != []
+        or not isinstance(model_id, str)
+        or not model_id
+        or document.get("catalog_id") != model_id
+        or not isinstance(source_sha, str)
+        or _SHA256.fullmatch(source_sha) is None
+        or not isinstance(relpath, str)
+        or _IMPORTED_RELPATH.fullmatch(relpath) is None
+        or relpath != f"imported/{source_sha}.nc"
+        or type(source_size) is not int
+        or not (0 < source_size <= MAX_GRANTED_NETCDF_BYTES)
+    ):
+        raise ModelStoreError("granted model revision is invalid")
+    for key in ("artifact_ref", "model_revision", "scenario_revision", "map_sha256"):
+        value = document.get(key)
+        if not isinstance(value, str) or _SHA256.fullmatch(value) is None:
+            raise ModelStoreError("granted model revision identity is invalid")
+    if (
+        not isinstance(quality, Mapping)
+        or set(quality) != _QUALITY_KEYS
+        or any(type(quality.get(key)) is not bool for key in _QUALITY_KEYS)
+        or (
+            quality["real_power_flow_ready"]
+            and (quality["demo_only"] or not quality["power_flow_ready"])
+        )
+    ):
+        raise ModelStoreError("granted model revision quality is invalid")
+
+    root_path = Path(root)
+    if root_path.is_symlink() or not root_path.is_dir():
+        raise ModelStoreError("authority store root is unsafe")
+    current = root_path
+    for part in Path(relpath).parts:
+        current = current / part
+        if current.is_symlink():
+            raise ModelStoreError("granted model asset path uses a symbolic link")
+    target = current
+    try:
+        resolved_root = root_path.resolve()
+        resolved_target = target.resolve()
+    except OSError as exc:
+        raise ModelStoreError("granted model asset cannot be resolved") from exc
+    if not resolved_target.is_relative_to(resolved_root):
+        raise ModelStoreError("granted model asset escapes authority store root")
+    try:
+        descriptor = os.open(target, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError as exc:
+        raise ModelStoreError("granted model asset is unavailable") from exc
+    try:
+        info = os.fstat(descriptor)
+        if not stat.S_ISREG(info.st_mode) or info.st_size != source_size:
+            raise ModelStoreError("granted model asset size or type changed")
+        digest = hashlib.sha256()
+        total = 0
+        with os.fdopen(descriptor, "rb", closefd=False) as stream:
+            while True:
+                chunk = stream.read(1024 * 1024)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > source_size:
+                    raise ModelStoreError("granted model asset exceeds recorded size")
+                digest.update(chunk)
+    finally:
+        os.close(descriptor)
+    if total != source_size or digest.hexdigest() != source_sha:
+        raise ModelStoreError("granted model asset digest differs")
+    return target
+
+
+def network_from_revision(
+    document: Mapping[str, object], *, root: Path | None = None
+) -> pypsa.Network:
     import pandas as pd
     import pypsa  # pyright: ignore[reportMissingImports] -- authority venv
 
@@ -162,6 +252,12 @@ def network_from_revision(document: Mapping[str, object]) -> pypsa.Network:
             return pypsa.Network(model_library.verified_asset_path(catalog_id))
         except model_library.ModelLibraryError as exc:
             raise ModelStoreError("official model asset is unavailable or changed") from exc
+
+    if document.get("schema") == "pypsa-model-revision/1.2":
+        if root is None:
+            raise ModelStoreError("granted model store root is required")
+        verified_path = _verify_granted_netcdf_asset(root, document)
+        return pypsa.Network(verified_path)
 
     components = document.get("components")
     snapshots = document.get("snapshots")

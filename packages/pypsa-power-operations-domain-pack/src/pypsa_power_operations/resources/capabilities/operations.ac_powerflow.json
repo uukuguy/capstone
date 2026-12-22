@@ -1,0 +1,46 @@
+{
+  "id": "operations.ac_powerflow",
+  "tool_name": "pypsa_ops_ac_powerflow",
+  "availability": "published",
+  "context_effect": {
+    "requires_state": [],
+    "consumes_state": [],
+    "produces_state": ["pypsa-operations.result"],
+    "invalidates_state": [],
+    "result_kind": "pypsa-operations.result",
+    "projector": "pypsa-operations-result-v1"
+  },
+  "purpose": "Run standalone non-optimization PyPSA AC power flow (network.pf) on an authorized current-run model revision.",
+  "applies_to": ["authorized current-run PyPSA networks marked power-flow ready"],
+  "not_for": ["economic dispatch or OPF optimization", "unregistered model files", "demo-only or non-power-flow-ready models"],
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["reference", "handoff_ref"],
+    "properties": {
+      "reference": {
+        "type": "string",
+        "pattern": "^pypsa-model:sha256:[a-f0-9]{64}$",
+        "description": "Application-granted current-run model reference from the modeling domain."
+      },
+      "handoff_ref": {
+        "type": "string",
+        "pattern": "^handoff:sha256:[a-f0-9]{64}$",
+        "description": "Current-run typed handoff reference authorizing operations to use reference."
+      }
+    }
+  },
+  "requires": ["application-granted model handoff"],
+  "produces": [
+    "result_ref",
+    "evidence_refs",
+    "bounded AC power flow voltages and branch flows (up to 128 buses, 128 lines, 96 snapshots)",
+    "component/snapshot counts, omitted counts, and voltage/loss summary statistics"
+  ],
+  "common_next": [],
+  "recovery": {
+    "ac_not_converged": ["Report that standalone AC power flow did not converge."],
+    "model_not_power_flow_ready": ["Report that the imported model revision is not marked power-flow ready."],
+    "demo_model_not_allowed": ["Report that a demo-only model revision cannot run operational AC power flow."]
+  }
+}

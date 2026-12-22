@@ -55,7 +55,8 @@ Catalog of every file in `docs/status/`. Categorized so agents know which to rea
 
 | Document | Role |
 | --- | --- |
-| [2026-10-16-enterprise-unified-execution.md](../superpowers/plans/2026-10-16-enterprise-unified-execution.md) | Canonical managed worklist for enterprise execution, Copilot, and `capstone-artifacts`. |
+| [2026-10-16-enterprise-unified-execution.md](../superpowers/plans/2026-10-16-enterprise-unified-execution.md) | Canonical managed worklist for enterprise execution, Copilot, `capstone-artifacts`, and `national-grid-cases`. |
+| [2026-12-22-national-grid-cases-design.md](../superpowers/specs/2026-12-22-national-grid-cases-design.md) | P0 design baseline for Data Gateway real historical grid cases and state-machine formal verification. |
 | [2026-10-15-enterprise-design-final.md](../superpowers/specs/2026-10-15-enterprise-design-final.md) | Accepted enterprise design baseline and GB-scale acceptance gates (Section 9). |
 | [2026-10-07-capstone-core-evolution-discussion.md](../superpowers/specs/2026-10-07-capstone-core-evolution-discussion.md) | Secondary core-evolution discussion notebook. |
 | [capstone-framework.md](../architecture/capstone-framework.md) | Four-layer architecture and current-run evidence contract. |

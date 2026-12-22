@@ -1,3 +1,4 @@
+import GridCaseWorkspace, { GridCaseResultCard, type GridCaseExecutionResult, type GridCaseItem, type GridCaseSolveRequest } from './GridCaseWorkspace'
 import {useEffect,useMemo,useRef,useState} from 'react'
 import {Layers} from 'lucide-react'
 import type {HttpThreadTransport} from './threadHttpTransport'
@@ -125,9 +126,13 @@ async function parentTargetPresentation(ready:ElectricalViewReady,parent:string,
     return matches.length===1?matches[0]:undefined
   }catch{return undefined}finally{clearTimeout(timer);signal.removeEventListener('abort',abort)}
 }
-export default function ElectricalModelWorkspace({transport,requestedView,requestNonce,onManualNavigate,storageKey}:{
-  transport:HttpThreadTransport;requestedView?:ThreadElectricalViewRequest;requestNonce?:number;onManualNavigate?:()=>void;storageKey?:string
+export default function ElectricalModelWorkspace({transport,requestedView,requestNonce,onManualNavigate,storageKey,draftCase,onSolveCase,caseResult,onCaseResult}:{
+  transport:HttpThreadTransport;requestedView?:ThreadElectricalViewRequest;requestNonce?:number;onManualNavigate?:()=>void;storageKey?:string;draftCase?:(text:string)=>void;onSolveCase?:(request:GridCaseSolveRequest)=>void;caseResult?:GridCaseExecutionResult|null;onCaseResult?:(result:GridCaseExecutionResult|null)=>void
 }) {
+  const [casesOpen,setCasesOpen]=useState(false)
+  const [localCaseResult,setLocalCaseResult]=useState<GridCaseExecutionResult|null>(null)
+  const activeCaseResult=onCaseResult?caseResult??null:localCaseResult
+  const updateCaseResult=(next:GridCaseExecutionResult|null)=>{if(onCaseResult)onCaseResult(next);else setLocalCaseResult(next)}
   const requestIdentity=JSON.stringify([requestedView,requestNonce])
   const [catalog,setCatalog]=useState<Model[]>([]),[path,setPath]=useState<Target[]>(()=>restoredTarget(storageKey,requestedView?requestIdentity:undefined)),[refresh,setRefresh]=useState(0)
   const appliedRequest=useRef(path.length?requestIdentity:null)
@@ -346,12 +351,36 @@ export default function ElectricalModelWorkspace({transport,requestedView,reques
       else setProgress('网关仍在准备模型结构。')
     }catch(cause){if(!stop.signal.aborted)setError(failure(cause))}finally{if(!stop.signal.aborted)setBusy(false)}
   }
+  function openTopologyFromCase(item:GridCaseItem){
+    const modelRef='model_ref' in item&&typeof item.model_ref==='string'&&item.model_ref.trim()?item.model_ref.trim():undefined
+    const matched=(modelRef?catalog.find(entry=>entry.model_ref===modelRef):undefined)
+      ??catalog.find(entry=>entry.name===item.grid)
+      ??catalog.find(entry=>entry.name.includes(item.grid))
+    setCasesOpen(false)
+    if(matched){
+      onManualNavigate?.();clearBackground();resetTiming()
+      setPath([{label:matched.name,query:matched.query}])
+      return
+    }
+    if(modelRef){
+      onManualNavigate?.();clearBackground();resetTiming()
+      const usesV2=catalog.some(entry=>entry.query.view_schema==='gateway-electrical-view/2')
+      setPath([{label:item.name||item.grid||modelRef,query:{model_ref:modelRef,representation:'source_node_breaker',...(usesV2?{view_schema:'gateway-electrical-view/2'}:{})}}])
+      return
+    }
+    setError(`未在当前电网模型目录中找到与「${item.grid}」匹配的拓扑模型，请从上方目录手动选择。`)
+  }
   const gapCount = (view?.records.issues.length ?? 0) + (view?.records.boundaries.length ?? 0)
+  if(casesOpen&&draftCase&&!requestedView){
+    const solveHandler=onSolveCase??(typeof transport.executeGridCase==='function'?undefined:(request:GridCaseSolveRequest)=>draftCase(request.prompt))
+    return <GridCaseWorkspace key={storageKey} transport={transport} back={()=>setCasesOpen(false)} onOpenTopology={openTopologyFromCase} onSolve={solveHandler} draft={draftCase} executionResult={activeCaseResult} onExecutionResult={updateCaseResult}/>
+  }
   return <WorkbenchShell
     className="grid-source-workspace"
     ariaLabel="电气模型"
     topbar={<>
       <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', minWidth: 0 }}>
+        {!requestedView&&draftCase&&<button type="button" className="wb-btn" onClick={()=>setCasesOpen(true)}>真实电网算例</button>}
         {!requestedView&&<label>电网模型<select aria-label="电网模型" value={String(path[0]?.query.model_ref||'')} onChange={event=>{
           const model=catalog.find(item=>item.model_ref===event.target.value);onManualNavigate?.();clearBackground();resetTiming();setPath(model?[{label:model.name,query:model.query}]:[])
         }}><option value="">请选择电网模型</option>{catalog.map(item=><option key={item.model_ref} value={item.model_ref}>{item.name}</option>)}</select></label>}
@@ -418,6 +447,7 @@ export default function ElectricalModelWorkspace({transport,requestedView,reques
     ) : undefined}
   >
     <div className="grid-wb-stage-wrap">
+      {activeCaseResult&&<GridCaseResultCard result={activeCaseResult} compact onDismiss={()=>updateCaseResult(null)}/>}
       {error&&<><p role="alert">{error}</p>{target&&<button type="button" className="wb-btn" disabled={busy} onClick={()=>setRefresh(value=>value+1)}>重新读取此视图</button>}</>}{progress&&<p role="status">{progress}</p>}
       {timing&&manifest?.schema==='gateway-electrical-view/2'&&manifest.representation==='source_node_breaker'&&<details aria-label="电气视图加载耗时" data-model-open-start-ms={timing.started}
         data-overview-ready-ms={timing.overviewMs} data-detail-complete-ms={timing.detailMs}>

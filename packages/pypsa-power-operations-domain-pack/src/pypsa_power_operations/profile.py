@@ -101,7 +101,8 @@ class OperationsExecutor:
                 expected.add("dispatch_result_ref")
             if capability not in {
                 "operations.dispatch", "operations.commitment", "operations.security_dispatch",
-                "operations.ac_validate", "operations.rolling_dispatch", "operations.congested_opf",
+                "operations.ac_validate", "operations.ac_powerflow",
+                "operations.rolling_dispatch", "operations.congested_opf",
             } or set(arguments) != expected:
                 raise ValueError("operations arguments do not match the contract")
             reference = _reference(arguments["reference"], "model")

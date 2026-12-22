@@ -75,6 +75,7 @@ import ThreadSettingsMenu from './ThreadSettingsMenu'
 import {useSessionViewState,useSessionViewRef} from './workspaceSessionCache'
 import ThreadModelDirectory from './ThreadModelDirectory'
 import ThreadModelPane from './ThreadModelPane'
+import type { GridCaseExecutionResult } from './GridCaseWorkspace'
 import type {ModelWorkspace} from './threadModelWorkspace'
 import {buildModelWorkspaceCommand} from './threadWorkProtocol'
 import GridSourceWorkspace from './GridSourceWorkspace'
@@ -216,6 +217,8 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
   const [modelWorkspace,setModelWorkspace]=useState<ModelWorkspace|null>(null)
   const [modelTarget,setModelTarget]=useState('')
   const [modelViewIssue,setModelViewIssue]=useState<string|null>(null)
+  const [activeCaseResult,setActiveCaseResult]=useState<GridCaseExecutionResult|null>(null)
+  useEffect(()=>{setActiveCaseResult(null)},[currentId])
   const modelRefreshChain=useRef(Promise.resolve())
   const modelPageGeneration=useRef(0)
   useEffect(()=>{
@@ -261,8 +264,22 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
   const [welcomeGateway,setWelcomeGateway]=useState<GatewayConnectionStatus>()
   const [catalogLoading,setCatalogLoading]=useState(false)
   const [catalogReload,setCatalogReload]=useState(0)
+  const [gatewayEpoch,setGatewayEpoch]=useState(0)
+  const electricalStorageKey=`${namespace}.${currentId}.electrical-view`
+  const gridSourceTransport=useMemo(
+    ()=>gatewayEpoch===0?transport:baseTransport.forThread(currentId),
+    [transport,baseTransport,currentId,gatewayEpoch],
+  )
+  const resetGatewayWorkspace=useCallback(()=>{
+    setActiveCaseResult(null)
+    try{sessionStorage.removeItem(electricalStorageKey)}catch{/* Keep gateway reset best-effort. */}
+    setGatewayEpoch(value=>value+1)
+  },[electricalStorageKey])
   useEffect(()=>{
-    const changed=()=>setCatalogReload(value=>value+1)
+    const changed=()=>{
+      setCatalogReload(value=>value+1)
+      resetGatewayWorkspace()
+    }
     const jump=(event:Event)=>{
       const detail=(event as CustomEvent<{view?:string}>).detail
       if(detail?.view)selectResourceView(detail.view)
@@ -273,7 +290,7 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
       window.removeEventListener('capstone-gateway-changed',changed)
       window.removeEventListener('capstone-workbench-jump',jump)
     }
-  },[])
+  },[resetGatewayWorkspace])
   const [uploadBusy,setUploadBusy]=useState(false)
   const [attachments,setAttachments]=useState<StoredResource[]>([])
   const [attachmentsLoading,setAttachmentsLoading]=useState(true)
@@ -318,6 +335,20 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
   const [debugSource,setDebugSource]=useState('')
   const [sourceQuery,setSourceQuery]=useState(0)
   const selectedGateway=sharedNavigation?.gateway??welcomeGateway
+  const gatewayInstanceId=selectedGateway?.instance_id
+  const lastGatewayInstanceId=useRef<string|undefined>(gatewayInstanceId)
+  useEffect(()=>{
+    if(gatewayInstanceId===undefined){
+      if(lastGatewayInstanceId.current!==undefined){
+        resetGatewayWorkspace()
+      }
+      return
+    }
+    if(lastGatewayInstanceId.current!==undefined&&lastGatewayInstanceId.current!==gatewayInstanceId){
+      resetGatewayWorkspace()
+    }
+    lastGatewayInstanceId.current=gatewayInstanceId
+  },[gatewayInstanceId,resetGatewayWorkspace])
   useEffect(()=>{
     if(debugThread!==currentId||resourceView!=='debug')return
     let current=true
@@ -1409,7 +1440,7 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
       {modelGridPages.map(page=><option key={page.pageId} value={page.pageId}>{projection.catalog?.models.find(model=>model.modelId===page.context.modelId)?.displayName||page.context.modelId}{page.context.id===professional.activeModelContext.id?' · 当前模型':' · 历史只读'}</option>)}
     </select></label>}
     <ThreadModelPane snapshot={professional} activePage={activeModelPage} viewedPage={viewedModelPage}
-      paneRef={grid.pane} focusedElementId={grid.elementId} resultProjection={grid.projection}
+      paneRef={grid.pane} focusedElementId={grid.elementId} resultProjection={grid.projection} gridCaseResult={activeCaseResult}
       gridPages={modelGridPages} workingPages={store.modelWorkingPages} isHistorical={historicalModel}
       projectionEventSeq={projection.eventSeq} previewDiagram={null} networkView={currentModelView}
       instructionLabel={displayedModelTask?'已保存任务图层':'模型基础拓扑'} networkTaskId={displayedModelTask?.attemptId}
@@ -1597,7 +1628,7 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
       processPanel,
       nativeChat,
       supportsProcessProducts: client.supportsProcessProducts,
-      sourceTopologyView: resourceView==='source-topology'?{id:'source-topology',label:'电网图',content:resourceView==='source-topology'&&productsOpen?(requestedSourceView?.schema==='capstone-grid-source-view-request/1'?<><button type="button" onClick={browseElectricalModels}>浏览电网模型目录</button><GridSourceWorkspace key={requestedSourceView.scope_id} transport={transport} onQuestion={prepareSourceQuestion} onDraftQuestion={draftFromGatewayMap} requestedView={requestedSourceView} requestNonce={instructionView.requestNonce} onManualNavigate={markManualView}/></>:<ElectricalModelWorkspace storageKey={`${namespace}.${currentId}.electrical-view`} transport={transport} requestedView={requestedSourceView} requestNonce={instructionView.requestNonce} onManualNavigate={markManualView}/>):null,description:'源拓扑、显示分组与来源质量。'}:null,
+      sourceTopologyView: resourceView==='source-topology'?{id:'source-topology',label:'电网图',content:resourceView==='source-topology'&&productsOpen?(requestedSourceView?.schema==='capstone-grid-source-view-request/1'?<><button type="button" onClick={browseElectricalModels}>浏览电网模型目录</button><GridSourceWorkspace key={`${requestedSourceView.scope_id}:${gatewayEpoch}`} transport={gridSourceTransport} onQuestion={prepareSourceQuestion} onDraftQuestion={draftFromGatewayMap} requestedView={requestedSourceView} requestNonce={instructionView.requestNonce} onManualNavigate={markManualView}/></>:<ElectricalModelWorkspace key={`${currentId}:${gatewayEpoch}`} draftCase={draftFromGatewayMap} caseResult={activeCaseResult} onCaseResult={setActiveCaseResult} storageKey={electricalStorageKey} transport={gridSourceTransport} requestedView={requestedSourceView} requestNonce={instructionView.requestNonce} onManualNavigate={markManualView}/>):null,description:'源拓扑、显示分组与来源质量。'}:null,
       nativeFilesView: {id:'native-files',label:'指令文件',content:<NativeArtifactsWorkspace client={client} threadId={currentId} attemptIds={instructionProductScope?[instructionProductScope.attemptId]:nativeAttemptIds} instructionScope={instructionProductScope} onClearInstructionScope={()=>{markManualView();setInstructionProductScope(undefined);setRequestedArtifact(undefined)}} revision={terminalRevision} requestedArtifact={requestedArtifact} attemptLabels={attemptLabels} onAdopt={file=>{markManualView();setSelectedDeliveryFile(file);setResourceView('deliveries');setProductsOpen(true)}}/>,description:'本轮执行生成并保存的真实文件。'},
       deliveriesView: {id:'deliveries',label:'任务交付',content:<TaskDeliveriesWorkspace client={client} threadId={currentId} revision={terminalRevision} requestedArtifact={selectedDeliveryFile} onPublished={()=>{setResourceView('deliveries');notifyWorkspace('capstone-session-renamed')}}/>,description:'按用户提出的交付要求组织和修订。'},
       artifactsView: resourceView === 'artifacts' ? artifactsView : null,

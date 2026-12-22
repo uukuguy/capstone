@@ -809,3 +809,45 @@ def test_recovery_observation_does_not_infer_exit_from_an_active_task(monkeypatc
         lambda *_args, **_kwargs: {'status': 'running', 'events': [], 'result': None})
     assert executor.observe_terminal_task(request.task_id, request.parent_attempt_id,
                                          request.executor_identity) is None
+
+
+def test_json_document_case_execution_model_revision_guard():
+    from capstone_agent.pi_delegation import _json_document
+
+    base = {
+        'schema': 'capstone-grid-case-execution/1',
+        'status': 'delivered',
+        'model_revision': 'b' * 64,
+        'metrics': {'internal_line_active_loss_mw': 19.699},
+    }
+    admitted_str = _json_document(base, allow_case_execution=True)
+    assert admitted_str['model_revision'] == 'b' * 64
+
+    admitted_none = _json_document({**base, 'model_revision': None}, allow_case_execution=True)
+    assert admitted_none['model_revision'] is None
+
+    # Rejected when allow_case_execution is False.
+    with pytest.raises(ValueError, match='protected fields'):
+        _json_document(base, allow_case_execution=False)
+
+    # Rejected when schema differs.
+    with pytest.raises(ValueError, match='protected fields'):
+        _json_document({**base, 'schema': 'other-schema/1'}, allow_case_execution=True)
+
+    # Rejected when model_revision is nested inside metrics or baseline_review.
+    for nested_field in ('metrics', 'baseline_review'):
+        with pytest.raises(ValueError, match='protected fields'):
+            _json_document(
+                {**base, nested_field: {'model_revision': 'c' * 64}},
+                allow_case_execution=True,
+            )
+
+    # Rejected when root model_revision is not str or None.
+    for bad_rev in ({'nested': 1}, 123, ['rev'], True):
+        with pytest.raises(ValueError, match='protected fields'):
+            _json_document({**base, 'model_revision': bad_rev}, allow_case_execution=True)
+
+    # Rejected when any other _FORBIDDEN key accompanies model_revision.
+    for extra_key in ('endpoint', 'authority', 'token', 'result_refs'):
+        with pytest.raises(ValueError, match='protected fields'):
+            _json_document({**base, extra_key: 'bad'}, allow_case_execution=True)
