@@ -1846,11 +1846,12 @@ def test_executor_revision_changes_when_the_published_v2_schema_changes(tmp_path
                  'execution_queue': execution_queue, 'work_graph': work_graph, 'work_runtime': work_runtime,
                  'work_journal': work_journal, 'work_contract': work_contract}
     before = eval(compiled, namespace)
-    reader_policy = tmp_path / 'reader_policy.py'
-    original_policy = reader_policy.read_bytes()
-    reader_policy.write_bytes(original_policy + b'\n')
-    assert eval(compiled, namespace) != before
-    reader_policy.write_bytes(original_policy)
+    for name in ('reader_policy.py', 'reader_notation.py'):
+        reader_policy = tmp_path / name
+        original_policy = reader_policy.read_bytes()
+        reader_policy.write_bytes(original_policy + b'\n')
+        assert eval(compiled, namespace) != before
+        reader_policy.write_bytes(original_policy)
     for module in (acceptance_policy, work_acceptance, scheduling_policy, reference_policy, work_reference):
         module_path = Path(module.__file__)
         changed = tmp_path / module_path.name

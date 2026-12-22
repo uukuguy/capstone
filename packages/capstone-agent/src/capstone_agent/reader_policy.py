@@ -86,3 +86,19 @@ STAGING_ROUTES = {
     (True, True, False): 'unchanged',
     (True, True, True): 'unchanged',
 }
+
+# Independent explanation, earlier unsupported literal, role of current digit.
+NEEDS_BASIS = {
+    (False, False, 'layout'): False,
+    (False, False, 'definition'): True,
+    (False, False, 'value'): True,
+    (False, True, 'layout'): True,
+    (False, True, 'definition'): True,
+    (False, True, 'value'): True,
+    (True, False, 'layout'): False,
+    (True, False, 'definition'): False,
+    (True, False, 'value'): True,
+    (True, True, 'layout'): True,
+    (True, True, 'definition'): True,
+    (True, True, 'value'): True,
+}

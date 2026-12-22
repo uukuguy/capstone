@@ -4338,7 +4338,7 @@ def main():
                                  'resources/async-call-pool.mjs', 'resources/llm-call-tools.mjs', 'resources/llm-call-pool-policy.json',
                                  'resources/model-request-pool.mjs', 'resources/model-request-pool-policy.json',
                                  'native_work.py', 'native_materials.py', 'native_series.py', 'native_series_report.py',
-                                 'work_selection.py', 'reader_policy.py', 'reader_update.py', 'json_repair.py',
+                                 'work_selection.py', 'reader_notation.py', 'reader_policy.py', 'reader_update.py', 'json_repair.py',
                                  '__init__.py', 'action_proposals.py', 'alignment_memory.py', 'conversation_context.py',
                                  'data_profiling.py', 'debug_commands.py', 'debug_sources.py', 'domain_tool_client.py',
                                  'domain_tool_grant.py', 'gateway_debug_source.py', 'gateway_discovery_map.py',

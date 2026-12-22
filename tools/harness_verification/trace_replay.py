@@ -163,16 +163,32 @@ def timeout_sample(path, jar):
 
 def draft_sample(path, jar):
     """A model may explain a concept but cannot pass off a guess or stop at a usable header."""
+    from trace_check import draft_quantity
     from trace_goal import sha
     from capstone_agent.native_series_report import bind_report, check_draft
+    from capstone_agent.reader_notation import unbound_number
     opener, series = "agent_resource_open", "agent_series_analyze"
     access = Access("session", "run", "owner", "access", "source",
                     {opener: Grant("v1", None, lambda args: "resource_id" in args)},
                     selections={series: {}}, direct=frozenset({series}))
-    scope = dict(material_policy="material-receipt/3", draft_policy="file-draft/1",
-                 work_inputs=stamp({"schema": "work-inputs/1", "attached": ["private-input"]}))
-    for prepared in (False, True):
-        store = path.with_name(f"draft-{prepared}.sqlite3")
+    notation = (r"$$\ddot{x} + 2\zeta\omega_n\dot{x} + \omega_n^2 x = 0$$" + "\n"
+                "- 指标为 0：甲。\n- 指标在 0 和 1 之间：乙。\n- 指标等于 1：丙。\n- 指标大于 1：丁。")
+    for body in (notation, notation.replace("指标等于", "另一项等于"), notation.replace("2\\zeta", "2.5\\zeta"),
+                 notation.replace("= 0$$", "= 0.789$$"), notation.replace("2\\zeta", "2 Hz"), "1. Heading",
+                 r"$0 < \eta < 1$, $\eta = 1$.", "0 < x < 1, x = 1 Hz"):
+        for independent in (False, True):
+            for placed in (body, body + "\n1.234 Hz", "0.789\n" + body):
+                actual = unbound_number(placed, independent=independent)
+                assert actual == draft_quantity(placed, independent=independent)
+                if placed != body:
+                    assert actual
+    for source in ("attached", "preview", "previous"):
+        prepared, previous = source == "preview", source == "previous"
+        scope = dict(material_policy="material-receipt/3", draft_policy="file-draft/4", series_reference="{}",
+                     work_inputs=stamp({"schema": "work-inputs/1", "attached": [] if previous else ["private-input"]}))
+        if previous:
+            scope["recheck_0"] = stamp("previous")
+        store = path.with_name(f"draft-{source}.sqlite3")
         work = Work(WorkJournal(store, "ws", "work"), lambda: access)
         plan = [dict(id="open", tool=opener, arguments={"resource_id": "private-input"}, version=0,
                      required=False)] if prepared else []
@@ -191,6 +207,8 @@ def draft_sample(path, jar):
         if prepared:
             answer = "I can stop here."
         else:
+            if previous:
+                answer = notation
             check_draft(state, answer)
         result = bind_report(state["nodes"], dict(text=answer, outcome="complete", refs=[]), "Explain")
         # Compose a deliberately premature final decision at the Kernel boundary,
@@ -208,8 +226,14 @@ def draft_sample(path, jar):
                 assert (exc.rule, exc.position) == ("ObservationGoal", len(events)), str(exc)
             else:
                 raise AssertionError("A limited stop was counted as an independent answer")
-        for body in ([answer] if prepared else ["1.234 Hz", "1. ０.７８９", "x = 1e-3", "0 < x < 1, x = 0.789",
-                                                r"$0 < \zeta < 1$, $\zeta = 0.789$"]):
+        if prepared:
+            invalid = [answer]
+        elif previous:
+            invalid = [notation + "\n1.234 Hz", "0.789\n" + notation, notation.replace("指标为", "别名为")]
+        else:
+            invalid = ["1.234 Hz", "1. ０.７８９", "x = 1e-3", "0 < x < 1, x = 0.789",
+                       r"$0 < \zeta < 1$, $\zeta = 0.789$", notation]
+        for body in invalid:
             try:
                 check_draft(state, body)
             except InvalidPlan:
@@ -225,7 +249,7 @@ def draft_sample(path, jar):
                 assert (exc.rule, exc.position) == ("Draft", len(events)), str(exc)
             else:
                 raise AssertionError("Premature draft passed the trace check")
-    print("Host and WorkTrace rejected five unsupported quantities and one premature delivery.")
+    print("Host and WorkTrace rejected ten unsupported, mixed or premature deliveries.")
 
 
 def guidance_sample(path, jar):

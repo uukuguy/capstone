@@ -318,15 +318,68 @@ def reference_projection(state, alias):
                 referencePriority=scope.get("reference_policy") in ("work-reference/2", "work-reference/3"))
 
 
-def draft_quantity(text):
+def _definition_digits(body, variable):
+    """Reconstruct complete mathematical blocks, without consulting the host lexer or table."""
+    result = set()
+    atom = rf"(?:{variable}|\\d{{1,2}}ot\{{{variable}\}})(?![a-zA-Z])"
+    atom += rf"(?:_(?:{variable}|\{{{variable}\}}))?(?:\^(?:[1-9]|\{{[1-9]\}}))?"
+    factor = re.compile(atom)
+    recent = []
+    pos = 0
+    for line in body.split("\n"):
+        base, pos = pos, pos + len(line) + 1
+        if 5 <= len(line.strip()) <= 1024 and line.count("=") == 1:
+            eq = line.strip()
+            for left, right in (("$$", "$$"), (r"\[", r"\]"), ("$", "$"), (r"\(", r"\)")):
+                if eq.startswith(left) and eq.endswith(right):
+                    eq = eq[len(left):-len(right)]
+                    break
+            else:
+                if "\\" not in eq:
+                    eq = ""
+            terms, _, right = eq.partition("=")
+            summands = re.split("[+-]", terms)
+            if (right.strip() == "0" and len(summands) >= 2
+                    and all(re.fullmatch(r"[1-9]?(?:\s*@)+", factor.sub("@", part.strip()))
+                            and "@" not in part for part in summands)):
+                result.update(base + n for n, c in enumerate(line) if c.isdecimal())
+        match = re.match(r"[ \t]*[-*+][ \t]+([^:：\n]{1,128})[：:]", line)
+        if not match:
+            recent.clear()
+            continue
+        title = "".join(match[1].split()).replace("**", "").replace("$", "").removeprefix("当").removesuffix("时")
+        recent.append((title, base + match.start(1), match[1]))
+        recent = recent[-4:]
+        if len(recent) < 4:
+            continue
+        before, interval, at, after = (item[0] for item in recent)
+        if m := re.fullmatch(rf"([0-9])<({variable})<([0-9])", interval):
+            a, name, b = m.groups()
+        elif m := re.fullmatch(r"(.{1,32}?)(?:介于|位于|在)([0-9])(?:和|与|到|至)([0-9])(?:之间)?", interval):
+            name, a, b = m.groups()
+        else:
+            continue
+        if a >= b or not (name.isalpha() or re.fullmatch(variable, name)):
+            continue
+        equals = ("等于", "为", "=")
+        if (before in {name+op+a for op in (*equals, "小于", "低于", "<")}
+                and at in {name+op+b for op in equals}
+                and after in {name+op+b for op in ("大于", "高于", "超过", ">")}):
+            for _, first, heading in recent:
+                result.update(first + n for n, c in enumerate(heading) if c.isdecimal())
+    return result
+
+
+def draft_quantity(text, *, independent=False):
     """Classify private text locally. Only the observation bit goes to TLC."""
-    lines = [re.sub(r"^[ \t]*\d+[.)、][ \t]+", "", line) for line in text.split("\n")]
-    body = "\n".join(lines)
+    body = text
     symbol = r"[A-Za-zΑ-Ωα-ω]"
     greek = ("alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma "
              "tau upsilon phi chi psi omega Gamma Delta Theta Lambda Xi Pi Sigma Upsilon Phi Psi Omega").split()
     variable = rf"(?:{symbol}|\\(?:{'|'.join(greek)}))"
-    exempt = set()
+    exempt = _definition_digits(body, variable) if independent else set()
+    for m in re.finditer(r"(?m)^[ \t]*(\d+)[.)、][ \t]+", body):
+        exempt.update(range(*m.span(1)))
     ends = set()
     for m in re.finditer(rf"(?<![\w.,+\-])([0-9]{{1,9}})[ \t]*[≤<][ \t]*({variable})[ \t]*[≤<][ \t]*"
                          r"([0-9]{1,9})(?![\d%％]|[.]\d)", body):
@@ -344,12 +397,15 @@ def draft_quantity(text):
 def draft_projection(state, row, current):
     """Recover the input role, timestamp hint and actual work independently."""
     scope = state["scope"]
-    if scope.get("draft_policy") not in (None, "file-draft/1", "file-draft/2", "file-draft/3"):
+    if scope.get("draft_policy") not in (None, "file-draft/1", "file-draft/2", "file-draft/3", "file-draft/4"):
         raise ValueError("Unknown file draft policy")
-    fragments = current or scope.get("draft_policy") in ("file-draft/2", "file-draft/3")
+    fragments = current or scope.get("draft_policy") in ("file-draft/2", "file-draft/3", "file-draft/4")
     policy = "draft_policy" in scope or (current and "series_reference" in scope)
     empty = stamp({"schema": "work-inputs/1", "attached": []})
     source = bool(scope.keys() & {"recheck_0", "replacement"} or scope.get("work_inputs", empty) != empty)
+    independent = ((current or scope.get("draft_policy") == "file-draft/4")
+                   and "recheck_0" in scope and "replacement" not in scope
+                   and scope.get("work_inputs") == empty and scope.get("series_reference") == "{}")
     preview = processed = opened = other = False
     series = "agent_series_analyze"
     hints = {"agent_runtime_tools", "agent_tool_load", "agent_tool_search"}
@@ -361,6 +417,7 @@ def draft_projection(state, row, current):
                     or node["kind"] not in {"read", "external"} or node["status"] == "invalidated"):
                 continue
             name = node["tool"]
+            independent = False
             if name in hints:
                 continue
             if fragments and name == "agent_resource_read":
@@ -388,7 +445,8 @@ def draft_projection(state, row, current):
                 processed |= name in MEASUREMENT_TOOLS or name == "agent_resource_read" or bool(data.get("observation_ref"))
     return dict(fileDraft=policy and (source or opened), draftData=processed,
                 clockReady=preview and not other and series in state["binding"].get("direct", ()),
-                draftNumber=bool(policy and state["result"] and draft_quantity(state["result"]["text"])))
+                draftNumber=bool(policy and state["result"] and draft_quantity(
+                    state["result"]["text"], independent=independent)))
 
 
 def staging_projection(state, alias, current):
@@ -396,7 +454,7 @@ def staging_projection(state, alias, current):
     scope, result = state["scope"], state.get("result") or {}
     tools = {"agent_runtime_tools", "agent_tool_load", "agent_tool_search"}
     staged, other = set(), set()
-    if (scope.get("draft_policy") == "file-draft/3" or current) and result:
+    if (scope.get("draft_policy") in ("file-draft/3", "file-draft/4") or current) and result:
         for k, node in state["nodes"].items():
             name = node.get("tool")
             if node["status"] == "invalidated" or not node.get("receipt") or name in tools:

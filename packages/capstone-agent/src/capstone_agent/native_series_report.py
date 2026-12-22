@@ -8,8 +8,9 @@ from capability_agent.runtime.work_graph import digest, require
 from capability_agent.runtime.work_runtime import delivery_limits
 
 from .answer_presentation import UNCONFIRMED
-from .native_materials import (DISCOVERY, MEASUREMENTS, OPEN, RANGE, SERIES, STAGED_POLICY, _series_source, guidance_only,
-                               material_limits, staged_ranges, uncovered_previews)
+from .native_materials import (DISCOVERY, DRAFT_POLICY, MEASUREMENTS, OPEN, RANGE, SERIES, STAGED_POLICIES,
+                               _series_source, guidance_only, material_limits, staged_ranges, uncovered_previews)
+from .reader_notation import unbound_number
 from .reader_policy import DRAFT_ROUTES, MATERIAL_ROUTES
 
 
@@ -19,33 +20,8 @@ TIMEOUT_POLICY = "measurement-delivery/3"
 POLICY = "measurement-delivery/4"
 POLICIES = (POLICY, TIMEOUT_POLICY, PLAN_POLICY, LEGACY_POLICY)
 LEGACY_DRAFT = "file-draft/1"
-DRAFT_POLICY = STAGED_POLICY
 NOTICE_ROUTES = frozenset({"coverage", "partialReport", "directory", "previous", "limited"})
 EMPTY_INPUTS = digest({"schema": "work-inputs/1", "attached": []})
-
-
-_SYMBOL = r"[a-zA-Zα-ωΑ-Ω]"
-_VARIABLE = (rf"(?:{_SYMBOL}|\\(?:alpha|beta|gamma|delta|epsilon|zeta|eta|theta|iota|kappa|lambda|mu|nu|xi|"
-             r"omicron|pi|rho|sigma|tau|upsilon|phi|chi|psi|omega|Gamma|Delta|Theta|Lambda|Xi|Pi|Sigma|"
-             r"Upsilon|Phi|Psi|Omega))")
-_INTERVAL = re.compile(rf"(?<![\w.,+\-])([0-9]{{1,9}})[ \t]*[<≤][ \t]*({_VARIABLE})[ \t]*[<≤][ \t]*"
-                       r"([0-9]{1,9})(?![\d%％]|[.]\d)")
-_BOUNDARY = re.compile(rf"(?<![\w\\])({_VARIABLE})[ \t]*[=<>≤≥][ \t]*([0-9]{{1,9}})(?![\d%％]|[.]\d|[ \t]*[A-Za-z])")
-_COEFFICIENT = re.compile(rf"\{{[1-9](?:\\[A-Za-z]{{1,32}}\{{{_SYMBOL}{{1,16}}\}}|{_SYMBOL}{{1,16}})\}}")
-
-
-def unbound_number(text):
-    """Classify decimal literals, apart from numbering and bounded symbolic notation.
-
-    Allow definitions of intervals and their endpoints for the same
-    variable. Neither a lone x=1 nor a fractional value is a definition.
-    """
-    prose = re.sub(r"(?m)^[ \t]*\d+[.)、][ \t]+", "", text)
-    boundaries = {(m[2], m[index]) for m in _INTERVAL.finditer(prose) for index in (1, 3)}
-    if boundaries:
-        prose = _INTERVAL.sub(" ", prose)
-        prose = _BOUNDARY.sub(lambda m: " " if m.groups() in boundaries else m[0], prose)
-    return bool(re.search(r"\d", _COEFFICIENT.sub(" ", prose)))
 
 
 def draft_route(state, text=None):
@@ -58,7 +34,7 @@ def draft_route(state, text=None):
     scope = state["scope"]
     if "draft_policy" not in scope:
         return "review"
-    require(scope["draft_policy"] in (DRAFT_POLICY, "file-draft/2", LEGACY_DRAFT), "Unsupported file delivery policy")
+    require(scope["draft_policy"] in (*STAGED_POLICIES, "file-draft/2", LEGACY_DRAFT), "Unsupported file delivery policy")
     fragments = scope["draft_policy"] != LEGACY_DRAFT
     current = {k: row for k, row in state["nodes"].items()
                if row.get("revision") == state["revision"] and row.get("scope") == scope
@@ -92,7 +68,10 @@ def draft_route(state, text=None):
                 and SERIES in state["binding"].get("direct", ())
                 and all(row["tool"] in DISCOVERY or row["tool"] == OPEN or fragments and row["tool"] == RANGE
                         for row in current.values()))
-    quantity = text is None or unbound_number(text)
+    independent = (scope["draft_policy"] == DRAFT_POLICY and not current and "recheck_0" in scope
+                   and "replacement" not in scope and scope.get("work_inputs") == EMPTY_INPUTS
+                   and scope.get("series_reference") == "{}")
+    quantity = text is None or unbound_number(text, independent=independent)
     return DRAFT_ROUTES[tracked, evidence, prepared, quantity]
 
 

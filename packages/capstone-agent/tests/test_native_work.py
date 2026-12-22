@@ -4721,6 +4721,37 @@ def test_file_draft_numeric_literal(body, expected):
     assert unbound_number(body) is expected
 
 
+@pytest.mark.parametrize("definition", [
+    r"\ddot{x} + 2\zeta\omega_n\dot{x} + \omega_n^2 x = 0",
+    r"$$\ddot{y} + 3\alpha\dot{y} + \beta^{2} y = 0$$",
+    "- 当参数为 0：静止。\n- 当参数在 0 和 1 之间：变动。\n- 当参数等于 1：临界。\n- 当参数大于 1：另一种情况。",
+    "- **ξ 小于 0**：逆向。\n- **0 < ξ < 1**：正向。\n- **ξ = 1**：临界。\n- **ξ > 1**：超出。",
+])
+def test_independent_definitions_do_not_authorize_file_values(definition):
+    from capstone_agent.native_series_report import unbound_number
+
+    assert not unbound_number(definition, independent=True)
+    assert unbound_number(definition, independent=False)
+    for value in (" 1.234 Hz", " ０.７８９", " 1e-3", " 50%", " f = 1 Hz"):
+        assert unbound_number(value + "\n" + definition, independent=True)
+        assert unbound_number(definition + "\n" + value, independent=True)
+
+
+@pytest.mark.parametrize("body", [
+    r"$$f = 2$$", r"$$x^2 + 5 = 0$$", r"$$x + 1.25y = 0$$", r"$$x + 2Hz = 0$$",
+    r"\ddot{x} + 2\zeta\dot{x} + \omega_n^2 x = 0.2",
+    r"$$\ddot{x}+2\zeta\dot{x}+\omega_n^2 x = 0$$ 0.2 Hz",
+    "- 指标为 0：甲\n- 指标在 0 和 1 之间：乙\n- 另一项为 1：丙\n- 指标大于 1：丁",
+    "- 指标为 0：甲\n- 指标在 0 和 1 之间：乙\n- 指标为 1：丙\n- 指标大于 1：测得 1.2。",
+    "- 指标为 0：甲\n- 指标在 0 和 1 之间：乙\n- 指标为 1 Hz：丙\n- 指标大于 1：丁",
+    "- 指标等于 1：甲", "- 0 < x < 1：乙\n- x = 0.789：丙",
+])
+def test_incomplete_or_mixed_definition_still_needs_a_source(body):
+    from capstone_agent.native_series_report import unbound_number
+
+    assert unbound_number(body, independent=True)
+
+
 def staged_fragment(cfg, resource, body):
     from hashlib import sha256
     from capability_agent.runtime.work_graph import digest

@@ -26,7 +26,8 @@ RANGE = "agent_resource_read"
 DISCOVERY = frozenset({"agent_tool_load", "agent_tool_search", "agent_runtime_tools"})
 MATERIAL_POLICY = "material-receipt/3"
 CHOICE_POLICY = "series-scope-choice/1"
-STAGED_POLICY = "file-draft/3"
+DRAFT_POLICY = "file-draft/4"
+STAGED_POLICIES = ("file-draft/3", DRAFT_POLICY)
 
 
 def _identity(resource):
@@ -614,7 +615,7 @@ def staged_ranges(nodes):
     observations = {k: r for k, r in nodes.items() if r.get("receipt") and r["status"] != "invalidated"
                     and r.get("tool") not in DISCOVERY}
     ranges = {k: r for k, r in observations.items()
-              if r.get("tool") == RANGE and r["status"] == "ok" and r["scope"].get("draft_policy") == STAGED_POLICY}
+              if r.get("tool") == RANGE and r["status"] == "ok" and r["scope"].get("draft_policy") in STAGED_POLICIES}
     if not ranges:
         return "unchanged", []
     same = True

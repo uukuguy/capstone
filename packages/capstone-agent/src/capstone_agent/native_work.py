@@ -26,13 +26,13 @@ from .native_tool_composition import COMPOSITION_POLICY
 from .general_pi_storage import request_hash
 from .reader_update import ReaderUpdates
 from .native_materials import (CHOICE_POLICY, DISCOVERY, MATERIAL_POLICY, MEASUREMENTS, RANGE, SERIES, SHOW,
-                               NativeMaterials, ScopeCandidate,
+                               DRAFT_POLICY, STAGED_POLICIES, NativeMaterials, ScopeCandidate,
                                bind_reference, current_citation,
                                material_limits, passive_revision,
                                prior_calculations, program_inputs, reference_actions, relink_calculation, result_ref,
                                replacement_scope, revalidate_calculation, series_fingerprint, series_receipt, unresolved_scope,
                                verify_predecessor)
-from .native_series_report import (DRAFT_POLICY, POLICY as REPORT_POLICY, TIMEOUT_POLICY, bind_report, check_draft,
+from .native_series_report import (POLICY as REPORT_POLICY, TIMEOUT_POLICY, bind_report, check_draft,
                                    check_projected_draft, draft_route, measurement_reply, timeout_report, verify_report)
 from .work_selection import parameter_edit, plan_references, series_action, series_reference
 
@@ -1717,7 +1717,7 @@ def _bound_receipt(state, task, workspace, attempt, instruction, answer):
                 and row.get("scope", {}).get("instruction") == state["scope"].get("instruction")),
             "Material policy differs from the execution scope")
     if "product_policy" in state["scope"] or check_coverage:
-        if state["scope"].get("draft_policy") == DRAFT_POLICY:
+        if state["scope"].get("draft_policy") in STAGED_POLICIES:
             require(all(row.get("scope") == state["scope"] and row["revision"] == state["revision"]
                         for row in nodes.values() if row.get("tool") == RANGE and row["status"] == "ok"),
                     "Staged input belongs to a different revision")

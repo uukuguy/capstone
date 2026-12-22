@@ -158,6 +158,40 @@ theorem cannotForceWork (e p q : Bool) : draft false e p q = .review := by rfl
 theorem reviewVerified (s p q : Bool) : draft s true p q = .review := by
   cases s <;> rfl
 
+-- The parser supplies a role for every decimal position. Nothing about
+-- one equation or definition can justify a separate measured value.
+inductive Literal where
+  | layout | definition | value
+  deriving DecidableEq, Repr
+
+def needsBasis (independent earlier : Bool) : Literal → Bool
+  | .layout => earlier
+  | .definition => earlier || !independent
+  | .value => true
+
+def scan (independent earlier : Bool) : List Literal → Bool
+  | [] => earlier
+  | h :: t => scan independent (needsBasis independent earlier h) t
+
+theorem scanExact (i b : Bool) (xs : List Literal) :
+    scan i b xs = true ↔ b = true ∨ .value ∈ xs ∨ (i = false ∧ .definition ∈ xs) := by
+  induction xs generalizing b with
+  | nil => simp [scan]
+  | cons h t ih =>
+    rw [scan, ih]
+    cases h <;> cases b <;> cases i <;> simp [needsBasis]
+
+theorem mixedClaim (i p : Bool) (xs : List Literal) (h : .value ∈ xs) :
+    draft true false p (scan i false xs) ≠ .review := by
+  rw [(scanExact i false xs).mpr (Or.inr (Or.inl h))]
+  exact noUnboundQuantity p
+
+theorem definitionsOnly (xs : List Literal) (h : Literal.value ∉ xs) :
+    draft true false false (scan true false xs) = .review := by
+  have clear : scan true false xs ≠ true := by simp [scanExact, h]
+  rw [Bool.eq_false_iff.mpr clear]
+  exact preserveIndependent
+
 -- A staged fragment is not a result. A same-source predecessor only
 -- permits a pointer to an earlier answer, never a new measurement.
 inductive Staging where
@@ -202,6 +236,9 @@ end Reader
 #print axioms Reader.preserveIndependent
 #print axioms Reader.cannotForceWork
 #print axioms Reader.reviewVerified
+#print axioms Reader.scanExact
+#print axioms Reader.mixedClaim
+#print axioms Reader.definitionsOnly
 #print axioms Reader.previousIff
 #print axioms Reader.stagedLimited
 #print axioms Reader.keepOtherResult
@@ -232,3 +269,7 @@ def main : IO Unit := do
     for o in [false, true] do
       for c in [false, true] do
         IO.println s!"{b} {o} {c} {repr (staging b o c)}"
+  for i in [false, true] do
+    for b in [false, true] do
+      for k in [Literal.layout, .definition, .value] do
+        IO.println s!"{i} {b} {repr k} {needsBasis i b k}"
