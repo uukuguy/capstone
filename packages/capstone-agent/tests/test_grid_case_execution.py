@@ -542,6 +542,7 @@ def test_real_gateway_broker_stages_without_leaking_workspace_paths(tmp_path):
     import hashlib
     import io
     import json
+    from pathlib import Path
     from unittest.mock import AsyncMock
     import zipfile
 
@@ -646,6 +647,7 @@ def test_real_gateway_broker_stages_without_leaking_workspace_paths(tmp_path):
 
     def inspecting_solver(grant, engine):
         seen_workspace["dir"] = grant.get("_workspace_dir")
+        seen_workspace["task_id"] = grant.get("_task_id")
         assert grant["artifact_ref"] == artifact_ref
         assert grant["input_ref"].startswith("input:sha256:")
         return {
@@ -672,6 +674,10 @@ def test_real_gateway_broker_stages_without_leaking_workspace_paths(tmp_path):
     assert result["artifact_ref"] == artifact_ref
     assert result["metrics"] == {"loss_mw": 1.1}
     assert seen_workspace["dir"] and str(tmp_path) in seen_workspace["dir"]
+    stage_path = Path(seen_workspace["dir"])
+    assert stage_path.name == "modeling"
+    assert stage_path.parent.name == "domains"
+    assert stage_path.parent.parent.name == seen_workspace["task_id"]
 
     serialized_result = json.dumps(result, ensure_ascii=False)
     serialized_journal = json.dumps(journal, ensure_ascii=False)
@@ -981,3 +987,160 @@ def test_gateway_section_reader_filters_schema_and_rejects_demo_or_mismatch(tmp_
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+
+def test_build_local_authority_solver_pandapower_and_pypsa_branches(tmp_path, monkeypatch):
+    from pathlib import Path
+    import re
+    import sys
+    import types
+
+    from capstone_agent.grid_case_execution import build_local_authority_solver
+
+    # 1. Pandapower branch: extracts nested total_active_loss {"value": 1.6, "unit": "MW"}.
+    pp_calls = []
+
+    class FakeReq:
+        def __init__(self, *, request_id, capability, arguments):
+            self.request_id = request_id
+            self.capability = capability
+            self.arguments = arguments
+
+    def fake_gs_dispatch(req, workspace_path):
+        pp_calls.append((req.capability, req.arguments, Path(workspace_path)))
+        if req.capability == "model.artifact.import":
+            return SimpleNamespace(ok=True, request_id=req.request_id, result={"context_ref": "ctx:1"}, error=None)
+        assert req.capability == "analysis.powerflow.ac.run"
+        return SimpleNamespace(
+            ok=True,
+            request_id=req.request_id,
+            result={
+                "result_ref": "res:sha256:" + "1" * 64,
+                "converged": True,
+                "total_active_loss": {"value": 1.6, "unit": "MW"},
+                "evidence_refs": ["evidence:sha256:" + "2" * 64],
+            },
+            error=None,
+        )
+
+    fake_gs = types.ModuleType("grid_simulator")
+    fake_gs_ops = types.ModuleType("grid_simulator.operations")
+    fake_gs_ops.dispatch = fake_gs_dispatch
+    fake_gs_proto = types.ModuleType("grid_simulator.protocol")
+    fake_gs_proto.GridCapabilityRequest = FakeReq
+    monkeypatch.setitem(sys.modules, "grid_simulator", fake_gs)
+    monkeypatch.setitem(sys.modules, "grid_simulator.operations", fake_gs_ops)
+    monkeypatch.setitem(sys.modules, "grid_simulator.protocol", fake_gs_proto)
+
+    run_id = "case-0123456789abcdef"
+    assert re.fullmatch(r"^[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$", run_id)
+    modeling_dir = tmp_path / run_id / "domains" / "modeling"
+    modeling_dir.mkdir(parents=True, mode=0o700)
+
+    solver = build_local_authority_solver()
+    pp_out = solver(
+        {
+            "input_ref": "input:sha256:" + "a" * 64,
+            "_workspace_dir": str(modeling_dir),
+            "_task_id": run_id,
+        },
+        "pandapower",
+    )
+    assert pp_out["authority_ref"] == "registered:grid-simulator"
+    assert pp_out["solver_status"] == "converged"
+    assert pp_out["run_ref"] == "res:sha256:" + "1" * 64
+    assert pp_out["metrics"] == {"total_active_loss_mw": 1.6}
+    assert pp_out["evidence_ref"] == "evidence:sha256:" + "2" * 64
+    assert [c[0] for c in pp_calls] == ["model.artifact.import", "analysis.powerflow.ac.run"]
+
+    # 2. PyPSA branch: verifies exact ModelCapabilityError symbol, workspace hierarchy invariants,
+    #    and exact summary metrics extraction (not truncated bus_voltage_pu length).
+    pypsa_seen = {}
+
+    class FakeModelCapabilityError(RuntimeError):
+        def __init__(self, code, message=""):
+            super().__init__(message)
+            self.code = code
+
+    class FakeOperationError(RuntimeError):
+        def __init__(self, code, message=""):
+            super().__init__(message)
+            self.code = code
+
+    def fake_pypsa_execute(capability, arguments, workspace, *, run_id):
+        assert capability == "model.artifact.import"
+        pypsa_seen["import_ws"] = Path(workspace)
+        pypsa_seen["import_run_id"] = run_id
+        return {"model_ref": "pypsa-model:sha256:" + "3" * 64}
+
+    def fake_pypsa_execute_op(capability, arguments, target_workspace, source_workspace, *, run_id):
+        assert capability == "operations.ac_powerflow"
+        target_root = Path(target_workspace)
+        source_root = Path(source_workspace)
+        # Exact power_operations.py:62-67 workspace hierarchy invariants!
+        assert source_root.parent == target_root.parent
+        assert source_root.name != target_root.name
+        assert target_root.parent.parent.name == run_id
+        pypsa_seen["target_root"] = target_root
+        return {
+            "result_ref": "pypsa-result:sha256:" + "4" * 64,
+            "evidence_refs": ["pypsa-evidence:sha256:" + "5" * 64],
+            "converged": True,
+            "bus_count": 240,
+            "line_count": 380,
+            "min_voltage_pu": 0.96,
+            "max_voltage_pu": 1.04,
+            "max_line_loading_mw": 185.2,
+            "total_line_active_loss_mw": 3.45,
+            "bus_voltage_pu": {"b1": [1.0]},  # truncated series must NOT be counted as bus_count
+            "line_active_power_mw": {"l1": [10.0]},
+        }
+
+    fake_pypsa_pkg = types.ModuleType("pypsa_model_authority")
+    fake_pypsa_ops = types.ModuleType("pypsa_model_authority.operations")
+    fake_pypsa_ops.ModelCapabilityError = FakeModelCapabilityError
+    fake_pypsa_ops.execute = fake_pypsa_execute
+    fake_pypsa_pow = types.ModuleType("pypsa_model_authority.power_operations")
+    fake_pypsa_pow.OperationError = FakeOperationError
+    fake_pypsa_pow.execute_operation = fake_pypsa_execute_op
+    monkeypatch.setitem(sys.modules, "pypsa_model_authority", fake_pypsa_pkg)
+    monkeypatch.setitem(sys.modules, "pypsa_model_authority.operations", fake_pypsa_ops)
+    monkeypatch.setitem(sys.modules, "pypsa_model_authority.power_operations", fake_pypsa_pow)
+
+    pypsa_out = solver(
+        {
+            "input_ref": "input:sha256:" + "b" * 64,
+            "_workspace_dir": str(modeling_dir),
+            "_task_id": run_id,
+        },
+        "pypsa",
+    )
+    assert pypsa_out["authority_ref"] == "registered:pypsa-model-authority"
+    assert pypsa_out["solver_status"] == "converged"
+    assert pypsa_out["run_ref"] == "pypsa-result:sha256:" + "4" * 64
+    assert pypsa_out["evidence_ref"] == "pypsa-evidence:sha256:" + "5" * 64
+    assert pypsa_out["metrics"] == {
+        "bus_count": 240,
+        "line_count": 380,
+        "min_voltage_pu": 0.96,
+        "max_voltage_pu": 1.04,
+        "max_line_loading_mw": 185.2,
+        "total_line_active_loss_mw": 3.45,
+    }
+    assert pypsa_seen["target_root"] == modeling_dir.parent / "operations"
+
+    # Also verify ModelCapabilityError is caught cleanly as structured failure.
+    def failing_import(capability, arguments, workspace, *, run_id):
+        raise FakeModelCapabilityError("model_import_rejected", "bad bundle")
+
+    fake_pypsa_ops.execute = failing_import
+    failed_pypsa = solver(
+        {
+            "input_ref": "input:sha256:" + "b" * 64,
+            "_workspace_dir": str(modeling_dir),
+            "_task_id": run_id,
+        },
+        "pypsa",
+    )
+    assert failed_pypsa["solver_status"] == "failed"
+    assert failed_pypsa["gap"] == "model_import_rejected"

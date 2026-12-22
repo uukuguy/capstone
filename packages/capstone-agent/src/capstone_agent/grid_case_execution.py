@@ -568,11 +568,14 @@ def build_gateway_case_broker(access, workspace_root: Path):
         staging_base = Path(workspace_root) / "receipts" / "national-case-staging"
         staging_base.mkdir(parents=True, exist_ok=True)
         os.chmod(staging_base, 0o700)
-        stage_dir = staging_base / f"stage-{uuid4().hex}"
-        stage_dir.mkdir(mode=0o700, exist_ok=False)
-        os.chmod(stage_dir, 0o700)
+        task_id = f"case-{uuid4().hex[:16]}"
+        run_root = staging_base / task_id
+        domains_root = run_root / "domains"
+        stage_dir = domains_root / "modeling"
+        for directory in (run_root, domains_root, stage_dir):
+            directory.mkdir(mode=0o700, exist_ok=False)
+            os.chmod(directory, 0o700)
 
-        task_id = f"national-case-{uuid4().hex[:16]}"
         attempt_id = f"attempt-{uuid4().hex[:12]}"
         authority = ENGINE_AUTHORITIES[engine]
         install_binding(stage_dir, task_id, attempt_id, authority=authority)
@@ -661,8 +664,10 @@ def build_local_authority_solver():
             if pf_resp.ok and isinstance(pf_resp.result, Mapping) and pf_resp.result.get("converged") is True:
                 evidence_refs = pf_resp.result.get("evidence_refs") or []
                 metrics: dict[str, Any] = {}
-                if "total_active_loss" in pf_resp.result:
-                    metrics["total_active_loss_mw"] = pf_resp.result["total_active_loss"]
+                raw_loss = pf_resp.result.get("total_active_loss")
+                loss_val = raw_loss.get("value") if isinstance(raw_loss, Mapping) else raw_loss
+                if type(loss_val) in (int, float) and math.isfinite(loss_val):
+                    metrics["total_active_loss_mw"] = float(loss_val)
                 return {
                     "authority_ref": "registered:grid-simulator",
                     "run_ref": pf_resp.result.get("result_ref"),
@@ -684,7 +689,10 @@ def build_local_authority_solver():
 
         if engine == "pypsa":
             try:
-                from pypsa_model_authority.operations import OperationError as ModelOpError, execute as pypsa_execute
+                from pypsa_model_authority.operations import (
+                    ModelCapabilityError as ModelOpError,
+                    execute as pypsa_execute,
+                )
                 from pypsa_model_authority.power_operations import (
                     OperationError as PowerOpError,
                     execute_operation as pypsa_execute_operation,
@@ -697,8 +705,8 @@ def build_local_authority_solver():
                     "gap": "authority_solver_unavailable",
                 }
 
-            run_id = _clean_text(grant.get("_task_id")) or f"pypsa-{uuid4().hex[:12]}"
-            ops_dir = workspace_dir / "operations"
+            run_id = _clean_text(grant.get("_task_id")) or workspace_dir.parent.parent.name
+            ops_dir = workspace_dir.parent / "operations"
             ops_dir.mkdir(mode=0o700, exist_ok=True)
             os.chmod(ops_dir, 0o700)
             try:
@@ -726,14 +734,36 @@ def build_local_authority_solver():
 
             if isinstance(result, Mapping) and result.get("converged") is True:
                 evidence_refs = result.get("evidence_refs") or []
+                summary_source: Mapping[str, Any] = result
+                summary_keys = (
+                    "bus_count",
+                    "line_count",
+                    "min_voltage_pu",
+                    "max_voltage_pu",
+                    "max_line_loading_mw",
+                    "total_line_active_loss_mw",
+                )
+                if not any(k in summary_source for k in summary_keys) and _clean_text(result.get("result_ref")):
+                    try:
+                        from pypsa_model_authority.store import ModelStore
+
+                        loaded = ModelStore(ops_dir, run_id=run_id).load(
+                            str(result["result_ref"]), "result"
+                        )
+                        if isinstance(loaded, Mapping) and isinstance(loaded.get("details"), Mapping):
+                            summary_source = loaded["details"]
+                    except Exception:
+                        pass
+                metrics = {
+                    key: summary_source[key]
+                    for key in summary_keys
+                    if key in summary_source and summary_source[key] is not None
+                }
                 return {
                     "authority_ref": "registered:pypsa-model-authority",
                     "run_ref": result.get("result_ref"),
                     "solver_status": "converged",
-                    "metrics": {
-                        "bus_count": len(result.get("bus_voltage_pu") or {}),
-                        "line_count": len(result.get("line_active_power_mw") or {}),
-                    },
+                    "metrics": metrics,
                     "evidence_ref": evidence_refs[0] if evidence_refs else None,
                 }
 
