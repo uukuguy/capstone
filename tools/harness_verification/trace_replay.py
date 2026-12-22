@@ -97,6 +97,76 @@ def check_scope(root, jar):
     print("WorkTrace checked four deliveries and rejected four scope substitutions and one blocked dependency")
 
 
+def output_sample(root, jar):
+    """Use a real selection and journal. Replay altered inputs with valid event checksums."""
+    from capstone_agent.native_series_report import output_notice
+    from capstone_agent.work_selection import compile_selection, selected_report
+
+    resource = dict(resource_id="private-source", version=7, sha256="a" * 64)
+    text = "Last 60 seconds."
+    selection = {"schema": "work-selection/2", "delivery": "report", "requirements": [
+        dict(resource, id="selected", start=0, quote=text, operation="series", parameters=dict(last_seconds=60))]}
+    plan, rules = compile_selection(selection, text, [resource])
+    target = rules[0]["read"]
+    inputs = dict(schema="work-inputs/1", attached=[resource["resource_id"]])
+    scope = dict(acceptance_policy="work-acceptance/1", product_policy="measurement-delivery/5",
+                 material_policy="material-receipt/3", output_read=target, work_inputs=stamp(inputs),
+                 output_selection=selected_report(selection, text, inputs))
+    access = Access("session", "run", "owner", "grant", "source", {
+        "agent_resource_open": Grant("v1", (), lambda args: True),
+        "agent_series_analyze": Grant("v1", None, lambda args: True)})
+    source = dict(id=resource["resource_id"], version=resource["version"], sha256=resource["sha256"])
+    for mode in ("success", "blocked", "short"):
+        path = root / f"output-{mode}.sqlite3"
+        work = Work(WorkJournal(path, "ws", "work"), lambda: access)
+        work.instruct("ins", text, scope=scope, expected=0, read_plan=plan, requirements=rules)
+        job, = work.dispatch()
+        assert work.next()["action"] == "wait"
+        if mode == "blocked":
+            assert work.observe(job["request"], status="error", summary="Not available.", ref="error")
+        else:
+            assert work.observe(job["request"], status="ok", summary="Opened", ref="private-open",
+                                outline=dict(material=dict(source, coverage="preview", bytes=4096)))
+            call, = work.dispatch()
+            if mode == "success":
+                assert work.observe(call["request"], status="ok", summary="Checked", ref="private-result",
+                                    outline=dict(program_inputs=[source], calculation=dict(options=call["arguments"])))
+            else:
+                assert work.observe(call["request"], status="error", summary="Not enough data", ref="error",
+                                    outline=dict(rejected="window_too_long"))
+        work = Work(WorkJournal(path, "ws", "work"), lambda: access)
+        state = work.journal.load()
+        if mode == "success":
+            work.deliver(dict(text="Checked.", refs=[target]), expected=state["seq"])
+        else:
+            extra = [plan[0]["id"]] if mode == "short" else []
+            work.finish_limit(output_notice(state), capacity=1, expected=state["seq"], additional_limits=extra)
+        events = open_rows(path)
+        rows = project(events)
+        assert not any(v in tla(tuple(rows)) for v in (text, "private-", scope["output_selection"]))
+        validate(rows, jar)
+        for mutation in ("author", "outcome", "source" if mode == "success" else "caption"):
+            changed = deepcopy(events)
+            at = len(changed)
+            if mutation == "author":
+                changed[-1]["details"]["author"] = "model"
+            elif mutation == "outcome":
+                changed[-1]["details"]["reason"] = "no_progress"
+            elif mutation == "source":
+                at -= 1
+                observed = changed[at - 1]["patch"]["nodes"][target]
+                observed["receipt"]["outline"]["program_inputs"][0]["version"] += 1
+            else:
+                changed[-1]["patch"]["result"]["text"] += " A private answer."
+            try:
+                validate(project(checked_events(reseal(changed))), jar)
+            except TraceError as exc:
+                assert (exc.rule, exc.position) == ("Output", at), str(exc)
+            else:
+                raise AssertionError("Invalid selected output passed replay")
+    print("WorkTrace checked three selected outputs after restart and rejected nine substitutions.")
+
+
 def interrupted_sample(path, jar):
     """Exercise the revocation path. A permit must survive as uncertainty."""
     access = Access("session", "run", "owner", "access", "source", {})
@@ -899,6 +969,7 @@ def compare_observations(jar):
         guidance_sample(Path(tmp) / "guidance.sqlite3", jar)
         draft_sample(Path(tmp) / "draft.sqlite3", jar)
         check_scope(Path(tmp), jar)
+        output_sample(Path(tmp), jar)
         interrupted_sample(Path(tmp) / "interrupted.sqlite3", jar)
         timeout_sample(Path(tmp) / "timeout.sqlite3", jar)
         path = Path(tmp) / "events.sqlite3"

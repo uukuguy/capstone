@@ -218,7 +218,8 @@ Material(e) ==
              /\ e.outcome = "limited" /\ {g[1] : g \in gaps} \subseteq e.limits
              /\ e.cited \subseteq e.measures /\ (e.cited = {}) = (e.measures = {})
              /\ (e.measures = {}) = e.captionOnly
-             /\ IF gaps = {} THEN e.noCalculation
+             /\ IF e.outputNode # 0 THEN e.outputNotice
+                ELSE IF gaps = {} THEN e.noCalculation
                 ELSE IF Cardinality(gaps) = 1 THEN \A g \in gaps : e.previewSize = g[3]
                 ELSE e.previewCount = Cardinality(gaps))
 
@@ -369,6 +370,32 @@ Report(p, e) ==
                             \E m \in e.resolutions \cup e.replacements : m.node = r[1])
             ELSE TRUE
 
+\* A host-selected output starts at the first instruction. Later messages
+\* may replace the task. They cannot reuse its permit to publish.
+Output(p, e) ==
+    /\ (e.kind # "instruction" => e.outputNode = p.outputNode /\ e.outputSeal = p.outputSeal)
+    /\ IF e.outputNode = 0
+       THEN e.outputSeal = 0 /\ ~e.outputComplete /\ ~e.outputLimited
+       ELSE /\ (e.kind = "instruction" => p.phase = "new")
+            /\ e.checked /\ e.outputSource /\ e.outputInstructions = 1
+            /\ e.models = 0 /\ e.ticket = 0 /\ e.reports = {} /\ e.blocked = {}
+            /\ e.outputReads = e.outputHosts /\ e.outputNode \in e.outputReads
+            /\ Cardinality(e.outputReads) <= e.maxReads
+            /\ e.intervals = {<<0, e.outputEnd>>} /\ Cardinality(e.outputTasks) = 1
+            /\ e.rules = {<<k, e.outputNode, e.rev>> : k \in e.outputTasks}
+            /\ IF e.kind # "delivery"
+               THEN ~e.outputComplete /\ ~e.outputLimited
+                    /\ (e.phase = "done" => e.kind \in Bookkeeping)
+               ELSE /\ p.outputNode = e.outputNode /\ e.outputAuthor /\ p.graph = e.graph
+                    /\ p.running = {} /\ p.ready = {} /\ p.owed = {} /\ ~p.pending
+                    /\ IF \A r \in e.outputReads : <<r, e.rev>> \in e.confirmed
+                       THEN /\ e.outputComplete /\ ~e.outputLimited /\ e.outcome = "complete"
+                            /\ e.review = <<"complete", 1, 1, 1, TRUE>> /\ e.limits = {}
+                            /\ e.cited = {c \in p.products : c[1] = p.outputNode} /\ Cardinality(e.cited) = 1
+                            /\ (e.bound => e.measures = e.cited)
+                       ELSE /\ ~e.outputComplete /\ e.outputLimited /\ e.outcome = "limited"
+                            /\ e.limits # {} /\ e.cited = {} /\ e.outputNotice
+
 Stage(p) ==
     IF p.ticket = 0 THEN "none"
     ELSE IF p.withdrawn THEN "withdrawn"
@@ -402,6 +429,7 @@ Check(i) ==
        ELSE IF ~Receipt(p, e) THEN "Receipt"
        ELSE IF ~Delivery(p, e) THEN "Delivery"
        ELSE IF ~Scope(e) THEN "Scope"
+       ELSE IF ~Output(p, e) THEN "Output"
        ELSE IF ~Draft(e) THEN "Draft"
        ELSE IF ~Guidance(e) THEN "Guidance"
        ELSE IF ~Staging(e) THEN "Staging"

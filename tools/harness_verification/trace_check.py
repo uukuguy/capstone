@@ -592,6 +592,87 @@ CAPTIONS = [
 ]
 
 
+def output_projection(state, result, details, alias):
+    """Reconstruct the prerequisite graph and the application seal from raw records."""
+    nodes, scope = state["nodes"], state["scope"]
+    target = scope.get("output_read")
+    reason = details.get("reason")
+    facts = dict(outputNode=alias(target), outputSeal=alias(scope.get("output_selection")),
+                 outputAuthor=details.get("author") == "host", outputComplete=reason == "selected_output",
+                 outputLimited=reason == "output_incomplete")
+    if target is None:
+        return facts
+    required, pending = set(), [target]
+    while pending:
+        key = pending.pop()
+        if key not in required:
+            required.add(key)
+            pending.extend(nodes[key]["depends"])
+    tasks = set(nodes) - required
+    facts.update(outputReads=alias.many(required), outputTasks=alias.many(tasks),
+                 outputEnd=len(state["instruction"]), outputInstructions=len(state["instructions"]),
+                 outputHosts={alias(k) for k, r in nodes.items()
+                              if r["kind"] == "read" and r["revision"] == state["revision"]
+                              and r.get("author") == "host" and r.get("host_required") is True
+                              and not r.get("follow") and not r.get("repeat")})
+    row = nodes[target]
+    explicit = "output_selection" in scope
+    if not scope.get("product_policy"):
+        return dict(facts, outputSource=not explicit and "parameter_edit" not in scope, outputNotice=True)
+    valid = (explicit != ("parameter_edit" in scope) and row.get("tool") == "agent_series_analyze"
+             and row["scope"] == scope and len(row["depends"]) <= 1 and len(tasks) == 1)
+    if valid and row["depends"]:
+        prep = nodes[row["depends"][0]]
+        valid = (prep.get("tool") == "agent_resource_open" and not prep["depends"] and not prep["scope"]
+                 and set(prep["arguments"]) == {"resource_id"})
+    elif valid:
+        valid = "reference_policy" in scope
+    if valid and row["status"] == "ok":
+        outline = row["receipt"]["outline"]
+        source, = outline["program_inputs"]
+        options = {k: v for k, v in row["arguments"].items() if k != "input"}
+        if explicit:
+            seal = stamp(["work-selection/2", "report", next(iter(tasks)), stamp(state["instruction"]), source, options])
+            valid = (scope["output_selection"] == seal and scope.get("work_inputs") in
+                     {stamp({"schema": "work-inputs/1", "attached": keys}) for keys in ([], [source["id"]])})
+        if row["depends"]:
+            opened = nodes[row["depends"][0]]
+            material = opened["receipt"]["outline"]["material"]
+            valid = (valid and opened["arguments"]["resource_id"] == source["id"]
+                     and source == {k: material[k] for k in ("id", "version", "sha256")})
+        else:
+            valid = valid and "reference" in outline["calculation"]
+        valid = valid and stamp(row["arguments"]) == stamp(outline["calculation"]["options"])
+    notice = True
+    if result.get("outcome") == "limited":
+        problem = ((row.get("receipt") or {}).get("outline") or {}).get("rejected")
+        if any(nodes[k]["status"] != "ok" for k in row["depends"]):
+            problem = "input"
+        captions = OUTPUT_NOTICES.get(problem, OUTPUT_NOTICES["unverified"])
+        notice = result["text"] == captions[int(not re.search(r"[\u3400-\u9fff]", state["instruction"]))]
+    return dict(facts, outputSource=valid, outputNotice=notice)
+
+
+# Golden captions for host-only failure. A free-form prefix, private tool
+# diagnostic or a suggested time range must fail this offline check.
+OUTPUT_NOTICES = {
+    "input": ("未能取得指定版本的文件，计算尚未开始。已保存执行记录。请检查该文件是否仍可用。",
+              "The selected file version was unavailable. The calculation did not start. "
+              "The record is saved. Check that the file is still available."),
+    "source_version": ("文件内容与所选版本不一致，已停止计算并保存记录。请重新选择文件版本。",
+                       "The file contents differ from the selected version. The calculation stopped. "
+                       "The record is saved. Select the file version again."),
+    "window_too_long": ("文件中的采样数据不足以覆盖指定时窗，未缩短时窗计算。已保存记录。请指定更短的时窗或补充数据。",
+                        "The samples do not cover the requested interval. No shorter interval was substituted. "
+                        "The record is saved. Select a shorter interval or provide more data."),
+    "window_too_short": ("所选时窗内的采样点太少，无法完成计算。已保存记录。请指定更长的时窗。",
+                         "The selected interval has too few samples. The record is saved. Select a longer interval."),
+    "unverified": ("未能核实指定范围的时序计算结果。已保存执行记录。请检查文件的时间列、采样范围和所选参数。",
+                   "The selected calculation did not produce a verified result. The record is saved. "
+                   "Check the time column, sample range and selected parameters."),
+}
+
+
 def projection(state, patch, details, kind, alias, current_materials=False, current_guidance=False):
     binding, nodes = state["binding"], state["nodes"]
     rules = binding.get("selections") or {}
@@ -647,6 +728,7 @@ def projection(state, patch, details, kind, alias, current_materials=False, curr
         raise TraceError(state["seq"], "Planning")
     admitted = [r for r in patch.get("nodes", {}).values() if r.get("recorded_at") == state["seq"]]
     return dict(**acceptance(state, result, alias), **material_projection(state, result, alias, current_materials),
+                **output_projection(state, result, details, alias),
                 **reference_projection(state, alias), **guidance_projection(state, result, alias, current_guidance),
                 reports=reports, reportTools=alias.many(binding.get("reports", ())),
                 reportAlone=(len(nodes) == 1 and len(state["instructions"]) == 1 and not state.get("prior_direct")
@@ -739,7 +821,7 @@ def project(events, *, current_materials=False, current_references=False, expect
                 parent = patch.get("predecessor") or {}
                 rows.append(dict(phase="new", rev=parent.get("revision", 0), seq=0,
                                  models=0, reads=0, running=set(), settled=set(), result=0, planPolicy=False,
-                                 kind="new", reports=set()))
+                                 kind="new", reports=set(), outputNode=0, outputSeal=0))
             for key, value in patch.items():
                 if key in ("nodes", "instructions", "settled"):
                     state.setdefault(key, {}).update(value)
