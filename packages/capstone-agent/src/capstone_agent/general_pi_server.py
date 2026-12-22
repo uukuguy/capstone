@@ -3679,13 +3679,25 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
                         setattr(target, 'gateway_publication', publication)
                         host.capability['data_gateway'] = publication
         if action is None:
-            # Health recovery prepares in the background. Apply it without a
-            # network request here and never replace an active task's source.
+            # Health recovery and background version alignment prepare outside
+            # request execution. Apply without a network request here and never
+            # replace an active task's source.
             with host._lock:
                 access = registry.current_access
-                if (access is not None and access is not getattr(target, 'gateway', None)
-                        and not any(_execution_reserved(item) for item in host._tasks.values())):
-                    apply_gateway_access(target, access)
+                if access is not None:
+                    if access is not getattr(target, 'gateway', None):
+                        if not any(_execution_reserved(item) for item in host._tasks.values()):
+                            apply_gateway_access(target, access)
+                    else:
+                        current_pub = getattr(target, 'gateway_publication', None)
+                        with access._lock:
+                            latest_rev = access.catalog.get('revision') if isinstance(access.catalog, dict) else None
+                            latest_ok = access.contract_error is None
+                        current_rev = (current_pub.get('catalog') or {}).get('revision') if isinstance(current_pub, dict) else None
+                        if latest_rev != current_rev or (current_pub or {}).get('available') != latest_ok:
+                            publication = access.publication()
+                            setattr(target, 'gateway_publication', publication)
+                            host.capability['data_gateway'] = publication
             return {
                 **registry.snapshot(),
                 'readonly_invoke_supported': True,

@@ -945,8 +945,15 @@ class DataGatewayMcp:
                         async with self.connect() as session:
                             live = checked_instance_identity(getattr(session, 'instance_identity', None))
                             cached_instance = catalog.get('instance') or {}
+                            raw_server = getattr(session, 'server_info', None)
+                            live_server = (
+                                {key: raw_server[key] for key in ('name', 'version') if identity_text(raw_server.get(key))}
+                                if isinstance(raw_server, dict) else {}
+                            )
+                            cached_server = catalog.get('server_info') or {}
                             if ((live or {}).get('source_sha256') != cached_instance.get('source_sha256')
-                                    or (live and live['instance_id'] != cached_instance.get('instance_id'))):
+                                    or (live and live['instance_id'] != cached_instance.get('instance_id'))
+                                    or (live_server and live_server != cached_server)):
                                 return await self._prepare_connected(session)
                             if 'progressive' in catalog:
                                 declaration = self._progressive_declaration(session)
