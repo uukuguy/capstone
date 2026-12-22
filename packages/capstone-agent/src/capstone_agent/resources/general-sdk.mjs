@@ -2304,6 +2304,8 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
           draft:packet.inputs?.draft,
           materialCount:config.resourceReferences?.length??0,
           closedOpens:packet.inputs?.closed_opens,
+          directoryRead:packet.inputs?.directory_read===true,
+          plannedReads:packet.grants?.filter(name=>name!=='agent_observation_read'),
           results:packet.inputs?.results,
           previousScope:packet.inputs?.previous_scope,
           referenced:packet.inputs?.referenced?.length??0,

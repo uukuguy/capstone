@@ -274,10 +274,25 @@ export function projectWorkTools(context,isRead,available={},reconsider=false,lo
       const byIndex=state.previousScope&&!state.indexed;
       const properties=Object.fromEntries(Object.entries(tool.parameters.properties).filter(([k])=>
         !k.startsWith('history_')||state.history&&!(byIndex&&k==='history_query')));
+      if(state.directoryRead){
+        // Keep history and guide access while the directory revision is unchanged.
+        if(properties.guide)properties.guide={...properties.guide,enum:[true]};
+        const anyOf=Object.keys(properties).filter(k=>k!=='include_tools').map(k=>({required:[k]}));
+        return {...tool,parameters:{...tool.parameters,properties,anyOf}};
+      }
       return {...tool,parameters:{...tool.parameters,properties}};
     }
     if(tool.name!==workToolName)return tool;
     const properties={...tool.parameters.properties};
+    if(properties.changes&&Array.isArray(state?.plannedReads)){
+      const {items}=properties.changes;
+      const readNames=state.plannedReads.filter(name=>!hidden.has(name));
+      const fields={...items.properties};
+      if(readNames.length)fields.tool={...fields.tool,enum:readNames};
+      else for(const k of ['tool','arguments','bind','when','repeat','follow','from_request','after','purpose'])
+        delete fields[k];
+      properties.changes={...properties.changes,items:{...items,properties:fields}};
+    }
     if(state?.openQuestions&&properties.findings){
       // Scope this choice to the published schema for this claim. [] keeps
       // an unrelated finding. Neither missing nor empty links resolve work.
@@ -460,7 +475,10 @@ export function workTool(reader){
       changes:{type:'array',maxItems:64,items:{type:'object',required:['id'],properties:{
         id:{type:'string'},version:{type:'integer',minimum:0},kind:{type:'string'},text:{type:'string'},
         status:{type:'string'},refs:list,depends:list,tool:{type:'string'},arguments:{type:'object'},
-        purpose:{type:'string'},after:list,targets:list,when:{type:'object'},bind:{type:'object'},
+        purpose:{type:'string'},after:list,targets:list,when:{type:'object',
+          description:'Match an existing or earlier read id to its required observation status.',
+          propertyNames:{pattern:'^[a-zA-Z][a-zA-Z0-9_-]{0,63}$'},
+          additionalProperties:{type:'string',enum:['ok','gap','partial','conflict']}},bind:{type:'object'},
         from_request:{type:'string',description:'Pass the complete unchanged request from the selected preflight node. Use only when work_view.transfers lists its tool under the execution tool. Omit arguments. The host checks the request and supplies the issued guard.'},
         repeat:{type:'object',required:['pointer','max_steps'],additionalProperties:false,
           properties:bounds,description:'Advance or poll this read with its returned action. Counts the first read.'},
@@ -820,8 +838,10 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
         ...(edits.length===1&&proposal.deliver!==undefined?{delivery_call:edits[0].id}:{}),
         calls:calls.filter(c=>c.name!==workToolName).map(c=>{
           const args=c.arguments??{};
-          const selection=c.name==='agent_tool_load'&&args.replace===false?
+          let selection=c.name==='agent_tool_load'&&args.replace===false?
             Object.fromEntries(Object.entries(args).filter(([k])=>k!=='replace')):args;
+          if(c.name==='agent_runtime_tools'&&!args.guide&&!args.section&&
+             Object.keys(args).every(k=>k==='guide'||k==='include_tools'))selection={};
           const fingerprint=hash(canonicalize(selection)),original=hash(args);
           return {id:c.id,tool:c.name,fingerprint,...(c.name===seriesName||c.name===showName?{selection}:{}),
             ...(original===fingerprint?{}:{original_fingerprint:original})};

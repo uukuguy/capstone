@@ -1045,6 +1045,9 @@ class NativeWork:
                 target = self.materials.records[offer["resource_id"]]
                 inputs["previous_scope"] = dict(offer, tool=SERIES, file_name=target["file_name"],
                     version=target["version"], attached_here=offer["resource_id"] in (self.materials.attached or ()))
+            if ("agent_runtime_tools" in self.allowed
+                    and blocked_selections(state, "agent_runtime_tools", [digest({})])):
+                inputs = {**(inputs or {}), "directory_read": True}
             claim = self.work.claim(capacity=self.capacity, historical=previous, capabilities=options,
                                     inputs=inputs, managed=True)
             packet = claim["view"]

@@ -1363,6 +1363,11 @@ def test_conditional_fallback_and_reuse_do_not_wake_model(tmp_path):
     assert calls == ["main", "alternate"] and state["read_count"] == 2
     assert state["nodes"]["fallback"]["request"] == state["nodes"]["also"]["request"]
     assert "alternate" in json.dumps(requests[1]["messages"])
+    from capability_agent.runtime.work_graph import CITABLE
+    contract = next(t["function"]["parameters"] for t in requests[0]["tools"] if t["function"]["name"] == "agent_work")
+    edit = contract["properties"]["changes"]["items"]["properties"]
+    assert edit["tool"]["enum"] == [READ]
+    assert set(edit["when"]["additionalProperties"]["enum"]) == CITABLE
 
 
 def work_view(body):
@@ -3994,7 +3999,8 @@ def test_recover_verified_measurement_after_grant_loss_without_replaying_model_o
     assert not list((Path(cfg["resourceReferencePath"]) / "requests").iterdir())
     assert state["status"] == "done" and state["result"]["outcome"] == "complete"
     assert delivery_receipt(tmp_path, current, answers[0])["outcome"] == "complete"
-    assert storage.load(original.task_id)["result"] == failed
+    retained = storage.load(original.task_id)
+    assert retained and retained["result"] == failed
     from capstone_agent.native_work import _exit_products
     from copy import deepcopy
     checked = dict(same=True, allowed=True)
@@ -4165,6 +4171,31 @@ def test_no_match_is_observed_once_and_recovery_retains_the_open_material(tmp_pa
     assert len(saved["nodes"]) == 2
     assert saved["result"]["limits"] == ["t1_0"]
     assert delivery_receipt(tmp_path, REQUEST, answer)["outcome"] == "limited"
+
+
+def test_closed_directory_requires_a_new_selection_until_a_tool_load(tmp_path):
+    cfg = config()
+    cfg.update(thinInitialContext=True, contextFiles=[
+        {"path": "verified-programming-environment", "content": "runtime guide"}])
+    cfg["applicationPolicy"]["allowed_tools"] += ["agent_runtime_tools", "agent_tool_load", "agent_tool_search"]
+    gateway = gateway_config(cfg, None)
+    cfg["dataGateway"]["onDemandTools"] = True
+    cfg["dataGateway"]["catalog"]["entry_tools"] = []
+    requests, _, _ = run_sdk(tmp_path, cfg, [
+        select("agent_runtime_tools", {}, "list"),
+        select("agent_runtime_tools", {"section": "environment"}, "guide"),
+        select("agent_tool_load", {"names": ["agent_tool_search"]}, "load"),
+        select("agent_runtime_tools", {}, "updated"), DONE], gateway)
+    def directory(index):
+        return next(tool["function"]["parameters"] for tool in requests[index]["tools"]
+                    if tool["function"]["name"] == "agent_runtime_tools")
+    assert "anyOf" not in directory(0)
+    for index in (1, 2):
+        params = directory(index)
+        assert params["properties"]["guide"]["enum"] == [True]
+        assert {"required": ["section"]} in params["anyOf"]
+        assert all(row["required"] and "include_tools" not in row["required"] for row in params["anyOf"])
+    assert "anyOf" not in directory(3)
 
 
 def test_work_menu_loads_deferred_search_without_a_second_answer_format(tmp_path):

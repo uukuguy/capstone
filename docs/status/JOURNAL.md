@@ -3017,3 +3017,4 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-22 15:48 [ca18d4147] Verified local WAMS delivery, 120 theorems and 1811 tests. Recorded interrupted work and the numeric binding limit.
 - 2026-12-22 15:48 [0973e331a] Aligned local architecture and verification records so the next review can distinguish assessment from delivery and recovery.
 - 2026-12-22 16:40 [22d67f79a] Verified numeric field selection with 66 SDK checks, Lean, TLC, record playback, and graph layout.
+- 2026-12-22 16:48 [9d25ac38e] Distinguish lost execution authority from cancellation. Offer checked pre-exit results only under a new matching grant.
