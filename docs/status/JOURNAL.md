@@ -2965,3 +2965,7 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-22 08:15 [4f1536a42] Separate selected reports from complete contracts. Verify dispatch, settlement, replay and 414 Kernel cases.
 - 2026-12-22 08:21 [a418ebb04] Verify selected recall, recomputation and replacement through the SDK, immutable answers and independent trace faults.
 - 2026-12-22 08:22 [0ce78adb6] Record fixed private stop causes to distinguish host cancellation, authority loss, capacity, deadline and interruption.
+- 2026-12-22 08:26 [5d7aed381] Record unverified WAMS values, amended report ownership and new checks. Keep the release unaccepted.
+- 2026-12-22 08:53 [abb063e45] Gate file drafts before delivery. Replay rejected three archived failures. A corrected SDK recall reused its reference without reading bytes.
+- 2026-12-22 08:56 [d85a8de9b] Prove explicit source-scope choices survive previews. Verify 16 cases, 21 mutations and 53 Kernel checks.
+- 2026-12-22 09:02 [dd80988d2] Keep replacement ranges explicit after previews. Check the recorded choice against the dispatched calculation on recovery.
