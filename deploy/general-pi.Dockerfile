@@ -18,18 +18,6 @@ RUN --mount=type=cache,target=/root/.cache/uv uv pip install --system --require-
 
 RUN apt-get update && python -c 'import json, subprocess; from pathlib import Path; packages=json.loads(Path("configs/runtime/native-analysis.json").read_text())["apt_packages"]; subprocess.run(["apt-get", "install", "--no-install-recommends", "-y", *packages], check=True)' && rm -rf /var/lib/apt/lists/* && python -c 'from pathlib import Path; import re, matplotlib; p=Path(matplotlib.get_data_path()) / "matplotlibrc"; s=re.sub(r"(?m)^#?(backend|font\.family|font\.sans-serif)\s*:.*$", "", p.read_text()); p.write_text(s + "\nbackend: Agg\nfont.family: sans-serif\nfont.sans-serif: Noto Sans CJK SC, DejaVu Sans\n")'
 
-COPY packages/capability-agent-kernel/src/capability_agent/runtime/execution_queue.py \
-     packages/capability-agent-kernel/src/capability_agent/runtime/acceptance_policy.py \
-     packages/capability-agent-kernel/src/capability_agent/runtime/reference_policy.py \
-     packages/capability-agent-kernel/src/capability_agent/runtime/scheduling_policy.py \
-     packages/capability-agent-kernel/src/capability_agent/runtime/work_acceptance.py \
-     packages/capability-agent-kernel/src/capability_agent/runtime/work_contract.py \
-     packages/capability-agent-kernel/src/capability_agent/runtime/work_graph.py \
-     packages/capability-agent-kernel/src/capability_agent/runtime/work_journal.py \
-     packages/capability-agent-kernel/src/capability_agent/runtime/work_reference.py \
-     packages/capability-agent-kernel/src/capability_agent/runtime/work_runtime.py \
-     capability_agent/runtime/
-
 RUN mkdir -p /var/lib/general-pi/tasks /var/lib/general-pi/receipts /var/lib/general-pi/profiles /run/capstone-private \
     && chmod 0711 /var/lib/general-pi /var/lib/general-pi/tasks \
     && chmod 0700 /var/lib/general-pi/receipts /var/lib/general-pi/profiles /run/capstone-private
@@ -61,6 +49,18 @@ RUN chmod 0755 /opt/general/tools/native_report.py /opt/general/tools/native_pre
 RUN python tools/native_analysis_smoke.py
 
 # Frequently changed application modules: explicit allowlist, one layer.
+
+COPY packages/capability-agent-kernel/src/capability_agent/runtime/execution_queue.py \
+     packages/capability-agent-kernel/src/capability_agent/runtime/acceptance_policy.py \
+     packages/capability-agent-kernel/src/capability_agent/runtime/reference_policy.py \
+     packages/capability-agent-kernel/src/capability_agent/runtime/scheduling_policy.py \
+     packages/capability-agent-kernel/src/capability_agent/runtime/work_acceptance.py \
+     packages/capability-agent-kernel/src/capability_agent/runtime/work_contract.py \
+     packages/capability-agent-kernel/src/capability_agent/runtime/work_graph.py \
+     packages/capability-agent-kernel/src/capability_agent/runtime/work_journal.py \
+     packages/capability-agent-kernel/src/capability_agent/runtime/work_reference.py \
+     packages/capability-agent-kernel/src/capability_agent/runtime/work_runtime.py \
+     capability_agent/runtime/
 
 COPY packages/capstone-agent/src/capstone_agent/__init__.py \
      packages/capstone-agent/src/capstone_agent/tool_execution_receipt.py \
@@ -220,9 +220,9 @@ COPY configs/runtime/application-capacity.json \
      packages/capstone-agent/src/capstone_agent/resources/alignment-checkpoint.mjs \
      packages/capstone-agent/src/capstone_agent/resources/general-mcp.mjs capstone_agent/resources/
 
-COPY configs/runtime/capacity-policy.json configs/runtime/capacity-policy.json
-
-COPY configs/runtime/resource-permissions.json configs/runtime/resource-permissions.json
+COPY configs/runtime/capacity-policy.json \
+     configs/runtime/resource-permissions.json \
+     configs/runtime/
 
 COPY packages/capability-agent-kernel/src/capability_agent/runtime/step_events.py capstone_runtime_events.py
 

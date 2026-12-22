@@ -3018,3 +3018,4 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-22 15:48 [0973e331a] Aligned local architecture and verification records so the next review can distinguish assessment from delivery and recovery.
 - 2026-12-22 16:40 [22d67f79a] Verified numeric field selection with 66 SDK checks, Lean, TLC, record playback, and graph layout.
 - 2026-12-22 16:48 [9d25ac38e] Distinguish lost execution authority from cancellation. Offer checked pre-exit results only under a new matching grant.
+- 2026-12-22 16:57 [ce01fdbdd] Constrain the decision menu to legal reads. Keep distinct guidance and history choices after catalog access.
