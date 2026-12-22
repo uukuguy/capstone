@@ -1177,6 +1177,3 @@ it('does not re-hydrate stale controlled executionResult revision on transport s
   const secondExecArgs = (transportB.executeGridCase as ReturnType<typeof vi.fn>).mock.calls[1][0]
   expect(secondExecArgs.expected_revision).toBe(1)
 })
-
-
-
