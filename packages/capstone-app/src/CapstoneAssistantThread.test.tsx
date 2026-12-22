@@ -696,6 +696,16 @@ describe('CapstoneAssistantThread', () => {
     expect(projectAssistantActivity([started,ended,observation,retry])).toMatchObject([{label:'read',status:'failed',finishedAt:ended.occurredAt,durationMs:1000},{label:'read',status:'running'}])
     expect(projectAssistantActivity([{...observation,payload:{...observation.payload,reference:{kind:'native_tool_observation',task_id:'pi_live',parent_attempt_id:'other_attempt',metadata:{tool_name:'read',tool_call_id:'call_live'}}}}])).toEqual([])
   })
+  it('does not describe rejected requests as successful tool calls after a visible reply',()=>{
+    const events = [
+      event('runtime_event',1,{task_id:'pi_live',native_type:'tool_execution_start',tool_name:'read',tool_call_id:'call_a'},'native_attempt'),
+      event('runtime_event',2,{task_id:'pi_live',native_type:'tool_execution_end',tool_name:'read',tool_call_id:'call_a',is_error:true},'native_attempt'),
+      event('attempt_completed',3,{answer:'已停止重试。'},'native_attempt'),
+    ]
+    render(<CapstoneAssistantThread events={events} disabled={false} isRunning={false} activity={projectAssistantActivity(events)} onSend={async()=>{}} onCancel={async()=>{}} />)
+    expect(screen.getByText(/已记录 1 次工具调用/)).toBeTruthy()
+    expect(screen.queryByText(/已完成 1 次工具调用/)).toBeNull()
+  })
   it('opens the same numbered instruction products from both message toolbars',()=>{
     const open=vi.fn()
     const rows=[event('command_accepted',1,{kind:'send_auto',payload:{text:'生成第一份报告'}},'one'),event('attempt_completed',2,{answer:'第一份完成'},'one'),event('command_accepted',3,{kind:'send_auto',payload:{text:'生成第二份报告'}},'two'),event('attempt_completed',4,{answer:'第二份完成'},'two')]
@@ -2133,6 +2143,8 @@ describe('CapstoneAssistantThread', () => {
         isRunning={false} activity={[]} onSend={async () => {}} onCancel={async () => {}} />)
       const labels = Array.from(container.querySelectorAll('.capstone-answer-status'), node => node.textContent)
       expect(labels).toEqual(cases.map(([, label]) => label))
+      const markers = container.querySelectorAll<HTMLElement>('.is-assistant[data-run-label]')
+      expect(Array.from(markers, node => node.dataset.runLabel)).toEqual(labels)
       expect(container.querySelectorAll('.capstone-task-issues')).toHaveLength(2)
     })
 
@@ -2143,7 +2155,7 @@ describe('CapstoneAssistantThread', () => {
       event('attempt_delivery_recovered', 1, {answer:'已保存分析。', work}, 'attempt_1'),
       event('attempt_completed', 2, {answer:'下一轮。', work}, 'attempt_2'),
     ]} disabled={false} isRunning={false} activity={[]} onSend={async () => {}} onCancel={async () => {}} />)
-    expect(screen.getAllByText('还有 3 项未解决。')).toHaveLength(1)
+    expect(screen.getAllByText('执行记录中有 3 处待核对。')).toHaveLength(1)
     expect(screen.getAllByText('结果受限')).toHaveLength(1)
     expect(within(screen.getByText('下一轮。').closest('.capstone-chat-message') as HTMLElement)
       .queryByLabelText('本轮仍需处理')).toBeNull()

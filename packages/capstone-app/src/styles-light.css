@@ -433,6 +433,9 @@ button.reference-chip:hover { background: #d7eee0; color: #155f4f; }
 .capstone-instruction-markers:not(.is-scrolling):not(.is-near-edge):not(:focus-within) button { pointer-events: none; }
 .capstone-instruction-marker-tip { display: none; position: absolute; right: 16px; top: -5px; width: max-content; max-width: min(240px, 65vw); padding: 6px 9px; border: 1px solid rgb(135 154 151 / 8%); border-radius: 5px; background: rgb(248 250 248 / 12%); color: #5d6e68; box-shadow: none; backdrop-filter: none; font: 11px/1.5 Inter, "PingFang SC", sans-serif; text-align: left; pointer-events: none; }
 .capstone-instruction-marker-tip.is-visible { display: block; }
+@media (max-width: 640px) {
+  .capstone-instruction-markers.is-scrolling:not(.is-near-edge):not(:focus-within) .capstone-instruction-marker-tip { display: none; }
+}
 .capstone-instruction-marker-execution { display: block; font-size: 10px; line-height: 1.4; margin-bottom: 2px; font-weight: 500; }
 .capstone-instruction-marker-text { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .capstone-instruction-markers button[aria-current] .capstone-instruction-marker-tip { border-color: rgb(85 156 142 / 12%); background: rgb(237 246 241 / 16%); color: #466b60; font-weight: 500; }

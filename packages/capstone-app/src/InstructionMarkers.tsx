@@ -2,8 +2,9 @@ import { useEffect, useState, type RefObject } from 'react'
 
 type Marker = { node: HTMLElement; top: number; label: string; current: boolean; execution: string }
 
-export function instructionExecutionLabel(phase?:string,duration?:string,startedAt?:string,now=Date.now()) {
-  const labels:Record<string,string>={completed:'✓ 已完成',failed:'! 失败',cancelled:'已取消',interrupted:'已中断',blocked:'未执行',running:'运行中'}
+export function instructionExecutionLabel(phase?:string,duration?:string,startedAt?:string,now=Date.now(),answerLabel?:string) {
+  const completed = answerLabel && answerLabel !== '已完成' ? answerLabel : '✓ 已完成'
+  const labels:Record<string,string>={completed,failed:'! 失败',cancelled:'已取消',interrupted:'已中断',blocked:'未执行',running:'运行中'}
   if(!phase||!labels[phase])return ''
   const elapsed=phase==='running'&&startedAt?now-Date.parse(startedAt):duration===undefined?NaN:Number(duration)
   if(!Number.isFinite(elapsed)||elapsed<0)return labels[phase]
@@ -31,9 +32,10 @@ export default function InstructionMarkers({ viewportRef }: { viewportRef: RefOb
       const positions = nodes.map(node => node.getBoundingClientRect().top - rect.top + viewport.scrollTop)
       const visible = positions.reduce((found, top, index) => top <= viewport.scrollTop + viewport.clientHeight / 3 ? index : found, -1)
       setHeight(viewport.clientHeight)
+      const now = Date.now()
       setMarkers(nodes.map((node, index) => ({ node, top: Math.max(0, Math.min(100, positions[index] / Math.max(1, viewport.scrollHeight) * 100)),
         label: `指令 ${index + 1}：${node.querySelector('.capstone-chat-body p')?.textContent?.trim() || node.textContent?.trim() || ''}`,
-        current: index === Math.max(0, visible), execution: (()=>{const run=runs.get(node.dataset.attemptId);return instructionExecutionLabel(run?.runPhase,run?.runDurationMs,run?.runStartedAt)})() })))
+        current: index === Math.max(0, visible), execution: (()=>{const run=runs.get(node.dataset.attemptId);return instructionExecutionLabel(run?.runPhase,run?.runDurationMs,run?.runStartedAt,now,run?.runLabel)})() })))
     }
     const schedule = () => { if (!frame) frame = requestAnimationFrame(update) }
     const onScroll = () => {
@@ -51,7 +53,7 @@ export default function InstructionMarkers({ viewportRef }: { viewportRef: RefOb
       schedule()
     }
     const mutations = new MutationObserver(observe)
-    mutations.observe(viewport, { childList: true, subtree: true, characterData: true, attributes:true, attributeFilter:['data-run-phase','data-run-duration-ms','data-run-started-at'] })
+    mutations.observe(viewport, { childList: true, subtree: true, characterData: true, attributes:true, attributeFilter:['data-run-phase','data-run-label','data-run-duration-ms','data-run-started-at'] })
     const clock=setInterval(()=>{if(viewport.querySelector('[data-run-phase="running"]'))schedule()},1000)
     viewport.addEventListener('scroll', onScroll, { passive: true })
     viewport.addEventListener('wheel', onScroll, { passive: true })

@@ -450,7 +450,7 @@ function taskDelivery(work: unknown, attemptId?: string): {taskOutcome?: TaskOut
     if (typeof count === 'number' && Number.isSafeInteger(count) && count >= 0) {
       if (verdict === 'limited') {
         taskOutcome = verdict
-        issues.push({label: '未完成', text: count ? `还有 ${count} 项未解决。` : '本轮未能完成全部要求。'})
+        issues.push({label: '未完成', text: count ? `执行记录中有 ${count} 处待核对。` : '本轮未能完成全部要求。'})
       } else if (verdict === 'needs_input') {
         taskOutcome = verdict
         issues.push({label: '待确认', text: '请补充本轮所需的信息后继续。'})
@@ -1062,7 +1062,9 @@ function AttemptActivity({ readerActive = false, onOpenDetails, modelContextActi
   const actualRequests=uniqueModelRequests(modelRequests.flatMap(call=>call.requestPool??[])),requestSummary=summarizeModelRequestPool(actualRequests,now)
   const modelSummary = actualRequests.length > 0 ? <span title="统计主链及分析请求的实际执行区间，不含排队和依赖等待。并发只依据模型请求区间，不含工具并行；运行包含等待取消释放的请求。"> · LLM {requestSummary.started} 次 · 累计 {formatDuration(requestSummary.executionMs)}{requestSummary.maxConcurrency>1?` · 峰值并发 ${requestSummary.maxConcurrency}`:''}{requestSummary.reserved>0?` · 运行 ${requestSummary.reserved}`:''}{requestSummary.queued>0?` · 排队 ${requestSummary.queued}`:''}</span> : modelRequests.length > 0 ? <>{parentModels.length>0&&<span title="累计父模型响应区间，包含请求等待与生成；不含子调用，不等于整轮总耗时。"> · LLM {parentModels.length} 次 · 累计 {incompleteModelTime?'≥ ':''}{formatDuration(modelMs)}</span>}{pooled.length>0&&<span title="只累计子调用实际报告的模型响应；不含排队和依赖等待，不计入父模型耗时。"> · {poolSummary.maxConcurrency>1?'并行分析 · ':''}子 LLM {poolSummary.responses??'—'} 次{poolSummary.maxConcurrency>1?` · 峰值并发 ${poolSummary.maxConcurrency}`:''} · 响应累计 {poolSummary.responseMs===undefined?'未完整记录':formatDuration(poolSummary.responseMs)}</span>}</> : null
   if (!hasProcess && !hasAuxiliary) return null
-  const terminalLabel = phase === 'awaiting_choice' ? '等待确认 ·' : phase === 'failed' ? '执行失败 ·' : phase === 'cancelled' ? '已取消 ·' : phase === 'interrupted' ? '已中断 ·' : '已完成'
+  const incompleteCalls = toolActivities.some(tool => tool.status !== 'completed') ||
+    executionGraph?.executions.some(execution => execution.tools.some(tool => tool.status !== 'completed'))
+  const terminalLabel = phase === 'awaiting_choice' ? '等待确认 ·' : phase === 'failed' ? '执行失败 ·' : phase === 'cancelled' ? '已取消 ·' : phase === 'interrupted' ? '已中断 ·' : incompleteCalls ? '已记录' : '已完成'
   const terminalClass = phase === 'failed' || phase === 'interrupted' ? ` is-${phase}` : phase === 'cancelled' ? ' is-cancelled' : ''
   const lastWork = !running && !open && ['failed', 'interrupted', 'cancelled'].includes(phase ?? '')
     ? progress.filter(item => item.kind !== 'goal').at(-1) : undefined
@@ -1399,7 +1401,8 @@ function ChatMessage({ requestLocation, onOpenInstructionContext, resolveRequest
     </div>) : null
   const linkedContext=Boolean(attemptId&&attemptId===linkedContextAttempt
     ||role==='user'&&linkedContextOrigin&&linkedContextOrigin===attemptId)
-  return <MessagePrimitive.Root data-context-linked={linkedContext||undefined} data-message-id={id} data-execution-id={role==='assistant'?attemptId:undefined} data-attempt-id={attemptId} data-run-phase={role==='assistant'?(status?.type==='running'?'running':typeof custom?.terminalPhase==='string'?custom.terminalPhase:undefined):undefined} data-run-duration-ms={role==='assistant'?durationMs:undefined} data-run-started-at={role==='assistant'?startedAt:undefined} tabIndex={-1} aria-label={role === 'user' ? '用户指令' : '智能体回答'} className={`capstone-chat-message is-${role}${messageState ? ` is-${messageState}` : ''}`}>
+  return <MessagePrimitive.Root data-context-linked={linkedContext||undefined} data-message-id={id} data-execution-id={role==='assistant'?attemptId:undefined} data-attempt-id={attemptId} data-run-phase={role==='assistant'?(status?.type==='running'?'running':typeof custom?.terminalPhase==='string'?custom.terminalPhase:undefined):undefined}
+    data-run-label={role==='assistant' && messageState==='completed' ? statusLabel : undefined} data-run-duration-ms={role==='assistant'?durationMs:undefined} data-run-started-at={role==='assistant'?startedAt:undefined} tabIndex={-1} aria-label={role === 'user' ? '用户指令' : '智能体回答'} className={`capstone-chat-message is-${role}${messageState ? ` is-${messageState}` : ''}`}>
     <AlignmentInteractionContext.Provider value={pendingChoice ? alignment : {
       receipts: role === 'assistant' && attemptId ? alignment.receipts : undefined,
     }}>
