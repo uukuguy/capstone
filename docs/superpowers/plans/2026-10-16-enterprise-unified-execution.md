@@ -1,5 +1,20 @@
 # Unified Enterprise Execution Implementation Plan
 
+## 2026-12-22 · national-grid-cases 数据网关真实电网算例专业分析能力（长期建设）
+
+将基于数据网关（r38 及后续版本）国调总线与 Atlas 的真实历史电网算例确立为 Capstone 的长期专业分析能力。双方边界：数据网关负责真实数据、模型构建、历史断面、算例版本与质量声明；Capstone 负责算例工作区、宿主制品桥、计算引擎（`grid-simulator`、`pypsa-model-authority`）、专业智能体分析与拓扑结果可视化，确保后续新增算例自动发现和使用、无需逐个适配。所有可判定准入、状态切换与交付绑定均接入状态机驱动与 Lean 4 / TLA+ 形式化验证执行链，严禁自行填充演示参数。
+
+- **设计基线**：[数据网关电网算例接入与状态机可验证执行设计（P0）](../specs/2026-12-22-national-grid-cases-design.md)
+- **前置归档参考**：`archive/20261222/case-workbench`（`618340180`）
+- **负责范围与目的地**：`capstone-agent` / `capstone-app` / `grid-simulator` / `pandapower-domain-pack` / `pypsa-model-authority` / `pypsa-*-domain-pack` / `tools/harness_verification`；目标分支 `dev`；当前处于 **P0 设计评审**（工作分支 `docs/national-grid-cases-design-1222`），尚未合入代码或部署。
+
+| 阶段 | 范围与重点 | 依赖与边界 | 关闭所需证据 |
+| --- | --- | --- | --- |
+| P0-A 算例发现与形式化能力准入 | 授权实查 r38 三个算例工具契约并固化脱敏夹具；新增 `GridCasePolicy.lean` 与前后端生成判定表；合入并升级 `618340180`，支持按电网/类型/历史时刻筛选、三类算例（拓扑模型/局部实验/完整算例）区分与类 `IEEE-39` 打开 | 保持 Kernel 领域中立；默认 `allow_demo=False`；禁止补全演示参数 | `make check-harness-lean` 通过（7 定理 + 负向变体 + 前后端表一致）、`test_grid_cases.py` / `test_thread_model_workspace.py` / Vitest 通过、r38 脱敏夹具校验 |
+| P0-B pandapower 与 PyPSA 计算闭环 | 宿主制品桥接入 `get_national_grid_case` / `read_national_grid_case`；接通 `grid-simulator` 导入计算；在 `pypsa-model-authority` 新增 NetCDF 制品导入与非优化交流潮流；支持输电断面复算；落地 `GridCase.tla` + 回放（GC1–GC6） | 机械操作零模型唤醒；复用 `Reference.lean` 回执复用与 `Reader.lean` 权威绑定交付；与 `IEEE-39` 零退化 | `GridCase.tla` 正反例回放通过、pandapower + PyPSA 权威导入求解单测通过、`local-dev` 对接本机 r38 实测拓扑/单线双引擎潮流/断面复算通过 |
+| P1 电网拓扑与计算结果联动 | 打开算例自动联动对应电网拓扑；设备选择、量测查看、元件定位与上下游关联；通过 `gateway-element-map/1` 将潮流方向/功率/电压/损耗叠加至拓扑图；图选设备发起智能体分析；切换算例或历史时刻同步更新拓扑与计算上下文 | 依赖 P0-B；严格复用 GC3（切换零串扰）与 GC5（权威收敛绑定） | 拓扑自动联动与结果叠加组件测试、切换竞态与不收敛阻断验证、`local-dev` 浏览器实测截图 |
+| P2 持续扩展专业分析能力 | 多时刻历史断面对比、潮流变化与瓶颈分析、运行方式调整与情景模拟、N-1 安全校核、PyPSA 优化调度与规划分析、自动兼容后续国调权威完整运行算例 | 依赖 P1；保持零逐个算例适配与 Authority 证据约束 | 按专题沉淀独立设计、权威复算验证与真实算例回放 |
+
 ## 2026-12-22 · shared-agent 新版推理执行链
 
 用户指定在本地推进两级状态机及独立验证。依次实施会话只读对照、指令生效与交付绑定、修订隔离和调度、任务核销与判断视图、统一交付、基于反例的跨层验证和真实任务。每段同时检查正常、迟到、重启及权限变化。沿用下方指令级与会话级设计。[本地记录](../../reviews/2026-12-22-harness-verification.md)区分历史投影、模拟响应、实际模型和部署验收。

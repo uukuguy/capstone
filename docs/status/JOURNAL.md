@@ -3063,3 +3063,4 @@ check passed. No CI, integration or remote deployment performed.
 
 - 19:41 #817 合入分支收口记录及部署来源图，保留恢复点 [f3cddd2ac]
 - 19:41 local-dev 重建通过，浏览器、API 和执行器版本一致，内网未变更 [f3cddd2ac]
+- 19:58 立项 national-grid-cases 长期能力，完成 P0 设计评审稿（融合状态机与 Lean 4 / TLA+ 验证）并登记规范工作清单
