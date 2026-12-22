@@ -18,7 +18,7 @@ import './enterpriseWorkspace.css'
 import {WorkspaceGatewayStatus} from './WorkspaceConnectionStatus'
 import WorkspaceQuickPalette from './WorkspaceQuickPalette'
 import {CopilotSceneContext,CopilotScenes} from './copilot/scenes'
-import WorkspaceSwitcher from './WorkspaceSwitcher'
+import WorkspaceSwitcher, {isAdminWorkspaceVisit} from './WorkspaceSwitcher'
 import type {GatewayConnectionStatus} from './threadInput'
 
 const WorkspaceCopilot = lazy(() => import('./WorkspaceCopilot'))
@@ -285,7 +285,7 @@ export default function WorkspaceNavigationFrame({namespace,currentId,children,e
         <nav className="thread-session-navigation" aria-label="任务会话">
           <SessionNewPopover onCreated={navigateSession}/>
           {error&&<p className="workspace-catalog-status" role="status">会话列表暂不可用，当前会话仍可使用。</p>}
-          <SessionNavigation persistent items={sessions?.threads??[]} currentId={currentId} storageKey={namespace} actions={actions} onOpenQuickPalette={()=>setPaletteOpen(true)}/>
+          <SessionNavigation persistent items={sessions?.threads??[]} currentId={currentId} storageKey={namespace} actions={isAdminWorkspaceVisit(auth.user, activeWorkspace) ? undefined : actions} onOpenQuickPalette={()=>setPaletteOpen(true)}/>
         </nav>
         <footer className="workspace-navfoot">
           {auth.mode==='account'&&auth.authenticated&&auth.user&&<AccountMenu apiOrigin={origin} user={auth.user} onLoggedOut={handleLoggedOut}/>}
