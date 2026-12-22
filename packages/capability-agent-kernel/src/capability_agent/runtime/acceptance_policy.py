@@ -135,3 +135,15 @@ REPORT = {
     (True, True, True, True, False): False,
     (True, True, True, True, True): True,
 }
+
+# Requested, bound, isolated, current, settled, closed, verdict. Otherwise keep scheduling.
+OUTPUT = {
+    (True, True, True, True, True, False, 'complete'): 'limited',
+    (True, True, True, True, True, False, 'reported'): 'limited',
+    (True, True, True, True, True, False, 'limited'): 'limited',
+    (True, True, True, True, True, False, 'needs_input'): 'limited',
+    (True, True, True, True, True, True, 'complete'): 'publish',
+    (True, True, True, True, True, True, 'reported'): 'limited',
+    (True, True, True, True, True, True, 'limited'): 'limited',
+    (True, True, True, True, True, True, 'needs_input'): 'limited',
+}

@@ -73,6 +73,41 @@ theorem directIff (closed : Bool) (p : Execution) (r c s b : Bool) :
       closed = true ∧ p = .complete ∧ r = true ∧ c = true ∧ s = true ∧ b = true := by
   simp [direct, completeIff]
 
+-- Only the application can close a selected read. An unmet obligation
+-- consumes neither a model permit nor a new tool call after settlement.
+inductive Output where
+  | schedule | publish | limited
+  deriving DecidableEq, Repr
+
+def finishRead (requested bound isolated current settled closed : Bool) (verdict : Verdict) : Output :=
+  if canReport requested bound isolated current settled then
+    if direct closed verdict then .publish else .limited
+  else .schedule
+
+theorem outputIff (r b i c s z : Bool) (v : Verdict) :
+    finishRead r b i c s z v = .publish ↔
+      (r = true ∧ b = true ∧ i = true ∧ c = true ∧ s = true) ∧ z = true ∧ v = .complete := by
+  simp [finishRead, reportIff, direct]
+  split <;> simp_all
+
+theorem outputLimited (r b i c s z : Bool) (v : Verdict) :
+    finishRead r b i c s z v = .limited ↔
+      (r = true ∧ b = true ∧ i = true ∧ c = true ∧ s = true) ∧ ¬ (z = true ∧ v = .complete) := by
+  simp [finishRead, reportIff, direct]
+  split <;> simp_all
+
+theorem waitForReceipt (r b i c z : Bool) (v : Verdict) :
+    finishRead r b i c false z v = .schedule := by
+  simp [finishRead, canReport]
+
+theorem reviewStillOpen (b i c s z : Bool) (v : Verdict) :
+    finishRead false b i c s z v = .schedule := by rfl
+
+theorem selectedReadComplete (p : Execution) (r c s b : Bool) :
+    finishRead true true true true true true (decideScope p r c s b) = .publish ↔
+      p = .complete ∧ r = true ∧ c = true ∧ s = true ∧ b = true := by
+  simp [outputIff, completeIff]
+
 theorem noVacuousSuccess (p : Execution) (c s b : Bool) :
     decideScope p false c s b ≠ .complete := by
   cases p <;> simp [decideScope]
@@ -142,6 +177,11 @@ end Acceptance
 #print axioms Acceptance.preserveLimit
 #print axioms Acceptance.reachCovered
 #print axioms Acceptance.allPositions
+#print axioms Acceptance.outputIff
+#print axioms Acceptance.outputLimited
+#print axioms Acceptance.waitForReceipt
+#print axioms Acceptance.reviewStillOpen
+#print axioms Acceptance.selectedReadComplete
 
 open Acceptance
 
@@ -167,6 +207,14 @@ def main : IO Unit := do
         for c in [false, true] do
           for v in [false, true] do
             IO.println s!"{r} {a} {i} {c} {v} {canReport r a i c v}"
+  for r in [false, true] do
+    for b in [false, true] do
+      for i in [false, true] do
+        for c in [false, true] do
+          for s in [false, true] do
+            for z in [false, true] do
+              for v in [Verdict.complete, .reported, .limited, .needs_input] do
+                IO.println s!"{r} {b} {i} {c} {s} {z} {repr v} {repr (finishRead r b i c s z v)}"
   for a in [:5] do
     for b in [:5] do
       for c in [:5] do

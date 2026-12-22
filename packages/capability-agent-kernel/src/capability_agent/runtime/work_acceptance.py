@@ -1,6 +1,6 @@
 """A host-selected scope can be checked. An unscoped answer is only reported."""
-from .acceptance_policy import AMEND, DIRECT, REPORT, VERDICTS
-from .work_graph import MAX_NODES, digest, require
+from .acceptance_policy import AMEND, DIRECT, OUTPUT, REPORT, VERDICTS
+from .work_graph import MAX_NODES, OBSERVED, RETIRED, classify, closure, digest, require
 
 POLICY = "work-acceptance/1"
 
@@ -14,6 +14,53 @@ def can_amend(*, planned, current, settled, unique, edit):
 def direct_reply(*, closed, verdict):
     """A qualified host response can settle a closed contract without a model call."""
     return type(closed) is bool and DIRECT.get((closed, verdict), False)
+
+
+def finish_read(requested, bound, isolated, current, settled, closed, verdict):
+    facts = requested, bound, isolated, current, settled, closed
+    if not isinstance(verdict, str) or not all(type(v) is bool for v in facts):
+        return "schedule"
+    return OUTPUT.get((*facts, verdict), "schedule")
+
+
+def check_output_plan(state):
+    """An output selection must cover exactly one host obligation and its prerequisites."""
+    scope, nodes = state["scope"], state["nodes"]
+    key = scope["output_read"]
+    require(scope.get("acceptance_policy") == POLICY and isinstance(key, str) and key in nodes
+            and not state.get("prior_direct") and len(state["instructions"]) == 1, "Invalid output owner")
+    reads = closure(nodes, [key])
+    other = nodes.keys() - reads
+    require(len(other) == 1 and all(nodes[k]["author"] == "host" and nodes[k]["kind"] == "read"
+            and nodes[k].get("host_required") is True and nodes[k]["revision"] == state["revision"]
+            and not nodes[k].get("follow") and not nodes[k].get("repeat") for k in reads),
+            "Unexpected output dependency")
+    row = nodes[next(iter(other))]
+    rule = row.get("host_requirement", {})
+    require(row["kind"] == "commitment" and row.get("author") == "host" and rule.get("read") == key
+            and rule["required"] is True and not rule["withdrawn"] and rule["instruction"] in state["instructions"]
+            and rule["revision"] == state["revision"] and rule["source"] == digest(state["instruction"])
+            and rule["start"] == 0 and rule["end"] == len(state["instruction"]) and row["text"] == state["instruction"],
+            "Incomplete output scope")
+    return reads
+
+
+def output_route(state):
+    """Choose the next step from the current graph, including terminal dependency gaps."""
+    scope = state.get("scope") or {}
+    if "output_read" not in scope or state.get("status") != "active":
+        return "schedule"
+    reads = check_output_plan(state)
+    nodes, key = state["nodes"], scope["output_read"]
+    cache = {}
+    settled = all(classify(nodes, k, cache) in OBSERVED | RETIRED | {"blocked"} for k in reads)
+    closed = all(nodes[k]["status"] == "ok" and nodes[k].get("receipt", {}).get("ref") for k in reads)
+    refs = {key: nodes[key]["receipt"]["ref"]} if closed else {}
+    review = assess(state, nodes, dict(outcome="complete" if closed else "limited", references=refs))
+    return finish_read(True, review["required"] == 1,
+                       not state.get("claim") and not state.get("model_count") and not state.get("retired_direct"),
+                       state["revision"] == nodes[key]["revision"], settled and not state.get("unresolved"),
+                       closed, review["verdict"])
 
 
 def can_report(*, requested, authorized, isolated, current, verified):

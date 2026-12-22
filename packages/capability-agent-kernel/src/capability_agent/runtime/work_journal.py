@@ -277,6 +277,21 @@ def _verify_actions(before, kind, patch, details):
                     "Invalid result selection")
     target = work_acceptance.report_target(before)
     result = patch.get("result") or {}
+    output = work_acceptance.output_route(before)
+    if "output_read" in before.get("scope", {}):
+        require(kind != "model_claim" and (kind != "dispatch" or output == "schedule"),
+                "An application output cannot start a model or repeat a settled read")
+    if details.get("reason") in {"selected_output", "output_incomplete"} or (
+            "output_read" in before.get("scope", {}) and kind == "delivery"):
+        require(kind == "delivery" and details.get("author") == "host" and set(patch) == {"status", "result"}
+                and output in ("publish", "limited"), "Unexpected application output")
+        success = output == "publish"
+        key = before["scope"]["output_read"]
+        require(details.get("reason") == ("selected_output" if success else "output_incomplete")
+                and result.get("outcome") == ("complete" if success else "limited")
+                and result.get("acceptance", {}).get("verdict") == result["outcome"]
+                and result.get("references") == ({key: before["nodes"][key]["receipt"]["ref"]} if success else {}),
+                "Output differs from the admitted read")
     if target is not None:
         require(kind not in {"model_claim", "dispatch"}, "Selected result awaits delivery")
     if ("reported_from" in result or details.get("reason") == "selected_report"
@@ -302,6 +317,10 @@ def _verify_actions(before, kind, patch, details):
                 "Action started outside dispatch")
     if kind == "instruction":
         require(patch.get("action_contract", before.get("action_contract")) == ACTIONS, "Invalid action contract")
+        if "output_read" in patch.get("scope", {}):
+            require(not before, "Only a new work stream can select an output")
+            required = work_acceptance.check_output_plan(patch)
+            require(len(required) <= patch["max_reads"], "Insufficient budget for the selected reads")
         return
     require(before.get("action_contract") == ACTIONS and "action_contract" not in patch,
             "Action policy changed during work")

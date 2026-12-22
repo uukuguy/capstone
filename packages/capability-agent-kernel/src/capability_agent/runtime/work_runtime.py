@@ -667,6 +667,11 @@ def _route(state, capacity, window: _Review | None = None, *, during=None) -> di
         return {"action": state["status"], "result": state.get("result")}
     if (target := work_acceptance.report_target(state)) is not None:
         return {"action": "report", "target": target, "through": state["seq"]}
+    output = work_acceptance.output_route(state)
+    if output == "publish":
+        return {"action": "direct", "through": state["seq"]}
+    if output == "limited":
+        return {"action": "limited", "reason": "output_incomplete"}
     mode = "parallel" if during is not None else "occupied" if state["claim"] else "ordinary"
     # An occupied slot is independent of every graph and budget input.
     pending = [] if mode == "occupied" else _waiting(state)
@@ -1453,12 +1458,12 @@ class Work:
         return updates.get("selection")
 
     def finish_limit(self, message, *, expected, capacity, additional_limits=(), references=()):
-        """Close only a verified stalled or exhausted view, without a synthetic model response."""
+        """Close a stalled, exhausted or incomplete selected operation without a model response."""
         state, _ = self._prepare()
         require(type(capacity) is int and capacity > 0 and type(expected) is int and state.get("seq") == expected,
                 "Work changed before the limited reply")
         route = _route(state, capacity)
-        require(route["action"] == "limited" and route["reason"] in {"no_progress", "model_budget"}
+        require(route["action"] == "limited" and route["reason"] in {"no_progress", "model_budget", "output_incomplete"}
                 and not _waiting(state), "Work can still progress")
         limits = list(dict.fromkeys([*delivery_limits(state["nodes"]), *additional_limits]))
         result = _answer(state["nodes"], dict(text=message, outcome="limited", limits=limits, refs=list(references)))
@@ -1478,15 +1483,19 @@ class Work:
 
     def deliver(self, answer, *, expected=None):
         """Only for an application-owned, explicitly satisfied delivery contract."""
-        state, _ = self._load()
+        state, _ = self._prepare()
         require(state.get("status") == "active" and not state["claim"], "Not available for delivery")
+        output = "output_read" in state["scope"]
+        require(not output or expected is not None and work_acceptance.output_route(state) == "publish",
+                "Selected read is not ready for delivery")
         result = _answer(state["nodes"], answer)
         if expected is not None:
             require(type(expected) is int and expected == state["seq"], "Work changed before direct delivery")
             assessment = work_acceptance.assess(state, state["nodes"], result)
             require(work_acceptance.direct_reply(closed=not delivery_limits(state["nodes"]),
                                                  verdict=assessment["verdict"]), "Incomplete direct delivery")
-        self._commit(state, dict(result=result), "delivery", author="host")
+        self._commit(state, dict(result=result), "delivery", author="host",
+                     **({"reason": "selected_output"} if output else {}))
 
     def dispatch(self, capacity=1, *, during=None):
         """Return only newly committed requests. Never re-send an unresolved request."""

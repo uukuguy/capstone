@@ -15,12 +15,13 @@ SCOPE = {"acceptance_policy": POLICY}
 ACCESS = Access("session", "run", "owner", "grant", "revision", {"fetch": Grant("v1", (), lambda x: not x)})
 
 
-def opened(root, spans, *, hard=True, status="ok"):
+def opened(root, spans, *, hard=True, status="ok", output=None):
     work = Work(WorkJournal(root / "events.sqlite3", "workspace", "work", checkpoint_every=2), lambda: ACCESS)
     plan = [dict(id="source", tool="fetch", version=0, arguments={}, required=hard)] if spans else []
     inputs = [dict(id=f"need{i}", version=0, required=hard, read="source", start=lo, quote=TEXT[lo:hi])
               for i, (lo, hi) in enumerate(spans)]
-    work.instruct("initial", TEXT, scope=SCOPE, expected=0, requirements=inputs, read_plan=plan)
+    scope = SCOPE if output is None else dict(SCOPE, output_read=output)
+    work.instruct("initial", TEXT, scope=scope, expected=0, requirements=inputs, read_plan=plan)
     if plan:
         call, = work.dispatch()
         assert work.observe(call["request"], status=status, ref="receipt", summary="Checked.")
@@ -159,7 +160,7 @@ def reporting_work(root, *, allowed=True, requested=True, status="ok", another=F
     work = Work(WorkJournal(root / "report.sqlite3", "workspace", "work", checkpoint_every=2),
                 lambda: access, max_models=budget)
     work.instruct("initial", TEXT, scope=SCOPE, expected=0)
-    actions = [dict(id="signal", tool="measure", request="a", fingerprint="input")]
+    actions: list[dict] = [dict(id="signal", tool="measure", request="a", fingerprint="input")]
     if requested:
         actions[0]["report"] = True
     if another:
@@ -212,3 +213,102 @@ def test_report_is_not_a_fallback_for_other_work(tmp_path, case):
     assert work.next()["action"] != "report"
     with pytest.raises(InvalidPlan):
         work.report(dict(text="Unchecked", refs=["signal"]), target="signal", expected=work.snapshot()["seq"])
+
+
+def test_exhaustive_output_policy_and_untyped_input():
+    from capability_agent.runtime.work_acceptance import finish_read
+
+    keys = ("requested", "bound", "isolated", "current", "settled", "closed")
+    for flags in product((True, False), repeat=len(keys)):
+        for verdict in ("complete", "limited", "needs_input", "reported"):
+            actual = finish_read(**dict(zip(keys, flags, strict=True)), verdict=verdict)
+            if not all(flags[:5]):
+                assert actual == "schedule"
+            else:
+                assert actual == ("publish" if flags[-1] and verdict == "complete" else "limited")
+    for key in keys:
+        assert finish_read(**{**dict.fromkeys(keys, True), key: 1}, verdict="complete") == "schedule"
+    assert finish_read(**dict.fromkeys(keys, True), verdict=[]) == "schedule"
+
+
+@pytest.mark.parametrize("spans,hard,target", [
+    ([], True, "source"), ([(0, len(TEXT) - 1)], True, "source"), ([(0, len(TEXT))], False, "source"),
+    ([(0, len(TEXT))], True, "other"), ([(0, 3), (3, len(TEXT))], True, "source"),
+])
+def test_cannot_request_an_unbound_output(tmp_path, spans, hard, target):
+    with pytest.raises(InvalidPlan):
+        opened(tmp_path, spans, hard=hard, output=target)
+
+
+@pytest.mark.parametrize("status", ["ok", "gap", "partial", "error"])
+def test_preselected_read_finishes_without_a_model_after_its_own_receipt(tmp_path, status):
+    from capability_agent.runtime.work_journal import verify_transition
+
+    work = opened(tmp_path, [(0, len(TEXT))], output="source", status=status)
+    before = work.journal.load()
+    route = work.next()
+    assert route["action"] == ("direct" if status == "ok" else "limited")
+    assert before["model_count"] == 0
+    with pytest.raises(InvalidPlan):
+        work.claim()
+    with pytest.raises(InvalidPlan):
+        work.deliver(dict(text="Unbound.", refs=[]))
+    assert work.journal.load() == before
+    if status == "ok":
+        work.deliver(dict(text="Checked.", refs=["source"]), expected=before["seq"])
+    else:
+        assert route["reason"] == "output_incomplete"
+        work.finish_limit("Not available.", expected=before["seq"], capacity=1)
+    after = work.journal.load(replay=True)
+    assert after["model_count"] == 0
+    assert after["result"]["acceptance"]["verdict"] == ("complete" if status == "ok" else "limited")
+    assert set(after["result"]["references"]) == ({"source"} if status == "ok" else set())
+    from contextlib import closing
+    import json
+    import sqlite3
+    with closing(sqlite3.connect(work.journal.path)) as db:
+        event = json.loads(db.execute("SELECT body FROM work_events ORDER BY seq DESC LIMIT 1").fetchone()[0])
+    verify_transition(before, event)
+    changed = deepcopy(event)
+    changed["details"]["reason"] = "model_budget"
+    with pytest.raises(InvalidPlan):
+        verify_transition(before, changed)
+
+
+@pytest.mark.parametrize("first", ["ok", "error"])
+def test_output_waits_for_prerequisites_and_stops_on_a_known_gap(tmp_path, first):
+    work = Work(WorkJournal(tmp_path / "events.sqlite3", "workspace", "work"), lambda: ACCESS)
+    plan = [dict(id="prepare", tool="fetch", version=0, arguments={}, required=True),
+            dict(id="value", tool="fetch", version=0, arguments={}, depends=["prepare"], required=True)]
+    required = [dict(id="selected", start=0, quote=TEXT, version=0, read="value", required=True)]
+    work.instruct("initial", TEXT, expected=0, scope=dict(SCOPE, output_read="value"),
+                  read_plan=plan, requirements=required)
+    assert work.next()["action"] == "execute"
+    initial, = work.dispatch()
+    assert work.next()["action"] == "wait"
+    with pytest.raises(InvalidPlan):
+        work.claim()
+    assert work.observe(initial["request"], status=first, ref="input", summary="Prepared.")
+    if first == "ok":
+        run, = work.dispatch()
+        assert work.next()["action"] == "wait"
+        assert work.observe(run["request"], status="ok", ref="current", summary="Current.")
+        assert work.next()["action"] == "direct"
+        work.deliver(dict(text="Checked.", refs=["value"]), expected=work.next()["through"])
+    else:
+        assert work.next() == {"action": "limited", "reason": "output_incomplete"}
+        work.finish_limit("The input was unavailable.", expected=work.snapshot()["seq"], capacity=1)
+    end = work.journal.load(replay=True)
+    assert end["model_count"] == 0 and end["status"] == "done"
+    assert end["read_count"] == (2 if first == "ok" else 1)
+
+
+def test_a_later_instruction_cancels_the_previous_output_authorization(tmp_path):
+    work = opened(tmp_path, [(0, len(TEXT))], output="source")
+    old = work.next()
+    assert old["action"] == "direct"
+    work.instruct("update", "Explain the finding.", scope=SCOPE, expected=1)
+    with pytest.raises(InvalidPlan):
+        work.deliver(dict(text="Old.", refs=["source"]), expected=old["through"])
+    assert work.next()["action"] == "model"
+    assert work.journal.load(replay=True)["model_count"] == 0
