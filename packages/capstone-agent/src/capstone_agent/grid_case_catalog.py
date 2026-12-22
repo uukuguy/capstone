@@ -59,6 +59,54 @@ def _timestamp(raw: object) -> str:
     return stamp.isoformat()
 
 
+def _iso_timestamp(raw: object) -> str:
+    _require(isinstance(raw, str) and 0 < len(raw) <= 64)
+    try:
+        stamp = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        raise GatewayError("gateway_connection_input_invalid") from None
+    _require(stamp.utcoffset() is not None)
+    return stamp.isoformat()
+
+
+def _project_library_topology(entry: object, *, admitted_engines: tuple[str, ...] = KNOWN_ENGINES) -> dict:
+    _require(isinstance(entry, dict))
+    case_id = entry.get("case_id")
+    grid_id = entry.get("grid_id")
+    name = entry.get("name")
+    real_pf_ready = entry.get("real_power_flow_ready", False)
+    _require(
+        isinstance(case_id, str)
+        and re.fullmatch("[0-9a-f]{64}", case_id) is not None
+        and isinstance(grid_id, str)
+        and re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", grid_id) is not None
+        and isinstance(name, str)
+        and 0 < len(name.strip()) <= 160
+        and real_pf_ready is False
+    )
+    clean_name = _safe_text(name, max_len=160, disallow_local_path=True)
+    obs_time = _iso_timestamp(entry.get("observation_time"))
+    allowed_actions = [
+        action
+        for action in ALL_ACTIONS
+        if admit_case_action(True, "topology", False, False, False, False, False, False, action)
+    ]
+    return {
+        "case_id": case_id,
+        "name": clean_name,
+        "grid": clean_name,
+        "kind": "topology",
+        "observation_time": obs_time,
+        "demo_only": False,
+        "power_flow_ready": False,
+        "real_power_flow_ready": False,
+        "engines": [],
+        "capability_tier": "topology_only",
+        "model_ref": f"grid:{grid_id}",
+        "allowed_actions": allowed_actions,
+    }
+
+
 def _capability_tier(kind: str, pf_ready: bool, real_pf_ready: bool) -> str:
     if kind == "station_equivalent":
         return "station_equivalent_experiment"
@@ -173,15 +221,21 @@ def project_case(row: object, kind: str, *, admitted_engines: tuple[str, ...] = 
             out["model_ref"] = model_ref
             projected_preview["model_ref"] = model_ref
         out["preview"] = projected_preview
-        for meta_key in ("series_code", "series_version", "analysis"):
+        for meta_key in ("series_code", "analysis"):
             raw_val = row.get(meta_key)
             if raw_val is not None:
                 out[meta_key] = _safe_text(raw_val, max_len=160, disallow_local_path=True)
+        if "series_version" in row and row["series_version"] is not None:
+            raw_ver = row["series_version"]
+            if _positive_int(raw_ver):
+                out["series_version"] = str(raw_ver)
+            else:
+                out["series_version"] = _safe_text(raw_ver, max_len=160, disallow_local_path=True)
         if "reference_case" in row and row["reference_case"] is not None:
             _require(type(row["reference_case"]) is bool)
             out["reference_case"] = row["reference_case"]
-        if "limitations" in row and row["limitations"] is not None:
-            raw_limits = row["limitations"]
+        raw_limits = row.get("limitations") if row.get("limitations") is not None else row.get("model_scope")
+        if raw_limits is not None:
             if isinstance(raw_limits, str):
                 out["limitations"] = _safe_text(raw_limits, max_len=1000, disallow_local_path=True)
             else:
@@ -297,15 +351,47 @@ async def case_page(access, args, *, admitted_engines: tuple[str, ...] = KNOWN_E
 
     async with asyncio.timeout(EXCHANGE_SECONDS):
         reply = await access.client.call(name, filtered_call, catalog)
+    if (
+        args["kind"] == "topology"
+        and ("grid" in filtered_call or "history_at" in filtered_call)
+        and (
+            not isinstance(reply, dict)
+            or reply.get("isError")
+            or not isinstance(reply.get("structuredContent"), dict)
+            or reply["structuredContent"].get("status") != "ok"
+        )
+    ):
+        filtered_call.pop("grid", None)
+        filtered_call.pop("history_at", None)
+        async with asyncio.timeout(EXCHANGE_SECONDS):
+            reply = await access.client.call(name, filtered_call, catalog)
     _require(isinstance(reply, dict))
     packet = reply.get("structuredContent")
     _require(isinstance(packet, dict))
     data = packet.get("data")
     _require(isinstance(data, dict))
+    _require(not reply.get("isError") and packet.get("status") == "ok")
+    schema = data.get("schema")
+    if schema == "national-grid-library/1" and args["kind"] == "topology":
+        mounted = data.get("mounted_provinces")
+        _require(isinstance(mounted, list))
+        all_rows = [_project_library_topology(entry, admitted_engines=admitted_engines) for entry in mounted]
+        _require(len({row["case_id"] for row in all_rows}) == len(all_rows))
+        if "grid" in call_args:
+            all_rows = [row for row in all_rows if row["grid"] == call_args["grid"]]
+        if "history_at" in call_args:
+            all_rows = [row for row in all_rows if row["observation_time"] == call_args["history_at"]]
+        start = (args["page"] - 1) * 50
+        end = start + 50
+        rows = all_rows[start:end]
+        return {
+            "cases": rows,
+            "more": end < len(all_rows),
+            "server_filtered": set(filtered_call) == set(call_args),
+            "supported_case_kinds": _supported_case_kinds(schema_props, args["kind"]),
+        }
     _require(
-        not reply.get("isError")
-        and packet.get("status") == "ok"
-        and data.get("schema") == "national-grid-products/1"
+        schema == "national-grid-products/1"
         and data.get("case_kind") == args["kind"]
         and isinstance(data.get("cases"), list)
         and len(data["cases"]) <= 50
