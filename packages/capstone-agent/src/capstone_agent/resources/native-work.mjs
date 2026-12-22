@@ -278,6 +278,14 @@ export function projectWorkTools(context,isRead,available={},reconsider=false,lo
     }
     if(tool.name!==workToolName)return tool;
     const properties={...tool.parameters.properties};
+    if(state?.openQuestions&&properties.findings){
+      // Scope this choice to the published schema for this claim. [] keeps
+      // an unrelated finding. Neither missing nor empty links resolve work.
+      const {items}=properties.findings;
+      const {answers,...rest}=items.properties;
+      properties.findings={...properties.findings,items:{...items,
+        required:[...new Set(['answers',...items.required])],properties:{answers,...rest}}};
+    }
     if(state?.measurements&&properties.deliver)properties.deliver={...properties.deliver,
       description:'Qualitative interpretation and next steps only, in the user language. The host supplies all numerical results, channel names, methods and replay times from the referenced measurements.'};
     if(locations?.size===0)delete properties.inspect;

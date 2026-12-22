@@ -2551,6 +2551,32 @@ def test_business_choice_and_delivery_use_two_model_calls_and_no_separate_plan_o
     assert [e["reader_update"]["kind"] for e in events if e["type"] == "reader_update"] == ["intent"]
 
 
+@pytest.mark.parametrize("links", [["unit", "extent"], ["unit"], [], None])
+def test_findings_offer_an_explicit_choice_for_open_questions_without_forcing_a_resolution(tmp_path, links):
+    first = with_record(select("read", {"path": "input.txt"}), {
+        "questions": [{"id": "unit", "text": "What is the unit?"},
+                      {"id": "extent", "text": "What is the scope?"}],
+        "decision": "Check the source.", "addresses": ["unit", "extent"]})
+    statement = ("The record identifies both the unit and the interval." if links and len(links) == 2 else
+                 "The record identifies the unit." if links else "The source was read.")
+    item = dict(text=statement, refs=["t1_0"])
+    if links is not None:
+        item["answers"] = links
+    final = select("agent_work", {"deliver": "Ready.", "findings": [item]}, "answer")
+    requests, _, state = run_sdk(tmp_path, config(), [first, final])
+    assert state["model_count"] == len(requests) == 2
+    fields = next(t["function"]["parameters"]["properties"] for t in requests[-1]["tools"]
+                  if t["function"]["name"] == "agent_work")
+    finding = fields["findings"]["items"]
+    assert set(finding["required"]) == {"text", "refs", "answers"}
+    assert finding["properties"]["answers"].get("minItems", 0) == 0
+    assert set(state["result"]["limits"]) == {"unit", "extent"} - set(links or [])
+    assert state["result"]["outcome"] == ("complete" if links and len(links) == 2 else "limited")
+    saved, = [n for n in state["nodes"].values() if n["kind"] == "finding"]
+    assert saved.get("targets", []) == (links or [])
+    assert state["result"]["text"] == "Ready."
+
+
 @pytest.mark.parametrize("declared", [True, False])
 def test_final_assessment_can_name_the_question_with_its_basis_but_cannot_invent_a_resolution(tmp_path, declared):
     question = {"id": "which", "text": "Which item is in the selected source?"}
@@ -2563,6 +2589,9 @@ def test_final_assessment_can_name_the_question_with_its_basis_but_cannot_invent
     requests, events, state = run_sdk(tmp_path, config(), [
         select("read", {"path": "input.txt"}, "a"), select("agent_work", final, "b")])
     assert len(requests) == 2 and set(state["result"]["references"]) == {"t1_0"}
+    fields = next(t["function"]["parameters"]["properties"] for t in requests[-1]["tools"]
+                  if t["function"]["name"] == "agent_work")
+    assert "answers" not in fields["findings"]["items"]["required"]
     assert not any(e["type"] == "reader_update" for e in events)
     finding, = [row for row in state["nodes"].values() if row["kind"] == "finding"]
     if declared:

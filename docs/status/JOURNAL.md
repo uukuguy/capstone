@@ -3007,3 +3007,5 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-22 14:51 [b76f7a201] Published executable examples and a focused gate for maintainers to reproduce delivery failures.
 - 2026-12-22 14:59 [b76f7a201] Replayed the original WAMS pair in 170 and 19 seconds. Eight corrupted copies failed. Five findings omitted question links.
 - 2026-12-22 15:00 [b76f7a201] Scoped gate passed in 573.70 seconds with temporary PostgreSQL. Verified documentation, links, working tree and graph layout.
+- 2026-12-22 15:00 [fca6d7fea] Recorded the delivery contract, offline proofs, actual runtime costs and the unresolved assessment links.
+- 2026-12-22 15:03 [fca6d7fea] Four missing-schema cases reproduced. Fifty SDK checks passed with explicit, empty, partial and omitted question links.

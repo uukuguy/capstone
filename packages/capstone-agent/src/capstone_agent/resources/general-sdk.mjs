@@ -2300,6 +2300,7 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
         const files=packet.eligible_refs.map(k=>packet.index[k]?.outline?.material).filter(item=>item?.variable);
         config.workMenu={compact:compactWork,history:config.context?.messages?.length,
           planned:packet.decision_need.planned===true,
+          openQuestions:packet.open?.some(key=>Object.hasOwn(packet.decision_need.questions??{},key))===true,
           draft:packet.inputs?.draft,
           materialCount:config.resourceReferences?.length??0,
           closedOpens:packet.inputs?.closed_opens,
