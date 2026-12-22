@@ -422,15 +422,20 @@ export function createThinToolView(admitted, residents, loadRuntimeGuide=()=>{},
   const text=value=>({type:'text',text:JSON.stringify(value)});
   return {
     project(context,deferRanges=false){
-      // Retain the exact range contract in the authorized directory. It is
-      // independently selectable when a saved result is the active input.
+      // An unambiguous input can expose its alternate paths by name in
+      // the loader itself. Keep a full directory for external discovery.
       stable=defaults;
-      if(deferRanges&&grants.has('agent_runtime_tools')&&grants.has('agent_tool_load')){
-        stable=new Set(defaults);
-        stable.delete('agent_resource_read');
-      }
       const current=new Map((context.tools??[]).filter(tool=>grants.has(tool.name))
         .map(tool=>[tool.name,tool]));
+      if(deferRanges&&current.has('agent_runtime_tools')&&current.has('agent_tool_load')){
+        stable=new Set(defaults);
+        stable.delete('agent_resource_read');
+        if(!current.has('agent_tool_search')){
+          stable.delete('agent_runtime_tools');
+          stable.delete('agent_tool_load');
+          stable.add('agent_tool_load');
+        }
+      }
       for(const name of loaded){
         const previous=contracts.get(name);
         const next=current.get(name);
@@ -446,8 +451,12 @@ export function createThinToolView(admitted, residents, loadRuntimeGuide=()=>{},
       ]};
     },
     availableForLoad(){
-      return [...listed].filter(([name,signature])=>contracts.has(name)&&!loaded.has(name)&&
-        signature===JSON.stringify(canonical(contracts.get(name).parameters))).map(([name])=>name);
+      const published=new Set([...listed].filter(([name,signature])=>contracts.has(name)&&
+        signature===JSON.stringify(canonical(contracts.get(name).parameters))).map(([name])=>name));
+      if(!stable.has('agent_runtime_tools')){
+        for(const name of ['agent_runtime_tools','agent_resource_read'])if(contracts.has(name))published.add(name);
+      }
+      return [...published].filter(name=>!stable.has(name)&&!loaded.has(name));
     },
     loader(external){
       return {
@@ -2093,7 +2102,7 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
         revision:'sdk',delivery:'text'}}];
     }),guideProjection||thin||config.workRuntime?(context=>{
       const projected=guideProjection?.project(context)??context;
-      const deferRanges=config.workMenu?.referenced===1&&config.workMenu?.materialCount===1;
+      const deferRanges=config.workMenu?.compact&&config.workMenu.referenced===1&&config.workMenu.materialCount===1;
       const active=config.thinToolView?config.thinToolView.project(projected,deferRanges):projected;
       if(!config.workRuntime)return active;
       return projectWorkTools(active,tool=>{

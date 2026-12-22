@@ -4173,8 +4173,10 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
                 responses = [select("agent_work", {"decision": "Check the most recent calculation."}, "decide"),
                              *(rejected_call(i) for i in range(3))]
             if passive == "raw":
-                responses = [select("agent_runtime_tools", {}, "catalog"),
-                             select("agent_tool_load", {"names": ["agent_resource_read"]}, "range"), DONE]
+                responses = [select("agent_tool_load", {"names": ["agent_resource_read"]}, "range"), DONE]
+            if passive == "directory":
+                responses = [select("agent_tool_load", {"names": ["agent_runtime_tools"]}, "activate"),
+                             select("agent_runtime_tools", {}, "catalog"), DONE]
         if program:
             from capability_agent.runtime.work_graph import digest
             key = digest(["program", resource["resource_id"]]) + ".json"
@@ -4237,7 +4239,19 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
                 assert state["repair"]["stage"] == "held"
             if passive == "raw":
                 assert ["agent_resource_read" in [item["function"]["name"] for item in req["tools"]]
-                        for req in sent] == [False, False, True]
+                        for req in sent] == [False, True]
+            if passive in {"directory", "raw"}:
+                tools = {item["function"]["name"]: item["function"] for item in sent[0]["tools"]}
+                assert "agent_runtime_tools" not in tools and "agent_series_analyze" in tools
+                names = tools["agent_tool_load"]["parameters"]["properties"]["names"]["items"]["enum"]
+                assert {"agent_resource_read", "agent_runtime_tools"}.issubset(names)
+                assert "agent_tool_load" not in names and "agent_series_analyze" not in names
+                assert not state["result"]["references"] and state["result"]["outcome"] == "limited"
+                assert not list((Path(cfg["resourceReferencePath"]) / "requests").iterdir())
+                if passive == "directory":
+                    assert "agent_runtime_tools" in [i["function"]["name"] for i in sent[1]["tools"]]
+                    assert len(state["result"]["limits"]) == 2
+                    assert not work_view(sent[-1])["eligible_refs"]
             return state, {}
         if lookup or amendment or protected:
             requests = list((Path(cfg["resourceReferencePath"]) / "requests").iterdir())
@@ -4365,9 +4379,30 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
     _, carried_again = execute(15, {}, body=replacement, executor=upgraded, goal=2, lookup=True)
     assert carried_again["revalidation"]["via"] == 1
     execute(16, {}, body=replacement, executor=upgraded, goal=2, passive="raw")
-    execute(17, dict(opts, last_seconds=40), body=replacement, executor=upgraded, goal=2)
-    execute(18, {}, body=replacement, executor=upgraded, goal=2, program=True)
-    invalidated, _ = execute(19, dict(opts, last_seconds=40), body=replacement, executor=upgraded, tamper=True, goal=2)
+    directory, _ = execute(17, {}, body=replacement, executor=upgraded, goal=2, passive="directory")
+    from capstone_agent.native_materials import passive_revision
+    assert passive_revision(directory, 0, upgraded, upgraded)
+    for mutation in ("error", "program", "cited", "missing_limit", "legacy", "instruction"):
+        changed = deepcopy(directory)
+        row = next(iter(changed["nodes"].values()))
+        if mutation == "error":
+            row["status"] = "error"
+        elif mutation == "program":
+            row["tool"] = "bash"
+        elif mutation == "cited":
+            changed["result"]["references"] = {"node": "catalog"}
+        elif mutation == "missing_limit":
+            changed["result"]["limits"].pop()
+        elif mutation == "legacy":
+            row["scope"]["material_policy"] = "material-receipt/2"
+        else:
+            changed["instructions"]["another"] = {}
+        assert not passive_revision(changed, 0, upgraded, upgraded)
+    _, retained = execute(18, {}, body=replacement, executor=upgraded, goal=2, lookup=True)
+    assert retained["revalidation"]["via"] == 2 and retained["result_digest"] == saved["result_digest"]
+    execute(19, dict(opts, last_seconds=40), body=replacement, executor=upgraded, goal=2)
+    execute(20, {}, body=replacement, executor=upgraded, goal=2, program=True)
+    invalidated, _ = execute(21, dict(opts, last_seconds=40), body=replacement, executor=upgraded, tamper=True, goal=2)
     assert "recheck_0" not in invalidated["scope"]
 
 

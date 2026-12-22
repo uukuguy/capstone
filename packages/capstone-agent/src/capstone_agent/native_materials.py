@@ -724,12 +724,21 @@ def passive_revision(state, depth, previous_executor, executor):
                      and len(state["instructions"]) == 1)
     nodes = state["nodes"]
     previews = uncovered_previews(nodes)
+    # Navigation can change the menu but cannot introduce a product or
+    # authorize a citation. Check the sealed scope and every affected node.
+    navigation = {k for k, r in nodes.items() if r["kind"] == "external" and r["status"] == "ok"
+                  and r.get("tool") in DISCOVERY and r.get("receipt") and r["scope"] == scope
+                  and r["revision"] == state["revision"] and scope.get("material_policy") == MATERIAL_POLICY}
+    directory = (bool(navigation) and state["result"]["outcome"] == "limited"
+                 and not state["result"]["references"] and sorted(navigation) == sorted(state["result"]["limits"])
+                 and all(k in navigation or r["kind"] == "decision" and r["status"] == "selected"
+                         and not r.get("targets") and not r.get("refs") for k, r in nodes.items()))
     stopped = ((state.get("repair") or {}).get("stage") == "held"
                and state["result"]["outcome"] == "limited" and not state["result"]["references"]
                and not state["result"]["limits"] and all(r["kind"] == "decision" and r["status"] == "selected"
                    and not r.get("targets") and not r.get("refs") for r in nodes.values()))
-    passive = not nodes or stopped or (len(previews) == 1 and state["result"]["outcome"] == "limited"
-        and all(r["kind"] == "external" and k in previews or r["kind"] == "finding"
+    passive = not nodes or stopped or directory or (len(previews) == 1 and state["result"]["outcome"] == "limited"
+        and all(k in navigation or r["kind"] == "external" and k in previews or r["kind"] == "finding"
                 and r["status"] in {"supported", "limited"} and r["refs"] == previews
                 for k, r in nodes.items()))
     return work_reference.retain(depth, settled=settled, unchanged=unchanged, passive=passive)

@@ -186,7 +186,7 @@ export function projectWorkTools(context,isRead,available={},reconsider=false,lo
     }
     if(localLoader&&tool.name==='agent_tool_load'){
       const {names,...properties}=tool.parameters.properties;
-      return {...tool,description:'Activate inactive tools listed in the current directory.',
+      return {...tool,description:'Activate one or more of the named tools.',
         parameters:{...tool.parameters,properties:{...properties,
           names:{...names,minItems:1,items:{...names.items,enum:state.loadable}}}}};
     }

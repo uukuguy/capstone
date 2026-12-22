@@ -150,6 +150,26 @@ test('thin runtime exposes only resident and explicitly loaded admitted contract
   assert.deepEqual(view.project({tools:[search,revised]}).tools,[search]);
 });
 
+test('one referenced input exposes authorized alternatives without a prerequisite directory read',async()=>{
+  const {createThinToolView}=await import('../src/capstone_agent/resources/general-sdk.mjs');
+  const names=['agent_runtime_tools','agent_tool_load','agent_resource_read','agent_series_analyze','agent_tool_search'];
+  const [directory,loader,range,analysis,search]=names.map(name=>({name,parameters:{type:'object'}}));
+  const view=createThinToolView(names,names.slice(2));
+  const tools=[directory,loader,range,analysis,{name:'ungranted'}];
+  assert.deepEqual(view.project({tools},true).tools,[analysis,loader]);
+  assert.deepEqual(view.availableForLoad(),[directory.name,range.name]);
+  await view.loader().execute('guide',{names:[directory.name]});
+  assert.deepEqual(view.project({tools},true).tools,[analysis,loader,directory]);
+  assert.deepEqual(view.availableForLoad(),[range.name]);
+  assert.deepEqual(view.project({tools:[directory,loader,analysis]},true).tools,[analysis,loader,directory]);
+  assert.deepEqual(view.availableForLoad(),[]);
+  assert.deepEqual(view.project({tools:[...tools,search]},true).tools,[directory,loader,analysis,search]);
+  assert.deepEqual(view.availableForLoad(),[]);
+  assert.deepEqual(view.project({tools}).tools,[directory,loader,range,analysis]);
+  assert.deepEqual(view.availableForLoad(),[]);
+  assert.deepEqual(view.project({tools:[directory,range,analysis]},true).tools,[directory,range,analysis]);
+});
+
 test('thin tool replacement frees native slots and rejects unadmitted residents',async()=>{
   const {createThinToolView}=await import('../src/capstone_agent/resources/general-sdk.mjs');
   const tools=['write','read','denied'].map(name=>({name}));
