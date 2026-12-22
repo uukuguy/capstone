@@ -206,16 +206,19 @@ export function projectWorkTools(context,isRead,available={},reconsider=false,lo
       const base={...tool.parameters.properties};
       const {delivery}=base;
       delete base.delivery;
+      const multiple=state?.variables?.length>1;
+      if(multiple)base.input={...base.input,enum:state.variables};
       const show=delivery&&!state?.indexed&&!state?.pending&&!state?.recheck;
       if(state?.previousScope){
         const opened=Boolean(state.opened?.size);
-        const knownClock=state.timestamped&&state.opened?.size===1&&state.opened.has(state.previousScope.resource_id);
+        const bound=state.opened?.has(state.previousScope.resource_id);
+        const knownClock=state.timestamped&&bound;
         const scope_ref={type:'string',enum:[state.previousScope.scope_ref,...(opened?['current']:[])],
           ...(opened?{description:'Use the issued reference to keep the earlier bounds on the new file, or current to use only this request on an opened file.'}:{})};
         return {...tool,description:'Calculate new measurements on the newly attached file using the previous time or frequency bounds.',
-          parameters:{...tool.parameters,properties:{scope_ref,...(state.opened?.size>1?{input:base.input}:{}),
+          parameters:{...tool.parameters,properties:{scope_ref,...(multiple?{input:base.input}:{}),
             ...(!knownClock?{time_column:base.time_column}:{}),...(show?{delivery}:{})},
-            required:show?['scope_ref','delivery']:['scope_ref']}};
+            required:['scope_ref',...(multiple&&bound?['input']:[]),...(show?['delivery']:[])]}};
       }
       delete base.scope_ref;
       if(state?.results?.length&&!state.opened?.size)base.result_ref={type:'string',enum:state.results.map(v=>v.result_ref)};
@@ -240,7 +243,7 @@ export function projectWorkTools(context,isRead,available={},reconsider=false,lo
             'Includes FFT, Welch, narrow-band, Prony, matrix pencil and offline alert replay.',
           parameters:{...tool.parameters,properties,required}};
       }
-      tool={...tool,parameters:{...tool.parameters,properties:base}};
+      tool={...tool,parameters:{...tool.parameters,properties:base,...(multiple?{required:['input']}:{})}};
     }
     if(tool.name===seriesName&&!state?.measurements){
       const {band_hz,last_seconds,columns,...properties}=tool.parameters.properties;

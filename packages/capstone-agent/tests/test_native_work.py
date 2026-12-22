@@ -4104,8 +4104,8 @@ def test_new_attachment_can_take_the_previous_window_but_never_its_results(tmp_p
         assert offer["parameters"] == {"last_seconds": 60}
         assert "result_digest" not in str(offer) and "0.75 Hz" not in str(offer)
         tools = {t["function"]["name"]: t["function"] for t in sent[0]["tools"]}
-        assert not {"agent_work", "agent_resource_open", "agent_runtime_tools"} & tools.keys()
-        assert "agent_resource_open" in tools["agent_tool_load"]["parameters"]["properties"]["names"]["items"]["enum"]
+        assert not {"agent_work", "agent_resource_open", "agent_tool_load", "agent_resource_read"} & tools.keys()
+        assert "agent_runtime_tools" in tools
         schema = next(t["function"] for t in sent[0]["tools"] if t["function"]["name"] == "agent_series_analyze")
         assert "result_ref" not in schema["parameters"]["properties"]
         assert schema["parameters"]["properties"]["scope_ref"]["enum"] == [offer["scope_ref"]]
@@ -4170,13 +4170,17 @@ def test_new_attachment_can_take_the_previous_window_but_never_its_results(tmp_p
     for number, carry in ((8, True), (9, False)):
         cfg, request, open_b, b, _ = setup(number, a)
         sent = []
+        directory = select("agent_runtime_tools", {}, "catalog")
         menu = select("agent_tool_load", dict(names=["agent_resource_open"]), "load")
         unselected = select("agent_series_analyze", dict(input="CAPSTONE_INPUT_2", **axis), "unselected")
 
         def choose_after_open():
             offer = work_view(sent[0])["inputs"]["previous_scope"]
             assert all(work_view(r)["inputs"]["previous_scope"] == offer for r in sent)
-            for step in sent[2:]:
+            loader = next(t["function"]["parameters"] for t in sent[1]["tools"]
+                          if t["function"]["name"] == "agent_tool_load")
+            assert "agent_resource_open" in loader["properties"]["names"]["items"]["enum"]
+            for step in sent[3:]:
                 options = {t["function"]["name"]: t["function"]["parameters"] for t in step["tools"]}
                 assert options["agent_resource_open"]["properties"]["resource_id"]["enum"] == ["A"]
                 entries = {item["resource_id"]: item for item in work_view(step)["inputs"]["available"]}
@@ -4192,9 +4196,9 @@ def test_new_attachment_can_take_the_previous_window_but_never_its_results(tmp_p
             params = dict(axis, scope_ref=offer["scope_ref"] if carry else "current", input="CAPSTONE_INPUT_2")
             return select("agent_series_analyze", params, "on-opened-input")
 
-        _, _, current = run_sdk(tmp_path, cfg, [menu, open_b, unselected, choose_after_open, DONE],
+        _, _, current = run_sdk(tmp_path, cfg, [directory, menu, open_b, unselected, choose_after_open, DONE],
                                 task=request, storage=storage, on_request=sent.append, on_checkpoint=save)
-        assert len(sent) == 5 and len(list((Path(cfg["resourceReferencePath"]) / "requests").iterdir())) == 1
+        assert len(sent) == 6 and len(list((Path(cfg["resourceReferencePath"]) / "requests").iterdir())) == 1
         assert "previous_scope" not in work_view(sent[-1])["inputs"]
         measurement, = [r for r in current["nodes"].values() if r.get("tool") == "agent_series_analyze"]
         assert measurement["status"] == "ok"
@@ -4279,11 +4283,11 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
             if passive == "raw":
                 cfg["resourceAttemptId"] = request.parent_attempt_id
                 fragment = staged_fragment(cfg, resource, body)
-                responses = [select("agent_tool_load", {"names": ["agent_resource_read"]}, "range"),
+                responses = [select("agent_runtime_tools", {}, "catalog"),
+                             select("agent_tool_load", {"names": ["agent_resource_read"]}, "range"),
                              fragment, *(rejected_call(i) for i in range(3))]
             if passive == "directory":
-                responses = [select("agent_tool_load", {"names": ["agent_runtime_tools"]}, "activate"),
-                             select("agent_runtime_tools", {}, "catalog"), DONE]
+                responses = [select("agent_runtime_tools", {}, "catalog"), DONE]
         if program:
             from capability_agent.runtime.work_graph import digest
             key = digest(["program", resource["resource_id"]]) + ".json"
@@ -4365,21 +4369,24 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
                 assert state["repair"]["stage"] == "held"
             if passive == "raw":
                 assert ["agent_resource_read" in [item["function"]["name"] for item in req["tools"]]
-                        for req in sent[:2]] == [False, True]
+                        for req in sent[:3]] == [False, False, True]
                 assert state["repair"]["stage"] == "held"
                 assert "previous checked answer" in answers[0] and "1.25 Hz" not in answers[0]
                 assert "Private invalid" not in answers[0] and len(state["result"]["limits"]) == 1
             if passive in {"directory", "raw"}:
                 tools = {item["function"]["name"]: item["function"] for item in sent[0]["tools"]}
-                assert "agent_runtime_tools" not in tools and "agent_series_analyze" in tools
-                names = tools["agent_tool_load"]["parameters"]["properties"]["names"]["items"]["enum"]
-                assert {"agent_resource_read", "agent_runtime_tools"}.issubset(names)
+                assert "agent_runtime_tools" in tools and "agent_series_analyze" in tools
+                assert not {"agent_resource_read", "agent_resource_open", "agent_tool_load"} & tools.keys()
+                loader = next(t["function"]["parameters"] for t in sent[1]["tools"]
+                              if t["function"]["name"] == "agent_tool_load")
+                names = loader["properties"]["names"]["items"]["enum"]
+                assert "agent_resource_read" in names and "agent_runtime_tools" not in names
                 assert "agent_tool_load" not in names and "agent_series_analyze" not in names
                 assert not state["result"]["references"] and state["result"]["outcome"] == "limited"
                 assert not list((Path(cfg["resourceReferencePath"]) / "requests").iterdir())
                 if passive == "directory":
                     assert "agent_runtime_tools" in [i["function"]["name"] for i in sent[1]["tools"]]
-                    assert len(state["result"]["limits"]) == 2
+                    assert len(state["result"]["limits"]) == 1
                     assert not work_view(sent[-1])["eligible_refs"]
             return state, {}
         if lookup or amendment or protected:

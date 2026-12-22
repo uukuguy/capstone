@@ -150,32 +150,35 @@ test('thin runtime exposes only resident and explicitly loaded admitted contract
   assert.deepEqual(view.project({tools:[search,revised]}).tools,[search]);
 });
 
-test('one referenced input exposes authorized alternatives without a prerequisite directory read',async()=>{
+test('one referenced input keeps analysis active and defers alternate reads until discovery',async()=>{
   const {createThinToolView}=await import('../src/capstone_agent/resources/general-sdk.mjs');
   const names=['agent_runtime_tools','agent_tool_load','agent_resource_read','agent_series_analyze','agent_tool_search'];
   const [directory,loader,range,analysis,search]=names.map(name=>({name,parameters:{type:'object'}}));
   const view=createThinToolView(names,names.slice(2));
   const tools=[directory,loader,range,analysis,{name:'ungranted'}];
   const hiddenSearch=createThinToolView(names,[range.name,analysis.name]);
-  assert.deepEqual(hiddenSearch.project({tools:[...tools,search]},true).tools,[analysis,loader]);
-  assert.deepEqual(hiddenSearch.availableForLoad(),[directory.name,range.name]);
+  assert.deepEqual(hiddenSearch.project({tools:[...tools,search]},true).tools,[analysis,directory,loader]);
+  assert.deepEqual(hiddenSearch.availableForLoad(),[]);
   const open={name:'agent_resource_open',parameters:{type:'object'}};
   const deferred=createThinToolView([...names,open.name],[range.name,analysis.name,open.name]);
   const expanded={tools:[...tools,open]};
-  assert.deepEqual(deferred.project(expanded,true,true).tools,[analysis,loader]);
-  assert.deepEqual(deferred.availableForLoad(),[directory.name,range.name,open.name]);
+  assert.deepEqual(deferred.project(expanded,true,true).tools,[analysis,directory,loader]);
+  assert.deepEqual(deferred.availableForLoad(),[]);
+  await deferred.tool.execute('catalog',{});
+  assert.deepEqual(deferred.availableForLoad(),[range.name,open.name]);
   await deferred.loader().execute('open-input',{names:[open.name]});
-  assert.deepEqual(deferred.project(expanded,true,true).tools,[analysis,loader,open]);
+  assert.deepEqual(deferred.project(expanded,true,true).tools,[analysis,directory,loader,open]);
   assert.deepEqual(deferred.project(expanded).tools,[directory,loader,range,analysis,open]);
-  assert.deepEqual(view.project({tools},true).tools,[analysis,loader]);
-  assert.deepEqual(view.availableForLoad(),[directory.name,range.name]);
-  await view.loader().execute('guide',{names:[directory.name]});
-  assert.deepEqual(view.project({tools},true).tools,[analysis,loader,directory]);
+  assert.deepEqual(view.project({tools},true).tools,[analysis,directory,loader]);
+  assert.deepEqual(view.availableForLoad(),[]);
+  await view.tool.execute('guide',{guide:true});
+  assert.deepEqual(view.availableForLoad(),[]);
+  await view.tool.execute('list',{});
   assert.deepEqual(view.availableForLoad(),[range.name]);
-  assert.deepEqual(view.project({tools:[directory,loader,analysis]},true).tools,[analysis,loader,directory]);
+  assert.deepEqual(view.project({tools:[directory,loader,analysis]},true).tools,[analysis,directory,loader]);
   assert.deepEqual(view.availableForLoad(),[]);
   assert.deepEqual(view.project({tools:[...tools,search]},true).tools,[directory,loader,analysis,search]);
-  assert.deepEqual(view.availableForLoad(),[]);
+  assert.deepEqual(view.availableForLoad(),[range.name]);
   assert.deepEqual(view.project({tools}).tools,[directory,loader,range,analysis]);
   assert.deepEqual(view.availableForLoad(),[]);
   assert.deepEqual(view.project({tools:[directory,range,analysis]},true).tools,[directory,range,analysis]);
@@ -467,4 +470,24 @@ test('closed opens disappear from both the active and deferred choices without m
   const staged=menu([],['A','B']);
   for(const name of [opener,reader,loader])assert.equal(staged[name],undefined);
   assert.deepEqual(menu([])[opener].resource_id.enum,['A','B']);
+});
+
+test('multiple opened inputs require a choice among the issued variables',async()=>{
+  const {projectWorkTools,workToolName,seriesName}=await import('../src/capstone_agent/resources/native-work.mjs');
+  const target='CAPSTONE_INPUT_2',variables=['CAPSTONE_INPUT_1',target];
+  const tools=[{name:workToolName},{name:seriesName,parameters:{properties:{
+    input:{type:'string'},scope_ref:{type:'string'},time_column:{type:'integer'},delivery:{type:'string'},
+  }}}];
+  const base={compact:true,materialCount:2,opened:new Set(['A','B']),variables,timestamped:true,indexed:true};
+  const menu=state=>projectWorkTools({tools},()=>false,{},false,null,{},state)
+    .tools.find(t=>t.name===seriesName).parameters;
+  const offered=menu({...base,previousScope:{scope_ref:'issued',resource_id:'B',variable:target}});
+  assert.deepEqual(offered.properties.input.enum,variables);
+  assert.deepEqual(offered.properties.scope_ref.enum,['issued','current']);
+  assert.deepEqual(offered.required,['scope_ref','input']);
+  assert.equal(offered.properties.time_column,undefined);
+  assert.deepEqual(menu(base).properties.input.enum,variables);
+  assert.deepEqual(menu(base).required,['input']);
+  assert.ok(menu({...base,timestamped:false}).properties.time_column);
+  assert.deepEqual(tools[1].parameters.properties.input,{type:'string'});
 });

@@ -422,8 +422,8 @@ export function createThinToolView(admitted, residents, loadRuntimeGuide=()=>{},
   const text=value=>({type:'text',text:JSON.stringify(value)});
   return {
     project(context,deferRanges=false,deferOpen=false){
-      // An unambiguous input can expose its alternate paths by name in
-      // the loader itself. Keep a full directory for external discovery.
+      // With a bound input, present the operations on that input first.
+      // Other reads remain discoverable in the ordinary tool directory.
       stable=defaults;
       const current=new Map((context.tools??[]).filter(tool=>grants.has(tool.name))
         .map(tool=>[tool.name,tool]));
@@ -434,6 +434,7 @@ export function createThinToolView(admitted, residents, loadRuntimeGuide=()=>{},
           if(deferOpen)stable.delete('agent_resource_open');
           stable.delete('agent_runtime_tools');
           stable.delete('agent_tool_load');
+          stable.add('agent_runtime_tools');
           stable.add('agent_tool_load');
         }
       }
@@ -454,11 +455,6 @@ export function createThinToolView(admitted, residents, loadRuntimeGuide=()=>{},
     availableForLoad(){
       const published=new Set([...listed].filter(([name,signature])=>contracts.has(name)&&
         signature===JSON.stringify(canonical(contracts.get(name).parameters))).map(([name])=>name));
-      if(!stable.has('agent_runtime_tools')){
-        for(const name of ['agent_runtime_tools','agent_resource_read','agent_resource_open']){
-          if(contracts.has(name)&&(name!=='agent_resource_open'||defaults.has(name)))published.add(name);
-        }
-      }
       return [...published].filter(name=>!stable.has(name)&&!loaded.has(name));
     },
     loader(external){
@@ -2295,6 +2291,7 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
         config.workOptions=available;
         config.workReconsider=reconsider;
         config.workExecutions=executions;
+        const files=packet.eligible_refs.map(k=>packet.index[k]?.outline?.material).filter(item=>item?.variable);
         config.workMenu={compact:compactWork,history:config.context?.messages?.length,
           planned:packet.decision_need.planned===true,
           draft:packet.inputs?.draft,
@@ -2305,10 +2302,9 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
           referenced:packet.inputs?.referenced?.length??0,
           hasBasis:Boolean(packet.eligible_refs.length||packet.diagnostic_refs.length||Object.keys(packet.findings).length),
           measurements:packet.eligible_refs.some(k=>packet.index[k]?.outline?.calculation),
-          timestamped:packet.eligible_refs.some(k=>packet.index[k]?.outline?.material?.clock)
-            && !packet.eligible_refs.some(k=>packet.index[k]?.outline?.material?.variable&&!packet.index[k].outline.material.clock),
-          opened:new Set(packet.eligible_refs.map(k=>packet.index[k]?.outline?.material)
-            .filter(file=>file?.variable).map(file=>file.id)),
+          timestamped:files.length>0&&files.every(file=>file.clock),
+          opened:new Set(files.map(file=>file.id)),
+          variables:[...new Set(files.map(file=>file.variable))],
           catalogFailure:packet.decision_need.failed?.some(k=>packet.index[k]?.tool==='agent_tool_search'),
           historyAvailable:Object.values(packet.objects).some(row=>row.previous_through),
           recheck:packet.prior_scope,pending:packet.decision_need.pending?.length,
