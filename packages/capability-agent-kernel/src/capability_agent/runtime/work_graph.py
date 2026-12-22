@@ -153,6 +153,12 @@ def _invalidate(nodes, invalid, edited):
     for row in nodes.values():
         if row.get("same_view_as") in invalid:
             row.pop("same_view_as")
+        if row.get("resolves"):
+            kept = [k for k in row["resolves"] if k not in invalid]
+            if kept:
+                row["resolves"] = kept
+            else:
+                row.pop("resolves", None)
 
 
 def carry_forward(nodes, scope, carry, grants, *, reset=False):
@@ -193,7 +199,8 @@ def _read(item, nodes, grants, scope):
                                "scope", "when", "purpose", "targets", "follow", "repeat", "from_request"},
             "Unexpected action field")
     tool, args, bindings = item.get("tool"), item.get("arguments", {}), item.get("bind", {})
-    require(isinstance(tool, str) and tool in grants, f"Read not granted for {item['id']}. Check the active read catalog.")
+    require(isinstance(tool, str) and tool in grants,
+            f"Tool not in declarative read plan for {item['id']}. If this tool is active, call it directly instead of placing it in agent_work changes.")
     grant = grants[tool]
     require(isinstance(args, dict) and isinstance(bindings, dict) and len(bindings) <= 16
             and not args.keys() & bindings.keys() and len(encode(args)) <= 65536, "Invalid arguments")
@@ -243,7 +250,7 @@ def _read(item, nodes, grants, scope):
 
 
 def _judgment(item, nodes, scope):
-    require(not item.keys() - {"id", "version", "kind", "text", "status", "depends", "refs", "scope", "diagnostics", "targets", "quote"}
+    require(not item.keys() - {"id", "version", "kind", "text", "status", "depends", "refs", "scope", "diagnostics", "targets", "quote", "resolves"}
             and ("quote" not in item or item.get("kind") == "question"),
             "Unexpected judgment field")
     kind, status = item.get("kind"), item.get("status")
@@ -252,7 +259,10 @@ def _judgment(item, nodes, scope):
     basis = refs(item.get("refs", []), nodes)
     diagnostics = refs(item.get("diagnostics", []), nodes)
     targets = refs(item.get("targets", []), nodes, 8)
+    resolves = refs(item.get("resolves", []), nodes)
     require("targets" not in item or kind in {"decision", "finding"}, "Only judgments can address a question")
+    require(not resolves or (kind == "finding" and status == "supported"),
+            "Only a supported finding can resolve prior limitations")
     require(not diagnostics or kind == "decision" or kind == "finding" and status == "limited",
             "Use failed attempts only to explain a change of plan or a limitation")
     if kind == "finding" or status in {"resolved", "matched", "supported", "refuted"}:
@@ -261,6 +271,7 @@ def _judgment(item, nodes, scope):
                 **({"quote": text(item["quote"])} if "quote" in item else {}),
                 **({"diagnostics": diagnostics} if diagnostics else {}),
                 **({"targets": targets} if targets else {}),
+                **({"resolves": resolves} if resolves else {}),
                 depends=list(dict.fromkeys([*refs(item.get("depends", []), nodes), *targets])),
                 scope={k: scope[k] for k in refs(item.get("scope", []), scope)})
 
@@ -306,6 +317,31 @@ def _check_edges(nodes, row, grants):
         require(parent["kind"] == "read" and grant and parent["contract"] == grant.version
                 and grant.outputs.get(output) == grants[row["tool"]].inputs[target]
                 and row["when"].get(key, "ok") == "ok", "Incompatible input or source")
+    if row.get("resolves"):
+        require(row["kind"] == "finding" and row["status"] == "supported",
+                "Only a supported finding can resolve prior limitations")
+        require(row["refs"], "A finding needs an observation")
+        for r in row["refs"]:
+            source = nodes[nodes[r].get("source_node", r)]
+            require(source["status"] == "ok"
+                    and nodes[r].get("receipt", {}).get("outline", {}).get("relation") != "capability",
+                    "Only complete verified observations can resolve prior limitations")
+        for key in row["resolves"]:
+            target = nodes[key]
+            require(key not in row["refs"] and target["status"] not in RETIRED,
+                    "Invalid resolved limitation")
+            if target["kind"] == "finding":
+                require(target["status"] == "limited", "Only a limited finding can be resolved")
+                require(bool(set(row["refs"]) - set(target["refs"])),
+                        "Resolving a limited finding requires new verified evidence")
+            else:
+                require(target["kind"] in {"read", "external"}
+                        and target["status"] in {"partial", "gap", "conflict", "blocked"},
+                        "Only a non-unknown observation limitation can be resolved")
+                target_ref = target.get("receipt", {}).get("ref")
+                require(all(nodes[r].get("source_node") != key for r in row["refs"])
+                        and any(nodes[r]["receipt"]["ref"] != target_ref for r in row["refs"]),
+                        "Resolving a limitation requires independent verified evidence")
 
 
 def _control(row, item):
@@ -583,7 +619,7 @@ def view(nodes, *, focus, recent, working=(), deferred=(), observation_chars=480
             if row.get("same_view_as") and key not in focus:
                 index[key].update(ref=receipt["ref"], expand_with_focus=key)
                 continue
-            if "outline" not in receipt and row["text"] != row["tool"]:
+            if row["text"] != row["tool"]:
                 index[key]["purpose"] = row["text"][:160]
             retained = key in working and len(receipt["summary"]) <= remaining
             if key not in selected and not retained:
@@ -597,6 +633,9 @@ def view(nodes, *, focus, recent, working=(), deferred=(), observation_chars=480
                 else:
                     observations[key] = dict(details, expand_with_focus=key, ref=row["receipt"]["ref"])
         else:
+            index[key]["tool"] = row["tool"]
+            if row["text"] != row["tool"]:
+                index[key]["purpose"] = row["text"][:160]
             if "reason" in row:
                 details["reason"] = row["reason"]
             if "receipt" in row:

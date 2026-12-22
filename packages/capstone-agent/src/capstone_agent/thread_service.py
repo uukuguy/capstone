@@ -2002,7 +2002,8 @@ class InMemoryThreadService(NativeExecutionOwner):
                 self._check_thread(before)
             rows = [] if before is not None or archived != self._archived else [
                 thread_descriptor(self._snapshot, created_at=self._created_at, archived=self._archived,
-                                  updated_at=self._events[-1].occurred_at if self._events else None),
+                                  updated_at=self._events[-1].occurred_at if self._events else None,
+                                  gateway_binding=self.read_thread_gateway(self._snapshot.thread_id)),
             ]
             return thread_list_page(rows, limit)
 
@@ -2015,6 +2016,7 @@ class InMemoryThreadService(NativeExecutionOwner):
                 raise ThreadExecutionError("thread has active work")
             self._archived = archived
             return thread_descriptor(self._snapshot, created_at=self._created_at, archived=archived,
+                                     gateway_binding=self.read_thread_gateway(thread_id),
                                      updated_at=self._events[-1].occurred_at if self._events else None)
 
     def is_archived(self, thread_id: str) -> bool:
@@ -4630,6 +4632,15 @@ class PostgresThreadService(NativeExecutionOwner):
                     raise ThreadNotFound(before)
             rows = connection.execute(
                 """SELECT t.thread_id, model_id, implementation_family, created_at, archived, last_event_seq, minimum_protocol_version, session_title, session_type,
+                   COALESCE(t.gateway_binding, (
+                     SELECT jsonb_build_object(
+                       'locked', true,
+                       'connection_id', a.submission_snapshot #> '{_native_execution,capability,data_gateway,connection_id}',
+                       'instance_id', a.submission_snapshot #> '{_native_execution,capability,data_gateway,identity,instance_id}',
+                       'identity', a.submission_snapshot #> '{_native_execution,capability,data_gateway,identity}')
+                     FROM capstone_thread_attempts a WHERE a.thread_id=t.thread_id
+                     ORDER BY a.created_at,a.attempt_id LIMIT 1
+                   )) AS gateway_binding,
                    CASE WHEN last_event_seq = 0 THEN created_at ELSE e.occurred_at END AS updated_at,
                    (session_title->>'source' = 'user' OR
                     (e.event_type = 'session_title_changed' AND e.payload->>'naming_method' = 'completed_topic_source'
@@ -4644,6 +4655,7 @@ class PostgresThreadService(NativeExecutionOwner):
                  None if cursor is None else cursor["thread_id"], limit + 1),
             ).fetchall()
         from .session_title_backfill import ensure_session_title
+        from .thread_management import gateway_summary
         for row in rows[:limit]:
             if row["title_current"]:
                 continue
@@ -4655,9 +4667,18 @@ class PostgresThreadService(NativeExecutionOwner):
                     event = next((event for event in page.events if event.event_seq == saved.last_event_seq), None)
                     row['updated_at'] = None if event is None else event.occurred_at
                 row['last_event_seq'] = saved.last_event_seq
-        descriptors = [{**{key: value for key, value in row.items() if key != 'title_current' and (key != 'minimum_protocol_version' or value == 2)},
-                        "created_at": row["created_at"].isoformat(),
-                        "updated_at": _timestamp(row['updated_at']) if row['updated_at'] is not None else None} for row in rows]
+        descriptors = []
+        for row in rows:
+            gw = gateway_summary(row.get('gateway_binding'))
+            desc = {
+                **{key: value for key, value in row.items()
+                   if key not in ('title_current', 'gateway_binding') and (key != 'minimum_protocol_version' or value == 2)},
+                "created_at": row["created_at"].isoformat(),
+                "updated_at": _timestamp(row['updated_at']) if row['updated_at'] is not None else None,
+            }
+            if gw is not None:
+                desc["gateway_summary"] = gw
+            descriptors.append(desc)
         return thread_list_page(descriptors, limit)
 
     def set_archived(self, thread_id: str, archived: bool) -> dict[str, Any]:
@@ -4673,9 +4694,11 @@ class PostgresThreadService(NativeExecutionOwner):
             if snapshot.current_attempt is not None or _application_case_active(snapshot):
                 raise ThreadExecutionError("thread has active work")
             connection.execute("UPDATE capstone_threads SET archived = %s WHERE thread_id = %s", (archived, thread_id))
+            binding = self._thread_gateway_row(connection, row)
             latest = connection.execute('SELECT occurred_at FROM capstone_thread_events WHERE thread_id = %s AND event_seq = %s',
                                         (thread_id, snapshot.last_event_seq)).fetchone()
         return thread_descriptor(snapshot, created_at=row["created_at"].isoformat(), archived=archived,
+                                 gateway_binding=binding,
                                  updated_at=_timestamp(latest['occurred_at']) if latest else None)
 
     def delete_thread(self, thread_id: str) -> None:

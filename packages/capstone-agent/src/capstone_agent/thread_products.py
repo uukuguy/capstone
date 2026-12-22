@@ -225,7 +225,7 @@ def _event_entries(service, snapshot, event, connection=None, presentation_cache
         if item['thread_id'] != snapshot.thread_id or item['scope'] != 'task':
             raise ValueError('delivery product ownership changed')
         source = {key: item.get(key) for key in ('artifact_id', 'revision', 'trigger_attempt_id', 'producer_attempt_id',
-                  'supporting_process_refs', 'source_artifact')}
+                  'supporting_process_refs', 'source_artifact', 'generator', 'edit_summary', 'derived_from')}
         source['request_id'] = item['request']['request_id']
         source['file_name'] = item['file_name']
         source['media_type'] = item['media_type']
@@ -234,11 +234,20 @@ def _event_entries(service, snapshot, event, connection=None, presentation_cache
             size=item['byte_size'], media=item['media_type'], status=item['generation_status'], revision=item['revision'],
             work_id=item['work_id'], attempt_id=item['trigger_attempt_id'], producer=item.get('producer_attempt_id'),
             download=f'/api/v1/threads/{snapshot.thread_id}/deliveries/{item["artifact_id"]}/revisions/{item["revision"]}/content')
+        deps = []
         adopted = item.get('source_artifact')
         if adopted and not metadata_only:
             candidates = _artifact_events(service, snapshot.thread_id, adopted, connection)
             if candidates:
-                entry['dependencies'] = [_event_entries(service, snapshot, candidates[0], connection)[0]['ref']]
+                deps.append(_event_entries(service, snapshot, candidates[0], connection)[0]['ref'])
+        derived_from = item.get('derived_from')
+        if isinstance(derived_from, dict):
+            try:
+                deps.append(checked_ref(derived_from))
+            except ValueError:
+                pass
+        if deps:
+            entry['dependencies'] = deps
         return _target_entries(snapshot, [entry])
     failure = event.payload.get('error_code')
     failure = failure if isinstance(failure, str) and re.fullmatch('[a-z][a-z0-9_]{0,127}', failure) else None
@@ -782,6 +791,250 @@ def register_product_routes(app, *, service, objects, executor_provider, authori
             raise HTTPException(422, {'code': str(error) or 'invalid_bundle_request'}) from None
         except OSError:
             raise HTTPException(410, {'code': 'bundle_content_unavailable'}) from None
+
+    @app.post('/api/v1/threads/{thread_id}/products/convert')
+    async def convert_product_endpoint(thread_id: str, request: Request):
+        authorize(request)
+        try:
+            body = await request.body()
+            require_capacity('control_document_bytes', len(body), phase='product.convert.request')
+            if len(body) > limits.control_document_bytes:
+                raise ValueError('convert_request_too_large')
+            payload = json.loads(body)
+            from starlette.concurrency import run_in_threadpool
+            result = await run_in_threadpool(
+                convert_product_request, service, objects, thread_id, payload, executor=executor_provider()
+            )
+            if result['saved']:
+                return {
+                    'schema': 'capstone-product-converted/1',
+                    'product': result['product'],
+                    'file_name': result['file_name'],
+                    'media_type': result['media_type'],
+                    'byte_size': result['byte_size'],
+                }
+            return Response(
+                result['content'],
+                media_type=result['media_type'],
+                headers={
+                    'Content-Disposition': _content_disposition_attachment(result['file_name']),
+                    'Cache-Control': 'private, no-store',
+                    'X-Content-Type-Options': 'nosniff',
+                },
+            )
+        except ThreadNotFound:
+            raise HTTPException(404, 'thread not found') from None
+        except CapacityExceeded:
+            raise
+        except (ValueError, TypeError, KeyError, ThreadProtocolError) as error:
+            raise HTTPException(422, {'code': str(error) or 'invalid_convert_request'}) from None
+        except OSError:
+            raise HTTPException(410, {'code': 'product_content_unavailable'}) from None
+
+    @app.post('/api/v1/threads/{thread_id}/products/pptx-outline')
+    async def pptx_outline_endpoint(thread_id: str, request: Request):
+        authorize(request)
+        try:
+            body = await request.body()
+            require_capacity('control_document_bytes', len(body), phase='product.pptx_outline.request')
+            if len(body) > limits.control_document_bytes:
+                raise ValueError('pptx_outline_request_too_large')
+            payload = json.loads(body)
+            from starlette.concurrency import run_in_threadpool
+            return await run_in_threadpool(
+                pptx_outline_request, service, objects, thread_id, payload, executor=executor_provider()
+            )
+        except ThreadNotFound:
+            raise HTTPException(404, 'thread not found') from None
+        except CapacityExceeded:
+            raise
+        except (ValueError, TypeError, KeyError, ThreadProtocolError) as error:
+            raise HTTPException(422, {'code': str(error) or 'invalid_pptx_outline_request'}) from None
+        except OSError:
+            raise HTTPException(410, {'code': 'product_content_unavailable'}) from None
+
+    @app.post('/api/v1/threads/{thread_id}/products/edit')
+    async def edit_product_endpoint(thread_id: str, request: Request):
+        authorize(request)
+        try:
+            body = await request.body()
+            max_edit_body = max(limits.delivery_file_bytes + 65536, limits.control_document_bytes)
+            require_capacity('delivery_file_bytes', len(body), phase='product.edit.request')
+            if len(body) > max_edit_body:
+                raise ValueError('edit_request_too_large')
+            payload = json.loads(body)
+            from starlette.concurrency import run_in_threadpool
+            return await run_in_threadpool(
+                edit_product_request, service, objects, thread_id, payload, executor=executor_provider()
+            )
+        except ThreadNotFound:
+            raise HTTPException(404, 'thread not found') from None
+        except CapacityExceeded:
+            raise
+        except (ValueError, TypeError, KeyError, ThreadProtocolError) as error:
+            raise HTTPException(422, {'code': str(error) or 'invalid_edit_request'}) from None
+        except OSError:
+            raise HTTPException(410, {'code': 'product_content_unavailable'}) from None
+
+
+def _content_disposition_attachment(file_name: str) -> str:
+    from urllib.parse import quote
+    ascii_fallback = re.sub(r'[^A-Za-z0-9._-]+', '_', file_name).strip('._') or 'download'
+    encoded = quote(file_name, safe='')
+    return f'attachment; filename="{ascii_fallback}"; filename*=UTF-8\'\'{encoded}'
+
+
+def _entry_file_name(entry: dict) -> str:
+    source = entry.get('source') if isinstance(entry.get('source'), dict) else {}
+    return str(source.get('file_name') or entry.get('title') or entry['ref']['product_id'])
+
+
+def convert_product_request(service, objects, thread_id: str, payload: dict, *, executor=None) -> dict:
+    from .product_converter import convert_product_bytes
+    from .thread_deliveries import publish_derived_delivery
+
+    if not isinstance(payload, dict) or 'ref' not in payload or 'target_format' not in payload:
+        raise ValueError('invalid_convert_request')
+    ref = checked_ref(payload['ref'])
+    if ref['origin'] not in {'native_file', 'task_delivery'}:
+        raise ValueError('file_product_required')
+    target_format = str(payload.get('target_format') or '').strip().lower()
+    save_as_product = bool(payload.get('save_as_product', False))
+    template = payload.get('template')
+    if template is not None and not isinstance(template, str):
+        raise ValueError('invalid_template')
+
+    meta = resolve_product(service, objects, thread_id, ref, metadata_only=True)
+    entry = meta['entry']
+    raw_bytes = resolve_product(service, objects, thread_id, ref, executor=executor, binary=True)
+    source_file_name = _entry_file_name(entry)
+    converted = convert_product_bytes(
+        raw_bytes,
+        file_name=source_file_name,
+        target_format=target_format,
+        media_type=entry.get('media_type'),
+        title=entry.get('title'),
+        template=template,
+    )
+    if not save_as_product:
+        return {
+            'saved': False,
+            'content': converted.content,
+            'file_name': converted.file_name,
+            'media_type': converted.media_type,
+            'byte_size': len(converted.content),
+        }
+    _, event = publish_derived_delivery(
+        service,
+        objects,
+        thread_id,
+        source_entry=entry,
+        file_name=converted.file_name,
+        media_type=converted.media_type,
+        content=converted.content,
+        generator='deterministic-format-convert/1',
+        title=converted.file_name,
+        edit_summary=f'由 {source_file_name} 转换为 .{converted.target_format}',
+        keep_series=False,
+    )
+    snapshot = _snapshot(service, thread_id)
+    new_entry = _event_entries(service, snapshot, event)[0]
+    return {
+        'saved': True,
+        'product': new_entry,
+        'file_name': converted.file_name,
+        'media_type': converted.media_type,
+        'byte_size': len(converted.content),
+    }
+
+
+def pptx_outline_request(service, objects, thread_id: str, payload: dict, *, executor=None) -> dict:
+    from .product_converter import detect_source_format, extract_pptx_outline
+
+    if not isinstance(payload, dict) or 'ref' not in payload:
+        raise ValueError('invalid_pptx_outline_request')
+    ref = checked_ref(payload['ref'])
+    if ref['origin'] not in {'native_file', 'task_delivery'}:
+        raise ValueError('file_product_required')
+    meta = resolve_product(service, objects, thread_id, ref, metadata_only=True)
+    entry = meta['entry']
+    source_file_name = _entry_file_name(entry)
+    if detect_source_format(source_file_name, entry.get('media_type')) != 'pptx':
+        raise ValueError('pptx_product_required')
+    raw_bytes = resolve_product(service, objects, thread_id, ref, executor=executor, binary=True)
+    outline = extract_pptx_outline(raw_bytes)
+    return {
+        'schema': 'capstone-pptx-outline/1',
+        'file_name': source_file_name,
+        **outline,
+    }
+
+
+def edit_product_request(service, objects, thread_id: str, payload: dict, *, executor=None) -> dict:
+    from .product_converter import MEDIA_TYPES, apply_pptx_patch, detect_source_format
+    from .thread_deliveries import publish_derived_delivery
+
+    if not isinstance(payload, dict) or 'ref' not in payload:
+        raise ValueError('invalid_edit_request')
+    ref = checked_ref(payload['ref'])
+    if ref['origin'] not in {'native_file', 'task_delivery'}:
+        raise ValueError('file_product_required')
+    meta = resolve_product(service, objects, thread_id, ref, metadata_only=True)
+    entry = meta['entry']
+    source_file_name = _entry_file_name(entry)
+    source_fmt = detect_source_format(source_file_name, entry.get('media_type'))
+    edit_summary = payload.get('edit_summary')
+    if edit_summary is not None and not isinstance(edit_summary, str):
+        raise ValueError('invalid_edit_summary')
+    title = payload.get('title')
+    if title is not None and not isinstance(title, str):
+        raise ValueError('invalid_title')
+
+    if 'pptx_patch' in payload and payload['pptx_patch'] is not None:
+        if source_fmt != 'pptx':
+            raise ValueError('pptx_product_required')
+        if not isinstance(payload['pptx_patch'], dict):
+            raise ValueError('invalid_pptx_patch')
+        raw_bytes = resolve_product(service, objects, thread_id, ref, executor=executor, binary=True)
+        patched_bytes = apply_pptx_patch(raw_bytes, payload['pptx_patch'])
+        new_content = patched_bytes
+        media_type = MEDIA_TYPES['pptx']
+    elif 'content_text' in payload and isinstance(payload['content_text'], str):
+        text_formats = {'md', 'html', 'csv', 'tsv', 'json'}
+        lower_name = source_file_name.lower()
+        is_plain_text = lower_name.endswith('.txt') or (entry.get('media_type') or '').startswith('text/')
+        if source_fmt not in text_formats and not is_plain_text:
+            raise ValueError('unsupported_text_edit_format')
+        content_text = payload['content_text']
+        if source_fmt == 'json':
+            try:
+                json.loads(content_text)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f'invalid_json_syntax: {exc.msg}') from None
+        new_content = content_text.encode('utf-8')
+        media_type = entry.get('media_type') or MEDIA_TYPES.get(source_fmt or '', 'text/plain; charset=utf-8')
+    else:
+        raise ValueError('missing_edit_content')
+
+    _, event = publish_derived_delivery(
+        service,
+        objects,
+        thread_id,
+        source_entry=entry,
+        file_name=source_file_name,
+        media_type=media_type,
+        content=new_content,
+        generator='user-inline-edit/1',
+        title=(title or entry.get('title') or source_file_name),
+        edit_summary=edit_summary or '用户轻量就地编辑',
+        keep_series=True,
+    )
+    snapshot = _snapshot(service, thread_id)
+    new_entry = _event_entries(service, snapshot, event)[0]
+    return {
+        'schema': 'capstone-product-edited/1',
+        'product': new_entry,
+    }
 
 
 def resolve_row_request(service, objects, thread_id, value, *, page=False):

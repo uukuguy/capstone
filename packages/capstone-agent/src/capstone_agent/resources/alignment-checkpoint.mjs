@@ -2,7 +2,8 @@
 // Prior knowledge is a hint. It is never Authority evidence.
 import {createHash} from 'node:crypto';
 
-export const alignmentToolNames=Object.freeze(['agent_workspace_memory','agent_align_checkpoint']);
+export const workspaceMemoryToolName='agent_workspace_memory';
+export const alignmentToolNames=Object.freeze([workspaceMemoryToolName,'agent_align_checkpoint']);
 const discoveryTools=new Set(['agent_tool_search','agent_tool_load','agent_runtime_tools','agent_workspace_memory']);
 const IDENTIFIER=/^[a-z0-9_-]{1,32}$/;
 const CONTROL=/[\u0000-\u001f\u007f-\u009f]/;
@@ -91,6 +92,14 @@ const nodeView=node=>({id:node.id,kind:node.kind,label:node.label,
   ...(node.description?{description:String(node.description).slice(0,160)}:{}),confirmed:!node.candidate});
 const cardView=card=>({card_id:card.card_id,intent_summary:card.intent_summary,decisions:card.decisions,
   anchors:card.anchors,hit_count:card.hit_count??0});
+const recipeView=recipe=>({id:recipe.id,kind:'recipe',title:recipe.title,tool:recipe.tool,
+  entity_anchors:recipe.entity_anchors??[],metric_bindings:recipe.metric_bindings??[],
+  parameter_template:recipe.parameter_template??{},hit_count:recipe.hit_count??1,
+  pinned:Boolean(recipe.pinned),status:recipe.status??'active',
+  ...(recipe.user_note?{user_note:recipe.user_note}:{})});
+const quirkView=quirk=>({id:quirk.id,kind:'quirk',quirk_type:quirk.quirk_type,target:quirk.target,
+  title:quirk.title,summary:quirk.summary,tool:quirk.tool,status:quirk.status??'active',
+  ...(quirk.user_note?{user_note:quirk.user_note}:{})});
 function bounded(base,matches){
   const build=list=>({...base,matches:list,...(list.length<matches.length?{truncated:true}:{})});
   const kept=[...matches];
@@ -99,15 +108,15 @@ function bounded(base,matches){
 }
 
 function memoryTool(config){
-  const snapshot=config.alignment.snapshot??{nodes:[],edges:[],cards:[]};
+  const snapshot=config.gatewayKnowledge?.snapshot??config.alignment?.snapshot??{nodes:[],edges:[],cards:[],recipes:[],quirks:[]};
   const base={advisory_prior_knowledge:true,authority_evidence:false,
-    note:'Workspace hints only. Verify current values through the gateway.'};
+    note:'Workspace instance hints only (recipes, quirks, cards, map). Verify current values through the gateway.'};
   return {name:'agent_workspace_memory',label:'Look up workspace memory',
-    description:'Look up what this workspace already learned about objects, metrics, relations and confirmed alignment cards. Local and instant. Results are hints, not evidence.',
+    description:'Look up what this workspace already learned for this gateway instance: verified query recipes, data quirks/pitfalls, objects, metrics, relations and confirmed alignment cards. Local and instant. Results are advisory hints, not evidence.',
     parameters:{type:'object',additionalProperties:false,required:['operation'],properties:{
       operation:{type:'string',enum:['search','neighbors']},
       query:{type:'string',minLength:1,maxLength:120},
-      kind:{type:'string',enum:['object','metric','object_type','card','all']},
+      kind:{type:'string',enum:['object','metric','object_type','card','recipe','quirk','all']},
       node_id:{type:'string',minLength:1,maxLength:256},
       limit:{type:'integer',minimum:1,maximum:20}}},
     async execute(_callId,args){
@@ -117,9 +126,9 @@ function memoryTool(config){
       if(!Number.isInteger(limit)||limit<1||limit>20)return reply({code:'memory_arguments_invalid'},true);
       if(args.operation==='neighbors'){
         if(typeof args.node_id!=='string'||!args.node_id)return reply({code:'memory_arguments_invalid',message:'node_id is required'},true);
-        const byId=new Map(snapshot.nodes.map(node=>[node.id,node]));
+        const byId=new Map((snapshot.nodes??[]).map(node=>[node.id,node]));
         const related=[];
-        for(const edge of snapshot.edges){
+        for(const edge of snapshot.edges??[]){
           const other=edge.source===args.node_id?edge.target:edge.target===args.node_id?edge.source:undefined;
           if(other&&byId.has(other))related.push({relation:edge.relation??edge.kind,...nodeView(byId.get(other))});
         }
@@ -128,15 +137,27 @@ function memoryTool(config){
       if(args.operation!=='search'||typeof args.query!=='string'||!args.query.trim())
         return reply({code:'memory_arguments_invalid',message:'query is required for search'},true);
       const query=tokens(args.query),kind=args.kind??'all',found=[];
-      if(kind!=='card')for(const node of snapshot.nodes){
+      if(!['card','recipe','quirk'].includes(kind))for(const node of snapshot.nodes??[]){
         if(kind!=='all'&&node.kind!==kind)continue;
         const score=3*overlap(query,node.label)+overlap(query,[node.type_label,node.unit,node.description,...(Array.isArray(node.identity)?node.identity:[])].join(' '));
         if(score)found.push([score*(node.candidate?1:1.5),nodeView(node)]);
       }
-      if(kind==='card'||kind==='all')for(const card of snapshot.cards){
-        const text=[card.intent_summary,...card.decisions.flatMap(item=>[item.title,...item.choice_labels]),...card.anchors.flatMap(item=>[item.label,item.value])].join(' ');
+      if(kind==='card'||kind==='all')for(const card of snapshot.cards??[]){
+        const text=[card.intent_summary,...(card.decisions??[]).flatMap(item=>[item.title,...(item.choice_labels??[])]),...(card.anchors??[]).flatMap(item=>[item.label,item.value])].join(' ');
         const score=overlap(query,text);
         if(score)found.push([score,{kind:'card',...cardView(card)}]);
+      }
+      if(kind==='recipe'||kind==='all')for(const recipe of snapshot.recipes??[]){
+        const text=[recipe.title,recipe.tool,recipe.user_note??'',
+          ...(recipe.entity_anchors??[]).flatMap(a=>[a.label,a.object_id]),
+          ...(recipe.metric_bindings??[]).flatMap(m=>[m.label,m.measurement_id])].join(' ');
+        const score=overlap(query,text);
+        if(score)found.push([score*(recipe.pinned?2:1.5)*(recipe.status==='needs_revalidation'?0.6:1),recipeView(recipe)]);
+      }
+      if(kind==='quirk'||kind==='all')for(const quirk of snapshot.quirks??[]){
+        const text=[quirk.title,quirk.summary,quirk.target,quirk.tool,quirk.user_note??''].join(' ');
+        const score=overlap(query,text);
+        if(score)found.push([score*(quirk.pinned?1.5:1.1),quirkView(quirk)]);
       }
       found.sort((a,b)=>b[0]-a[0]);
       return reply(bounded({...base,operation:'search',query:args.query},found.slice(0,limit).map(item=>item[1])));
@@ -185,6 +206,17 @@ export function alignmentFor(config){
     const state={committed:undefined};
     value={tools:[memoryTool(config),checkpointTool(config,state)],delivery:()=>state.committed};
     registry.set(config.alignment,value);
+  }
+  return value;
+}
+const memoryRegistry=new WeakMap();
+/** Read-only workspace instance memory for standard (non-aligned) tasks bound to a gateway. */
+export function workspaceMemoryFor(config){
+  if(!config?.gatewayKnowledge||config?.alignment)return undefined;
+  let value=memoryRegistry.get(config.gatewayKnowledge);
+  if(!value){
+    value={tools:[memoryTool(config)]};
+    memoryRegistry.set(config.gatewayKnowledge,value);
   }
   return value;
 }

@@ -65,16 +65,21 @@ export function parseInputCommand(text: string): { kind: 'skills' | 'context'; r
   if (match[1] === 'skills' || match[1] === 'context') return { kind: match[1], rest: match[2] || '' }
   return { kind: 'unknown', name: match[1], rest: match[2] || '' }
 }
+export function effectiveWorkMode(draft: InputDraft, alignmentEnabled: boolean): 'aligned' | 'standard' {
+  if (!alignmentEnabled || draft.mode !== 'capstone' || Boolean(draft.skill)) return 'standard'
+  return draft.work_mode === 'standard' ? 'standard' : 'aligned'
+}
 export function buildInputSubmission(text: string, draft: InputDraft, alignmentEnabled = true): InputSubmission {
   if(draft.excluded_session_skills!==undefined&&!validSkillExclusions(draft.excluded_session_skills))throw new Error('本轮技能排除无效。')
   if(draft.llm_profile_id!==undefined&&!validLlmProfileId(draft.llm_profile_id))throw new Error('LLM 选择无效。')
   assertCapacity(text.length,'input_text_chars')
   if (draft.material_refs !== undefined && !validMaterialRefs(draft.material_refs)) throw new Error('所选资料无效。')
   if (draft.skill && !skillCompatible(draft.skill, draft.mode)) throw new Error('所选技能与当前模式不兼容，请重新选择。')
+  const resolvedWorkMode = effectiveWorkMode(draft, alignmentEnabled)
   return { input: draft.skill ? { kind: 'skill_invocation', text, skill_id: draft.skill.id, skill_version: draft.skill.version } : { kind: 'text', text },
     ...(draft.excluded_session_skills?.length?{excluded_session_skills:[...draft.excluded_session_skills]}:{}),
     ...(draft.llm_profile_id===undefined?{}:{llm_profile_id:draft.llm_profile_id}),
-    ...(alignmentEnabled && draft.work_mode==='aligned'?{work_mode:'aligned' as const}:{}),
+    ...(resolvedWorkMode === 'aligned' ? { work_mode: 'aligned' as const } : {}),
     ...(draft.skill ? { resource_profile: { profile_id: draft.skill.role, revision: draft.skill.revision } } : {}), context_selection: draft.context,
     ...(draft.material_refs === undefined ? {} : {material_refs: [...draft.material_refs]}),
     ...(draft.context_product_refs===undefined?{}:{context_product_refs:parseContextProductRefs(draft.context_product_refs)}) }

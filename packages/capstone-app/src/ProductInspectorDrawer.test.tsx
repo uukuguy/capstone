@@ -56,9 +56,9 @@ it('switches between 版本与采用, 来源与依据, and 局部引用 tabs', a
       onOpenSource={vi.fn()}
     />
   )
-  expect(await screen.findByRole('region', { name: '成果对照与采用' })).toBeTruthy()
+  expect(await screen.findByRole('region', { name: '制品对照与采用' })).toBeTruthy()
   fireEvent.click(screen.getByRole('tab', { name: /来源与依据/ }))
-  expect(screen.getByText(/本产物没有上游依赖/)).toBeTruthy()
+  expect(screen.getByText(/本制品没有上游依赖/)).toBeTruthy()
   fireEvent.click(screen.getByRole('tab', { name: /局部引用/ }))
-  expect(screen.getByText(/段落|整份成果/)).toBeTruthy()
+  expect(screen.getByText(/段落|整份制品/)).toBeTruthy()
 })

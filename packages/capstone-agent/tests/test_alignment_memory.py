@@ -91,8 +91,34 @@ def test_card_candidate_validation():
 def test_prior_request_validation():
     good = {'schema': 'capstone-alignment-prior-request/1', 'workspace': 'ws', 'binding': BINDING, 'query': '问题'}
     assert checked_prior_request(good)['query'] == '问题'
+    scoped = {**good, 'catalog_revision': 'rev_a', 'source_instance': 'national-a'}
+    assert checked_prior_request(scoped)['source_instance'] == 'national-a'
+    for invalid in ({'source_instance': 42}, {'source_instance': 'x' * 129}, {'extra': 'x'}):
+        with pytest.raises(ValueError):
+            checked_prior_request({**scoped, **invalid})
     with pytest.raises(ValueError):
         checked_prior_request({**good, 'schema': 'x'})
+
+
+def test_no_active_source_match_cannot_recall_other_nodes():
+    old = {'id': '1', 'kind': 'object_type', 'identity': ['old', '01'], 'label': '电网'}
+    prior = recall_prior([old], [], [], '电网', source_instance='new')
+    assert prior['snapshot']['nodes'] == []
+    assert prior['prior_hits']['counts']['atlas'] == 0
+
+
+def test_prior_matches_source_scoped_object_ids_and_preserves_source_parameter():
+    obj = {'id': '1', 'kind': 'object', 'identity': ['live', '01', '001'], 'label': '东部电网'}
+    recipe = {'id': 'r', 'title': 'read', 'tool': 'demo', 'parameter_template': {
+        'limit': 5, 'page': 1, 'wait': 2, 'mode': 'x', 'object_ids': ['001'],
+        'metric_id': '101', 'data_source_id': 'source-A'}}
+    recalled = recall_prior([obj], [], [], '东部电网出力', recipes=[recipe], source_instance='live')
+    assert recalled['prior_hits']['counts']['recipes'] == 1
+    assert 'data_source_id=source-A' in recalled['prior_text']
+    hit = recalled['prior_hits']['experience'][0]
+    assert hit['title'] == '量测取数配方' and '数据源 source-A' in hit['detail']
+    other = recall_prior([obj], [], [], '东部电网出力', recipes=[recipe], source_instance='other')
+    assert other['prior_hits']['counts']['recipes'] == 0
 
 
 def test_card_store_save_list_delete_touch_evict_and_isolate(tmp_path):

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import sys
 from collections.abc import Sequence
@@ -40,7 +41,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"gridctl: invalid request: {exc}", file=sys.stderr)
         return 2
 
-    _write_response(dispatch(request, args.workspace))
+    with contextlib.redirect_stdout(sys.stderr):
+        response = dispatch(request, args.workspace)
+    _write_response(response)
     return 0
 
 

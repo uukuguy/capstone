@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 
 from .application_capacity import limits, require_capacity, CapacityExceeded
 from .data_gateway_mcp import GatewayError, TASK_STOP_ERRORS, encode, fingerprint
+from .data_gateway_mcp import declared_object_tables, measurement_source_error
 from capability_agent.runtime.execution_queue import ExecutionQueue
 
 
@@ -362,7 +363,8 @@ class DataGatewayAccess:
                  **({'request_id': self.contract_request_id} if self.contract_request_id else {})} if error else
                 {'available': True, 'catalog': catalog, 'identity': identity})
 
-    def bind(self, task_id, attempt_id, allowed_tools, *, diagnostics=None, catalog=None, registered_dispatch=None, map_observer=None):
+    def bind(self, task_id, attempt_id, allowed_tools, *, diagnostics=None, catalog=None,
+             registered_dispatch=None, map_observer=None, dossier_observer=None):
         from .gateway_diagnostics import checked_diagnostics
         context = checked_diagnostics(diagnostics)
         with self._lock:
@@ -377,7 +379,8 @@ class DataGatewayAccess:
                 raise GatewayError('gateway_task_already_bound')
             self._tasks[task_id] = {'attempt_id': attempt_id, 'catalog': deepcopy(catalog), 'allowed_tools': frozenset(allowed_tools),
                                     'started': set(), 'issued': {}, 'diagnostics': context, 'diagnostic_calls': [],
-                                    'registered_dispatch': registered_dispatch, 'map_observer': map_observer}
+                                    'registered_dispatch': registered_dispatch, 'map_observer': map_observer,
+                                    'dossier_observer': dossier_observer}
 
     def admits_tool(self, task_id, name):
         with self._lock:
@@ -648,7 +651,7 @@ class DataGatewayAccess:
                 or not (data.get('complete') is False or data.get('has_more') is True
                         or data.get('state') in ('running', 'queued'))):
             return None
-        pointers = ['/data/' + key for key in ('next_action', 'next') if data.get(key) is not None]
+        pointers = ['/data/' + key for key in ('next_action', 'next') if isinstance(data.get(key), dict)]
         provenance = source.get('provenance') or {}
         if not isinstance(provenance, dict):
             return None
@@ -837,6 +840,10 @@ class DataGatewayAccess:
                 try:
                     exact = record.get('exact_tools', {}).get(name, catalog['tools'][name])
                     validate(exact['inputSchema'], item['arguments'])
+                    problem = measurement_source_error(item['arguments'], record.get('object_tables', ()))
+                    if problem:
+                        errors.append({'index': index, 'code': 'gateway_arguments_invalid',
+                                       'validation_errors': [problem]})
                 except ValidationError as error:
                     errors.append({'index': index, 'code': 'gateway_arguments_invalid',
                                    'validation_errors': argument_validation_details(error)})
@@ -934,6 +941,9 @@ class DataGatewayAccess:
                 raise GatewayError('gateway_call_already_started')
             if record.get('failure'):
                 raise GatewayError(record['failure'])
+            problem = measurement_source_error(document['arguments'], record.get('object_tables', ()))
+            if problem:
+                raise GatewayError('gateway_arguments_invalid', validation_errors=[problem])
             operation_key = fingerprint({'name': name, 'arguments': document['arguments']})
             if operation_key in record.get('blocked_requests', {}):
                 raise GatewayError('gateway_operation_retry_blocked', record['blocked_requests'][operation_key])
@@ -1146,6 +1156,9 @@ class DataGatewayAccess:
                         provenance.get('request_id') if isinstance(provenance, dict) else None)
                     break
             if successful and isinstance(data, dict) and data.get('state') != 'failed':
+                tables = record.setdefault('object_tables', set())
+                if len(tables) < 4096:
+                    tables.update(declared_object_tables(content))
                 # Only explicit operation references at the result's data root
                 # grant access. Business rows and nested objects never do.
                 from .data_gateway_views import view_references
@@ -1185,6 +1198,13 @@ class DataGatewayAccess:
                 await asyncio.to_thread(record['map_observer'], content, observation)
             except (sqlite3.Error, OSError):
                 logging.getLogger(__name__).exception('Could not update the gateway discovery map')
+        if record.get('dossier_observer') is not None and isinstance(content, dict):
+            import logging
+            import sqlite3
+            try:
+                await asyncio.to_thread(record['dossier_observer'], content, observation, call_trace)
+            except (sqlite3.Error, OSError, ValueError, TypeError):
+                logging.getLogger(__name__).exception('Could not update the gateway instance dossier')
         return response
 
     def response_loss(self, task_id, call_id, name):

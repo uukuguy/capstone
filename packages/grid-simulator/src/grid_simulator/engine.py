@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import io
 import random
 from threading import RLock
 
@@ -67,4 +69,5 @@ class Pandapower340Engine:
         return f"network:ieee39:{fingerprint(self.serialize(net))}"
 
     def run_ac(self, net, options: dict | None = None) -> None:
-        pp.runpp(net, **(options or self.ac_options))
+        with contextlib.redirect_stdout(io.StringIO()):
+            pp.runpp(net, **(options or self.ac_options))

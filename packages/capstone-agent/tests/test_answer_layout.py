@@ -155,6 +155,7 @@ def test_formal_delivery_repair_and_public_boundary():
     for source in (raw, '<capstone-answer>' + raw, '```json\n' + raw + '\n```'):
         body = public_answer(source, answer_format='formal-and-core/1', recover_unique=True)
         view = resolve_answer_layout(body)
+        assert view is not None
         assert 'missing_view_schema' in view.repairs
         assert '选取第一列。' in view.formal_markdown
         assert not view.view.get('report', {}).get('worthy')
@@ -163,9 +164,10 @@ def test_formal_delivery_repair_and_public_boundary():
                     json.dumps(dict(obj, schema='capstone-answer-view/2')),
                     json.dumps({'answer': raw, 'summary': 'ok'})):
         assert reader_bundle(invalid) is None
-    assert reader_bundle('{"x": 12}').answer == '{"x": 12}'
-    assert reader_bundle('{"answer":"完成","summary":"结果"}').answer == "完成"
-    assert reader_bundle("普通正文").answer == "普通正文"
+    for raw, answer in [('{"x": 12}', '{"x": 12}'), ('{"answer":"完成","summary":"结果"}', '完成'),
+                        ("普通正文", "普通正文")]:
+        bundle = reader_bundle(raw)
+        assert bundle and bundle.answer == answer
 
 
 def test_one_delivery_boundary_for_new_plain_and_legacy_formal_replies():

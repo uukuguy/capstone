@@ -2429,6 +2429,159 @@ def test_fresh_receipt_can_retire_an_old_lead_only_by_its_verified_origin(tmp_pa
     assert cold.journal.load(replay=True)["nodes"]["other"]["targets"] == []
 
 
+def test_capability_observations_wake_with_capability_reason_and_mix_uses_synthesis(tmp_path):
+    w = start(tmp_path)
+    w.decide(w.claim()["request"], {}, external=[
+        dict(id="load", request="cap-req", tool="agent_tool_load", fingerprint="cap-fp")])
+    w.observe("cap-req", status="ok", summary="loaded", ref="cap-req",
+              outline={"relation": "capability", "selection_excerpt": "{}"})
+    assert w.next() == {"action": "model", "reason": "capability"}
+    reopened = open_work(tmp_path)
+    assert reopened.next() == {"action": "model", "reason": "capability"}
+    claim = reopened.claim()
+    assert claim["view"]["reason"] == "capability"
+    assert reopened.journal.load(replay=True)["claim"]["reason"] == "capability"
+
+    reopened.decide(claim["request"], {}, external=[
+        dict(id="load_err", request="cap-err", tool="agent_tool_load", fingerprint="cap-err-fp")])
+    w_err = open_work(tmp_path)
+    w_err.observe("cap-err", status="error", summary="load failed", ref="cap-err",
+                  outline={"relation": "capability"})
+    assert w_err.next() == {"action": "model", "reason": "exception"}
+    w_err.decide(w_err.claim()["request"], {"changes": [read("r1")]}, external=[
+        dict(id="load2", request="cap2", tool="agent_tool_load", fingerprint="cap2-fp")])
+    observe(w_err, w_err.dispatch(2)[0])
+    w_err.observe("cap2", status="ok", summary="loaded", ref="cap2",
+                  outline={"relation": "capability"})
+    assert w_err.next() == {"action": "model", "reason": "synthesis"}
+
+
+def test_answered_question_clears_superseded_limited_finding_and_question_scoped_gap(tmp_path):
+    w = start(tmp_path)
+    select(w, question("q1"), question("q2"), read("r1", targets=["q1"]), read("r_both", targets=["q1", "q2"]))
+    calls = {c["id"]: c for c in w.dispatch(2)}
+    observe(w, calls["r1"], status="gap", summary="missing")
+    observe(w, calls["r_both"], status="gap", summary="missing both")
+    c1 = w.claim()
+    w.decide(c1["request"], {"changes": [
+        dict(id="f1", kind="finding", version=0, status="limited", text="Missing q1", refs=["r1"], targets=["q1"]),
+        dict(id="f_both", kind="finding", version=0, status="limited", text="Missing both",
+             refs=["r_both"], targets=["q1", "q2"]),
+        read("r2", targets=["q1"])]})
+    observe(w, w.dispatch()[0], status="ok", summary="complete q1")
+    c2 = w.claim()
+    assert {"r1", "f1", "r_both", "f_both", "q1", "q2"} <= set(c2["view"]["decision_need"]["coverage_limits"])
+    w.decide(c2["request"], {"changes": [
+        dict(id="f2", kind="finding", version=0, status="supported", text="Answered q1", refs=["r2"], targets=["q1"]),
+        read("r3", targets=["q2"])]})
+    observe(w, w.dispatch()[0], status="ok", summary="complete q2")
+    c3 = w.claim()
+    need3 = c3["view"]["decision_need"]
+    assert need3["questions"]["q1"]["status"] == "answered"
+    assert "r1" not in need3["coverage_limits"] and "f1" not in need3["coverage_limits"]
+    assert "r1" not in need3["counterevidence"]
+    assert {"r_both", "f_both", "q2"} <= set(need3["coverage_limits"])
+    assert "r_both" in need3["counterevidence"]
+    w.decide(c3["request"], {"changes": [
+        dict(id="f3", kind="finding", version=0, status="supported", text="Answered q2", refs=["r3"], targets=["q2"])]})
+    c4 = open_work(tmp_path).claim()
+    assert c4["view"]["decision_need"]["coverage_limits"] == []
+    assert c4["view"]["decision_need"]["counterevidence"] == []
+    w.decide(c4["request"], {"answer": {"text": "Both answered.", "outcome": "complete", "refs": ["r2", "r3"]}})
+    assert w.journal.load(replay=True)["status"] == "done"
+
+
+def test_explicit_resolves_clears_untargeted_limits_and_withdraw_restores_them(tmp_path):
+    from capability_agent.runtime.work_graph import withdraw_observations
+
+    allow_bad = True
+    bad_grant = Grant("v1", (), lambda args: allow_bad or args.get("q") != "bad")
+    access = replace(ACCESS, grants={**GRANTS, "blocked_tool": bad_grant})
+    w = open_work(tmp_path, access)
+    w.instruct("task", "Verify records", scope={}, expected=0)
+    select(w, read("gap_obs"), read("part_obs"), read("conf_obs"),
+           dict(id="blk_read", tool="blocked_tool", arguments={"q": "bad"}, version=0))
+    allow_bad = False
+    for call in w.dispatch(4):
+        status = {"gap_obs": "gap", "part_obs": "partial", "conf_obs": "conflict"}[call["id"]]
+        observe(w, call, status=status, summary=status)
+    c1 = w.claim()
+    assert {"gap_obs", "part_obs", "conf_obs", "blk_read"} <= set(c1["view"]["decision_need"]["coverage_limits"])
+    w.decide(c1["request"], {"changes": [
+        dict(id="old_lim", kind="finding", version=0, status="limited", text="Gap", refs=["gap_obs"]),
+        read("fresh_ok")]})
+    observe(w, w.dispatch()[0], status="ok", summary="complete data")
+    c2 = open_work(tmp_path, access).claim()
+    assert "old_lim" in c2["view"]["decision_need"]["coverage_limits"]
+    resolved_finding = dict(
+        id="resolved_all", kind="finding", version=0, status="supported",
+        text="Independent verified source covers all gaps.",
+        refs=["fresh_ok"], resolves=["gap_obs", "part_obs", "conf_obs", "blk_read", "old_lim"],
+    )
+    w.decide(c2["request"], {"changes": [resolved_finding]})
+    c3 = open_work(tmp_path, access).claim()
+    assert c3["view"]["findings"]["resolved_all"]["resolves"] == [
+        "gap_obs", "part_obs", "conf_obs", "blk_read", "old_lim"]
+    assert c3["view"]["decision_need"]["coverage_limits"] == []
+    assert c3["view"]["decision_need"]["counterevidence"] == []
+
+    # If the supporting new ok observation is withdrawn, the resolving finding invalidates
+    # and the original limitations immediately reappear in delivery_limits.
+    from capability_agent.runtime.work_runtime import delivery_limits
+    withdrawn = withdraw_observations(w.journal.load()["nodes"], ["fresh_ok"])
+    assert {"gap_obs", "part_obs", "conf_obs", "blk_read", "old_lim"} <= set(delivery_limits(withdrawn))
+
+    w.decide(c3["request"], {"answer": {"text": "Resolved.", "outcome": "complete", "refs": ["fresh_ok"]}})
+    assert w.journal.load(replay=True)["result"]["limits"] == []
+
+
+def test_resolves_validation_and_correction_pruning(tmp_path):
+    w = start(tmp_path)
+    select(w, read("part_obs", "count"), read("ok_shared"), read("ok_new"))
+    calls = {c["id"]: c for c in w.dispatch(3)}
+    observe(w, calls["part_obs"], status="partial", summary="partial")
+    observe(w, calls["ok_shared"], status="ok", summary="shared")
+    observe(w, calls["ok_new"], status="ok", summary="new")
+    w.decide(w.claim()["request"], {"changes": [
+        dict(id="lim_finding", kind="finding", version=0, status="limited",
+             text="Partial only", refs=["ok_shared", "part_obs"]),
+        read("part_field")], "focus": []}, external=[
+        dict(id="unk_ext", request="unk-req", tool="lookup", fingerprint="unk-fp"),
+        dict(id="cap_load", request="cap-req", tool="agent_tool_load", fingerprint="cap-fp")])
+    w.observe(w.dispatch(4)[0]["request"], status="ok", summary="field", ref="field-ref",
+              region=dict(source="part_obs", ref="ref-" + calls["part_obs"]["request"], digest="f"))
+    w.observe("unk-req", status="unknown", summary="unknown", ref="unk-req")
+    w.observe("cap-req", status="ok", summary="loaded", ref="cap-req", outline={"relation": "capability"})
+    c = w.claim()
+
+    invalid_cases = [
+        dict(id="bad1", kind="finding", version=0, status="supported", text="Bad",
+             refs=["ok_new"], resolves=["unk_ext"]),
+        dict(id="bad2", kind="finding", version=0, status="supported", text="Bad",
+             refs=["cap_load"], resolves=["part_obs"]),
+        dict(id="bad3", kind="finding", version=0, status="supported", text="Bad",
+             refs=["part_field"], resolves=["part_obs"]),
+        dict(id="bad4", kind="finding", version=0, status="supported", text="Bad",
+             refs=["ok_shared"], resolves=["lim_finding"]),
+        dict(id="bad5", kind="finding", version=0, status="limited", text="Bad",
+             refs=["ok_new"], resolves=["part_obs"]),
+    ]
+    for bad in invalid_cases:
+        with pytest.raises(InvalidPlan):
+            w.decide(c["request"], {"changes": [bad]})
+
+    w.decide(c["request"], {"changes": [
+        dict(id="done_finding", kind="finding", version=0, status="supported",
+             text="Resolved", refs=["ok_new"], resolves=["lim_finding", "part_obs"])]})
+    # Carry done_finding forward while lim_finding and part_obs are invalidated by scope change:
+    # dangling IDs in resolves are pruned cleanly.
+    w.instruct("second", "Next day", scope={"day": "D2"}, expected=1, carry=["done_finding"])
+    after = open_work(tmp_path).claim()["view"]
+    assert "done_finding" in after["findings"]
+    assert "resolves" not in after["findings"]["done_finding"]
+    assert open_work(tmp_path).journal.load(replay=True)["nodes"]["done_finding"].get("resolves") is None
+
+
 def _check_invalid_actions(work, changes):
     from copy import deepcopy
     from capability_agent.runtime.work_journal import CONTROL, SCHEMA, reduce_event

@@ -10,7 +10,7 @@ export default function WorkspaceProducts({ views, selectedId, onSelect, actions
   const id=useId()
   return <>
     <header className="workspace-artifactbar">
-      <div role="tablist" aria-label="成果视图" className="workspace-product-tabs">
+      <div role="tablist" aria-label="制品视图" className="workspace-product-tabs">
         {views.map(view=><button key={view.id} id={`${id}-workspace-tab-${view.id}`} type="button" role="tab" aria-selected={view.id===selected?.id}
           aria-controls={`${id}-workspace-view-${view.id}`} tabIndex={view.id===selected?.id ? 0 : -1}
           onClick={()=>onSelect?.(view.id)} onKeyDown={event=>{

@@ -15,7 +15,7 @@ import { parseProcessProducts } from './processProducts'
 import {parseInstructionTakeover,type WorkCommand} from './threadWorkProtocol'
 import {parseNativeArtifact,parseNativeArtifacts,type NativeArtifact} from './nativeArtifacts'
 import {recordAnswerArrival} from './answerRenderTiming'
-import {compareRowIds,parseProductIndex,parseProductRef,parseProductResolution,parseProductMetadata,parseContextProductRefs,type ProductQuery,type ProductRef} from './threadProducts'
+import {compareRowIds,parseProductEntry,parseProductIndex,parseProductRef,parseProductResolution,parseProductMetadata,parseContextProductRefs,type PptxOutline,type ProductConvertOptions,type ProductConvertResult,type ProductEditPayload,type ProductEntry,type ProductQuery,type ProductRef} from './threadProducts'
 import {object,parseSeries,parseComparison,type SeriesCommand} from './productSeries'
 import {parseBlockJob,parseBlockPage} from './productBlocks'
 import {transferResource,parseStoredResources} from './resourceUploads'
@@ -30,6 +30,128 @@ import {parseControlGoal,parseControlGoals,type ControlCommand,type ControlGoalC
 import {parseMission,type MissionCreate} from './missions'
 import {parseControlEvents} from './controlEvents'
 import {isAccountAuthMode} from './threadAccess'
+
+export type GatewayKnowledgeCounts = {
+  objects: number
+  metrics: number
+  object_types: number
+  edges: number
+  recipes: number
+  quirks: number
+  cards: number
+}
+
+export type GatewayKnowledgeSummary = {
+  schema: 'capstone-gateway-knowledge-summary/1'
+  connection_id: string
+  instance_id: string
+  counts: GatewayKnowledgeCounts
+}
+
+export type GatewayDossierRecipe = {
+  id: string
+  kind: 'recipe'
+  title: string
+  tool: string
+  entity_anchors: Array<{ object_type: string; object_id: string; label: string }>
+  metric_bindings: Array<{ measurement_id: string; label: string; unit?: string; source_table?: string; matched_by?: string; catalog_table_mismatch?: boolean }>
+  parameter_template: Record<string, unknown>
+  sample_grain?: number | string
+  catalog_revision?: string
+  schema_fingerprint?: string
+  hit_count: number
+  pinned?: boolean
+  user_note?: string
+  status: 'active' | 'needs_revalidation'
+  revision_mismatch?: boolean
+  last_verified_at?: string
+  source_receipt_digests?: string[]
+  last_thread_id?: string
+}
+
+export type GatewayDossierQuirk = {
+  id: string
+  kind: 'quirk'
+  quirk_type: string
+  target: string
+  title: string
+  summary: string
+  tool?: string
+  details?: Record<string, unknown>
+  catalog_revision?: string
+  observed_count: number
+  pinned?: boolean
+  user_note?: string
+  status: 'active' | 'needs_revalidation'
+  revision_mismatch?: boolean
+  last_observed_at?: string
+}
+
+export type GatewayAtlasDomain = {
+  object_type: string
+  label: string
+  source_table: string
+  description: string
+  objects_count: number
+  metrics_count: number
+  recipes_count: number
+  relations: Array<{ relation: string; target_type: string; target_label: string; field: string }>
+}
+
+export type GatewayAtlasOverview = {
+  directory_available?: boolean
+  workspace_only_count?: number
+  workspace_only_types?: GatewayAtlasDomain[]
+  total_object_types: number
+  explored_object_types: number
+  total_type_relations: number
+  object_types: GatewayAtlasDomain[]
+}
+
+export type GatewayInstanceProfile = {
+  schema: 'gateway-instance-profile/1'
+  instance_id?: string
+  instance_name?: string
+  active_source?: string
+  provider_id?: string
+  source_instance?: string
+  data_environment?: string
+  catalog_revision?: string
+  schema_fingerprint?: string
+  data_source_summary?: string
+  time_coverage?: {
+    earliest?: string
+    latest?: string
+    default_timezone?: string
+    window_semantics?: string
+    common_sample_seconds?: number[]
+  }
+  unit_conventions?: Array<{ domain: string; default_unit: string; note?: string }>
+  entity_domains?: Array<{
+    object_type: string
+    label: string
+    source_table?: string
+    approx_count?: number
+    primary_capabilities?: string[]
+  }>
+  verified_view_summary?: {
+    total_views?: number
+    coverage_by_entity?: Array<{ entity_type: string; count?: number; capabilities?: string[] }>
+  }
+}
+
+export type GatewayInstanceDossierResponse = {
+  schema: 'capstone-gateway-dossier/1'
+  connection_id: string
+  instance_id: string
+  catalog_revision: string
+  summary: GatewayKnowledgeCounts
+  atlas?: GatewayAtlasOverview
+  instance_profile?: GatewayInstanceProfile | null
+  recipes: GatewayDossierRecipe[]
+  quirks: GatewayDossierQuirk[]
+  cards: AlignmentCard[]
+}
 
 export type WorkspaceVisibility = 'private' | 'shared'
 export type WorkspaceMemberRole = 'owner' | 'editor' | 'viewer'
@@ -243,6 +365,38 @@ export class HttpThreadTransport implements ThreadTransport {
   }
   gatewayMapPage(thread:string, after:number, signal:AbortSignal) {
     return this.request(`${this.resourcePath}/${encodeURIComponent(thread)}/gateway-map?after=${after}`,{signal},4*1024*1024,'event_page_bytes')
+  }
+  workspaceGatewayMapPage(connectionId:string, instanceId:string, after:number, signal:AbortSignal) {
+    const query = new URLSearchParams({connection_id:connectionId, instance_id:instanceId, after:String(after)})
+    return this.request(`/api/v1/gateway-knowledge/map?${query}`,{signal},4*1024*1024,'event_page_bytes',false)
+  }
+  gatewayKnowledgeSummary(connectionId:string, instanceId:string, signal?:AbortSignal):Promise<GatewayKnowledgeSummary> {
+    const query = new URLSearchParams({connection_id:connectionId, instance_id:instanceId})
+    return this.request(`/api/v1/gateway-knowledge/summary?${query}`,{signal},undefined,undefined,false) as Promise<GatewayKnowledgeSummary>
+  }
+  gatewayKnowledgeDossier(connectionId:string, instanceId:string, catalogRevision?:string, signal?:AbortSignal):Promise<GatewayInstanceDossierResponse> {
+    const query = new URLSearchParams({connection_id:connectionId, instance_id:instanceId})
+    if (catalogRevision) query.set('catalog_revision', catalogRevision)
+    return this.request(`/api/v1/gateway-knowledge/dossier?${query}`,{signal},undefined,undefined,false) as Promise<GatewayInstanceDossierResponse>
+  }
+  patchGatewayDossierItem(kind:'recipe'|'quirk', itemId:string, connectionId:string, instanceId:string, patch:{pinned?:boolean;user_note?:string|null;status?:'active'|'needs_revalidation'}):Promise<{item:GatewayDossierRecipe|GatewayDossierQuirk}> {
+    const query = new URLSearchParams({connection_id:connectionId, instance_id:instanceId})
+    return this.request(`/api/v1/gateway-knowledge/dossier/${encodeURIComponent(kind)}/${encodeURIComponent(itemId)}?${query}`,{
+      method:'PATCH', headers:{'Content-Type':'application/json'}, body:JSON.stringify(patch),
+    },undefined,undefined,false) as Promise<{item:GatewayDossierRecipe|GatewayDossierQuirk}>
+  }
+  deleteGatewayDossierItem(kind:'recipe'|'quirk', itemId:string, connectionId:string, instanceId:string):Promise<{deleted:string}> {
+    const query = new URLSearchParams({connection_id:connectionId, instance_id:instanceId})
+    return this.request(`/api/v1/gateway-knowledge/dossier/${encodeURIComponent(kind)}/${encodeURIComponent(itemId)}?${query}`,{method:'DELETE'},undefined,undefined,false) as Promise<{deleted:string}>
+  }
+  deleteWorkspaceAlignmentCard(cardId:string, connectionId:string, instanceId:string):Promise<{deleted:string}> {
+    const query = new URLSearchParams({connection_id:connectionId, instance_id:instanceId})
+    return this.request(`/api/v1/gateway-knowledge/alignment-cards/${encodeURIComponent(cardId)}?${query}`,{method:'DELETE'},undefined,undefined,false) as Promise<{deleted:string}>
+  }
+  exportRecipeSliceViewProposal(itemId:string, connectionId:string, instanceId:string, catalogRevision?:string):Promise<Record<string,unknown>> {
+    const query = new URLSearchParams({connection_id:connectionId, instance_id:instanceId})
+    if (catalogRevision) query.set('catalog_revision', catalogRevision)
+    return this.request(`/api/v1/gateway-knowledge/dossier/recipe/${encodeURIComponent(itemId)}/proposal?${query}`,{method:'POST'},undefined,undefined,false) as Promise<Record<string,unknown>>
   }
   listAlignmentCards(thread:string, signal?:AbortSignal):Promise<{cards:AlignmentCard[]}>{
     return this.request(`${this.resourcePath}/${encodeURIComponent(thread)}/alignment-cards`,{signal}) as Promise<{cards:AlignmentCard[]}>
@@ -839,6 +993,94 @@ export class HttpThreadTransport implements ThreadTransport {
       blob: await response.blob(),
       fileName: match?.[1] || 'capstone-products.zip',
     }
+  }
+
+  async convertProduct(
+    threadId: string,
+    ref: ProductRef,
+    targetFormat: string,
+    options: ProductConvertOptions = {},
+    signal?: AbortSignal,
+  ): Promise<ProductConvertResult> {
+    const path = `${this.resourcePath}/${encodeURIComponent(threadId)}/products/convert`
+    const response = await this.fetcher(this.base + path, {
+      signal,
+      method: 'POST',
+      credentials: this.requestCredentials,
+      cache: 'no-store',
+      headers: {
+        ...this.workspaceHeaders,
+        ...this.csrfHeaders,
+        ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}),
+        [THREAD_VERSION_HEADER]: this.protocolVersion,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        ref,
+        target_format: targetFormat,
+        save_as_product: Boolean(options.saveAsProduct),
+        ...(options.template ? { template: options.template } : {}),
+      }),
+    })
+    await this.checkWorkspace(response)
+    await checkResponseVersion(response, this.protocolVersion)
+    if (!response.ok) {
+      const text = await response.text()
+      let body: unknown
+      try { body = JSON.parse(text) as unknown } catch { body = undefined }
+      throw responseError(response.status, body, this.accountMode)
+    }
+    if (options.saveAsProduct) {
+      const data = await response.json() as { product: unknown; file_name: string; media_type: string; byte_size: number }
+      return {
+        saved: true,
+        product: parseProductEntry(data.product, threadId),
+        fileName: data.file_name,
+        mediaType: data.media_type,
+        byteSize: data.byte_size,
+      }
+    }
+    const disposition = response.headers.get('content-disposition') || ''
+    const utf8Match = disposition.match(/filename\*=UTF-8''([^;\s]+)/i)
+    const asciiMatch = disposition.match(/filename="([^"]+)"/)
+    let fileName = `converted.${targetFormat}`
+    if (utf8Match?.[1]) {
+      try { fileName = decodeURIComponent(utf8Match[1]) } catch { fileName = asciiMatch?.[1] || fileName }
+    } else if (asciiMatch?.[1]) {
+      fileName = asciiMatch[1]
+    }
+    return {
+      saved: false,
+      blob: await response.blob(),
+      fileName,
+      mediaType: response.headers.get('content-type') || 'application/octet-stream',
+    }
+  }
+
+  async readPptxOutline(threadId: string, ref: ProductRef, signal?: AbortSignal): Promise<PptxOutline> {
+    const path = `${this.resourcePath}/${encodeURIComponent(threadId)}/products/pptx-outline`
+    const body = await this.request(path, {
+      method: 'POST',
+      body: JSON.stringify({ ref }),
+      signal,
+    }) as PptxOutline
+    if (!body || body.schema !== 'capstone-pptx-outline/1' || !Array.isArray(body.slides)) {
+      throw new Error('PPTX 结构读取失败')
+    }
+    return body
+  }
+
+  async editProduct(threadId: string, payload: ProductEditPayload, signal?: AbortSignal): Promise<{ product: ProductEntry }> {
+    const path = `${this.resourcePath}/${encodeURIComponent(threadId)}/products/edit`
+    const body = await this.request(path, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      signal,
+    }) as { schema?: string; product?: unknown }
+    if (!body || body.schema !== 'capstone-product-edited/1') {
+      throw new Error('保存修订版本失败')
+    }
+    return { product: parseProductEntry(body.product, threadId) }
   }
 
   async uploadThreadMaterial(threadId:string,file:File,signal?:AbortSignal):Promise<unknown> {

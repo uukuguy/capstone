@@ -65,14 +65,14 @@ async function readGraph(
   transport: HttpThreadTransport,
   thread: string,
   signal: AbortSignal,
+  binding?: { connectionId: string; instanceId: string },
 ) {
   const graph: RawMapGraph = { nodes: [], edges: [] };
   let cursor = 0;
   for (let pageCount = 0; pageCount < MAX_PAGES && !signal.aborted; pageCount++) {
-    const page = (await transport.gatewayMapPage(
-      thread,
-      cursor,
-      signal,
+    const page = (await (binding
+      ? transport.workspaceGatewayMapPage(binding.connectionId, binding.instanceId, cursor, signal)
+      : transport.gatewayMapPage(thread, cursor, signal)
     )) as RawMapGraph & { next_after: number | null };
     if (!Array.isArray(page.nodes) || !Array.isArray(page.edges)) {
       throw Error("invalid map page");
@@ -245,6 +245,7 @@ function NodeIcon({
 export default function GatewayMap({
   transport,
   thread,
+  binding,
   gateway,
   gatewayInfo,
   sessionTitles,
@@ -253,6 +254,7 @@ export default function GatewayMap({
 }: {
   transport: HttpThreadTransport;
   thread: string;
+  binding?: { connectionId: string; instanceId: string };
   gateway?: string;
   gatewayInfo?: GatewayRootInfo;
   sessionTitles?: ReadonlyMap<string, string>;
@@ -381,7 +383,7 @@ export default function GatewayMap({
 
     async function refresh() {
       try {
-        const next = await readGraph(transport, thread, controller.signal);
+        const next = await readGraph(transport, thread, controller.signal, binding);
         if (controller.signal.aborted) return;
         const ids = new Set([
           ...next.nodes.map((n) => n.id),
@@ -422,7 +424,7 @@ export default function GatewayMap({
       controller.abort();
       if (timer) clearTimeout(timer);
     };
-  }, [transport, thread, scopeKey, stageHidden, patchViewState]);
+  }, [transport, thread, binding?.connectionId, binding?.instanceId, scopeKey, stageHidden, patchViewState]);
 
   useEffect(() => {
     if (typeof ResizeObserver === "undefined") return;

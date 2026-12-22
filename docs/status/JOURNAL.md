@@ -2839,10 +2839,32 @@ check passed. No CI, integration or remote deployment performed.
 - 15:05 Deployed c2c0a6f76 to limit unsupported delivery. Replayed both gateway trials. [#793](../reviews/2026-12-19-dky3-work.md)
 - 15:05 Deployed de180f7e9 to compare source inputs. Both development badges show c1ea39cca019. [#794](../reviews/2026-12-19-dky3-work.md)
 - 15:30 Recorded verified deployment identities and gateway retests [180d29e59]. Approved handoff prioritizes post-load execution and resolving stale limits.
+- 15:52 Implemented capability-activation wake/view and evidence-backed limitation resolution on fix/work-wake-activation-limits-20261219; 176 kernel, 322 native-work, 47 discovery, pyright, and 720 schedule checks pass.
+- 16:33 Enforced record-only rejection recovery and fixed four aligned-mode stalls on fix/work-wake-activation-limits-20261219: removed no_progress abort, allowed sibling active tools and optional basis/addresses defaults, delegated discovery-owned tools with truncated load summaries, and ignored string next_action values; 176 kernel, 48 discovery, 382 native-work/relay, pyright, and 720 schedule checks pass.
+- 18:10 Implemented causal state-view projection, gateway telemetry denoising, persistent active_tools, dynamic agent_work schema pruning, and single `<capstone-answer>` delivery (Option A) on fix/work-wake-activation-limits-20261219 [1d913c91d]; 176 kernel, 384 native-work/relay, 48 JS discovery, pyright (0 errors), and 720 schedule checks pass. Rebuilt local-dev and deployed to dky3-dev:5176 with exact file SHA-256 parity and unchanged canary/stable/store IDs. Live aligned-mode test [thr_1025581fd16ddd56e0ef](../reviews/2026-12-19-dky3-work.md) completed in 70.9s with 11 model turns, 0 rejections, REPLAY_EQUAL=True, clean 1440-point answer (64.79% peak at 12:53, 28845.16 MW / 44520.38 MW), and no format errors.
+- 19:12 Added same-session verified prior work projection (`same_session_verified_work`) with freshness (`completed_at`, `age_seconds`), prior `limits`, and engineering-judgment guidance on fix/work-wake-activation-limits-20261219 [8c9e66404, abdac51c0]; 406 passed (1 skipped) native-work/relay/pi-native, 176 kernel, 48 JS discovery, and pyright (0 errors) pass. Rebuilt local-dev and deployed to dky3-dev:5176 with exact SHA-256 parity and unchanged canary/stable/store IDs. Multi-turn aligned test [thr_76975fccf075b26fbcf5](../reviews/2026-12-19-dky3-work.md) proved both incremental repair after a limited Turn 1 (Turn 2: 30.6s, 3 turns, 0 rejections, reused job_ids -> exact 64.79% at 12:53, outcome=complete) and 1-turn zero-tool reuse from verified receipts (Turn 5: 22.1s, 1 turn, 0 tools, 0 rejections, exact min 1.52% at 01:57 and mean 20.10%, REPLAY_EQUAL=True).
+
 
 ## 2026-12-20
 
+- 03:40 Added STE progress timeline, deterministic answer layout, dual-format reports, C2 divider, and default folded answers on fix/work-wake-activation-limits-20261219 [a234f2d45, e0de1ef9c, 3beb13980, 2f9b85a38].
+- 04:55 Implemented progressive single-source gateway dossier, S1 left-rail IA, deduplicated prior recall, and r32 instance-profile L0 preheat verified against local data-gateway [24b6508b2, 373e9347b, 0ad5badbe, f6959005a, 0ce3acac6].
+- 05:35 Added deterministic Python JSON structural detector/repairer with diagnostic telemetry and switched state-view aligned mode to new-session default with classic fallback in settings [d5401b4f1, 47ecec8ee, 73ebb33af].
+- 05:55 Compacted dossier topbar, reordered right rail with 制品 first, removed duplicate map tab, and hid Debug by default [66fd0f831].
+- 06:26 Added deterministic product format conversion (.md/.html/.pptx/.docx/.csv/.tsv/.xlsx/.json + vector PDF), lightweight inline editing with lossless PPTX patching and unified Undo/Redo, agent revision flow, and anti-jump viewport anchoring on answer fold/unfold; synced workspace uv.lock files; 60 backend and 210 frontend checks pass [b8d3c25ec, f6581d0f2].
+- 06:31 Rebuilt local-dev (8/8 Healthy, image sha256:85f86d87f321); verified in-container State Grid PPTX master, live /products/{convert,pptx-outline,edit} routes, and App on :5174; dky3-dev remains on abdac51c0 while intranet is offline.
+- 12:47 Saved reviewed session handoff baton in docs/status/RESUME-NEXT-SESSION.md.
+- 12:57 Recorded formal verification proposal in core evolution notebook. Doctor, links, symlink and whitespace passed. Delivery sequence unchanged.
+- 13:22 Expanded the proposal [193ca3eff] into a standalone research note with two experiments. No implementation or delivery changes.
+- 13:32 Preserved all thirteen discussion topics and fourteen example obligations alongside the summary [d64b6d776] for future design review.
 - 14:55 Deployed f6581d0f2 to isolated dky3-dev after rollback and cache ownership repair. Gateway and product checks partly passed.
+- 15:00 Integrated rollout report through PR #797 [81c06c483]. Kept feature changes separate and synchronized development records.
+
+## 2026-12-21
+
+- 17:08 Confirmed a missing view schema exposed JSON. Six attempts had no gateway calls. Audited three lanes at f03f6990b.
+- 18:12 Reproduced visible bold markers in structured answers. Eight focused App tests and type checking passed after repair.
+- 2026-12-21: The App on fix/gateway-session-scope-1221 follows the confirmed workspace gateway for session lists and cleanup. The open session keeps its binding. Type checking and 61 focused tests passed. Carry this patch with the gateway rail from the local Vite baseline 8553dee82 when it returns to dev.
 - 15:14 [dde768831] Accepted source-scoped prior requests and separated the gateway directory from workspace discoveries.
 - 15:19 Both development lanes returned 47 domains. Two work tasks and two conversation attempts emitted prior progress.
 - 15:26 Traced the empty result to a model table passed as the measurement source. Retained all three zero-point receipts.
@@ -3019,7 +3041,16 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-22 16:40 [22d67f79a] Verified numeric field selection with 66 SDK checks, Lean, TLC, record playback, and graph layout.
 - 2026-12-22 16:48 [9d25ac38e] Distinguish lost execution authority from cancellation. Offer checked pre-exit results only under a new matching grant.
 - 2026-12-22 16:57 [ce01fdbdd] Constrain the decision menu to legal reads. Keep distinct guidance and history choices after catalog access.
+- 2026-12-22 17:14 [d295fd020] Preserve deployed answer views and session scoping while applying deterministic work admission, evidence and continuation checks.
 - 2026-12-22 17:17 [cc464104c] Replay kernel modules in incremental builds to keep the executor and API on the same verified revision.
 - 2026-12-22 17:27 [39c83f702] Scope development checks to chain and reader changes while retaining product and release gates for other paths.
 - 2026-12-22 17:38 [ce0fd7f2f] Prevent unverified view replacement and reject empty interpretations without changing historical measurement contracts.
 - 2026-12-22 18:15 [62abedfc8] Narrow lifecycle snapshot types and check the complete claim to repair the kernel gate.
+- 2026-12-22 17:37 [0ca5b0a16] Keep short replies visible and apply the same emphasis rules to compact cards, expanded lists and tables.
+- 2026-12-22 17:50 [7003682a6] Align the deployed application with the tested reader policy, replay checks and build boundaries.
+- 2026-12-22 18:34 [5ec09ed5a] Allow administrator task visits in personal workspaces without transferring ownership or changing stored membership.
+- 21:42 Local Vite serves gateway-scoped sessions and binding labels to prevent cross-gateway confusion. Previous baseline 8553dee82. [26a0037cf]
+- 21:55 Recovered legacy gateway identity from first submissions. 25 tests passed. Direct Git timed out. GitHub API confirmed dev. [e510af8a1]
+- 2026-12-22 18:12 [c29c0417e] Require the visible App revision to match the deployed commit before accepting the release.
+- 2026-12-22 18:29 [5bad6ae04] Verify the displayed Git commit on both development lanes to reject inconsistent or unverified versions.
+- 2026-12-22 19:15 [d488d9021] Bring verified admin task visits back to dev. Stable retained its existing runtime and other deployments.

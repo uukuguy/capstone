@@ -4,12 +4,14 @@ The SDK can propose edits and ask for dispatch. Only the owning host can bind
 instruction text, task identity, tool receipts, provider IDs and delivery.
 """
 
+from datetime import datetime, timezone
 from hashlib import sha256
 import json
 import logging
 from pathlib import Path
 import re
 import sqlite3
+import time
 from typing import Any, NamedTuple
 
 from capability_agent.runtime import work_acceptance, work_reference
@@ -24,7 +26,8 @@ from .native_model_request_pool import MODEL_REQUEST_POOL_POLICY
 from .data_gateway_relay import work_query_label
 from .native_tool_composition import COMPOSITION_POLICY
 from .general_pi_storage import request_hash
-from .reader_update import ReaderUpdates
+from .reader_update import ReaderUpdates, clean_label
+from .ste_vocabulary import first_sentence
 from .native_materials import (CHOICE_POLICY, DISCOVERY, MATERIAL_POLICY, MEASUREMENTS, RANGE, SERIES, SHOW,
                                DRAFT_POLICY, STAGED_POLICIES, NativeMaterials, ScopeCandidate,
                                bind_reference, current_citation,
@@ -88,6 +91,30 @@ def _resource_grants(config, allowed):
 
 def _compact(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+def _is_metadata_delivery(value: str) -> bool:
+    stripped = value.strip()
+    if not stripped.startswith(("{", "[")):
+        return False
+    try:
+        parsed = json.loads(stripped)
+    except ValueError:
+        return False
+    if isinstance(parsed, dict):
+        if isinstance(parsed.get("answer"), str) and parsed["answer"].strip():
+            return False
+        if parsed.get("schema") == "capstone-answer-view/1" and isinstance(parsed.get("verdict"), str) and parsed["verdict"].strip():
+            return False
+        meta_keys = {
+            "basis", "findings", "refs", "changes", "decision", "addresses", "questions",
+            "deliver", "reader", "resolves", "answers", "status", "id", "limits",
+            "outcome", "references",
+        }
+        return not parsed or set(parsed) <= meta_keys
+    if isinstance(parsed, list):
+        return not parsed or all(isinstance(x, str) and len(x) <= 64 and " " not in x for x in parsed)
+    return False
 
 
 def final_record(message):
@@ -181,6 +208,276 @@ def _locators(source):
             "view_prefixes": prefixes, **({"index_partial": True} if partial else {})}
 
 
+_NOISE_DATA_KEYS = frozenset({
+    "catalog_changed_shards",
+    "excluded_unfresh_shards",
+    "maximum_objects",
+    "maximum_points_per_source_shard",
+    "metric_defaults_version",
+    "background_workers",
+})
+
+
+def _denoise_gateway_value(value):
+    """Strip static/transport telemetry from model-facing gateway previews."""
+    if not isinstance(value, dict):
+        return value
+    cleaned = dict(value)
+    if isinstance(cleaned.get("provenance"), dict):
+        prov = {k: v for k, v in cleaned["provenance"].items() if k != "service_bus_calls"}
+        cleaned["provenance"] = prov
+    if isinstance(cleaned.get("data"), dict):
+        cleaned["data"] = {k: v for k, v in cleaned["data"].items() if k not in _NOISE_DATA_KEYS}
+    if isinstance(cleaned.get("structuredContent"), dict):
+        cleaned["structuredContent"] = _denoise_gateway_value(cleaned["structuredContent"])
+    if isinstance(cleaned.get("content"), list):
+        parts = []
+        for part in cleaned["content"]:
+            if isinstance(part, dict) and part.get("type") == "text" and isinstance(part.get("text"), str):
+                stripped = part["text"].lstrip()
+                if stripped.startswith("{"):
+                    try:
+                        inner = json.loads(part["text"])
+                    except ValueError:
+                        inner = None
+                    if isinstance(inner, dict):
+                        part = {**part, "text": _compact(_denoise_gateway_value(inner))}
+            parts.append(part)
+        cleaned["content"] = parts
+    if isinstance(cleaned.get("preview"), dict):
+        cleaned["preview"] = _denoise_gateway_value(cleaned["preview"])
+    if isinstance(cleaned.get("result"), dict):
+        cleaned["result"] = _denoise_gateway_value(cleaned["result"])
+    return cleaned
+
+
+def _shared_catalog_prefixes(config) -> frozenset[str]:
+    """Detect repeated environment/source lead sentences shared across catalog tools without hardcoding names."""
+    tools = (config.get("dataGateway", {}).get("catalog", {}).get("tools") or {})
+    if not isinstance(tools, dict) or len(tools) < 3:
+        return frozenset()
+    counts: dict[str, int] = {}
+    for spec in tools.values():
+        if not isinstance(spec, dict):
+            continue
+        meta = spec.get("_meta")
+        cap = meta.get("data-gateway/capability") if isinstance(meta, dict) else None
+        sem = cap.get("semantics") if isinstance(cap, dict) else None
+        purpose = (sem.get("purpose") if isinstance(sem, dict) else None) or spec.get("description")
+        lead = first_sentence(purpose) if isinstance(purpose, str) else ""
+        if lead:
+            counts[lead] = counts.get(lead, 0) + 1
+    return frozenset(lead for lead, count in counts.items() if count >= 3)
+
+
+def _domain_tool_outline(result) -> dict[str, Any] | None:
+    """Extract a compact, bounded outline from a domain-tool JSON receipt so work_view keeps handles even when summary folds."""
+    parts = _result_text(result) if isinstance(result, dict) else []
+    if not parts:
+        return None
+    raw = "\n".join(parts)
+    if len(raw) > 512 * 1024:
+        return None
+    parsed: dict[str, Any] | None = None
+    for candidate in (raw, *parts):
+        stripped = candidate.strip()
+        if not stripped.startswith("{"):
+            continue
+        try:
+            obj = json.loads(stripped)
+        except ValueError:
+            continue
+        if isinstance(obj, dict):
+            parsed = obj
+            break
+    if not isinstance(parsed, dict):
+        return None
+    outline: dict[str, Any] = {}
+    scalar_keys = (
+        "context_ref", "revision_ref", "model_id", "model", "operation",
+        "status", "converged", "algorithm", "result_ref", "evidence_ref",
+        "pandapower_version", "bus_count", "line_count",
+    )
+    containers = (
+        parsed,
+        parsed.get("data"),
+        parsed.get("result"),
+        parsed.get("summary"),
+        parsed.get("metrics"),
+    )
+    for container in containers:
+        if not isinstance(container, dict):
+            continue
+        for key in scalar_keys:
+            if key in outline or key not in container:
+                continue
+            val = container[key]
+            if isinstance(val, bool):
+                outline[key] = val
+            elif isinstance(val, int) and -10**9 <= val <= 10**9:
+                outline[key] = val
+            elif isinstance(val, str) and 0 < len(val) <= 160:
+                outline[key] = val
+    returned_items = {
+        k: len(v) for k, v in parsed.items()
+        if isinstance(k, str) and isinstance(v, list) and len(v) > 0
+    }
+    if returned_items:
+        outline["returned_items"] = dict(list(returned_items.items())[:8])
+    outline["keys"] = [k for k in list(parsed.keys())[:16] if isinstance(k, str)]
+    return outline if len(_compact(outline).encode()) <= 1600 else {"keys": outline["keys"][:12]}
+
+
+def _is_non_converged_observation(
+    name: str,
+    domain_names: set[str] | frozenset[str],
+    result: Any,
+    outline: dict[str, Any] | None,
+) -> bool:
+    """Detect domain solver non-convergence (a valid engineering finding, not a tool/task failure)."""
+    if isinstance(outline, dict) and outline.get("converged") is False:
+        return True
+    if name not in domain_names:
+        return False
+    parts = _result_text(result) if isinstance(result, dict) else []
+    blob = " ".join(parts).lower()
+    return (
+        "powerflow_non_converged" in blob
+        or "opf_non_converged" in blob
+        or "non_converged" in blob
+        or "did not converge" in blob
+    )
+
+
+def _tool_progress_label(config, name, *, shared_prefixes=(), zh: bool = True):
+    """Derive a generic ASD-STE100 action label purely from the host-published tool catalogs."""
+    builtin = {
+        "agent_tool_load": ("激活工具契约", "Activate tool contracts"),
+        INSPECT: ("核验已保存观测字段", "Verify saved observation fields"),
+        "agent_tool_search": ("检索可用工具目录", "Search tool catalog"),
+        "agent_align_checkpoint": ("等待确认执行方向", "Wait for confirmation"),
+        "agent_gateway_guide": ("读取数据源操作规范", "Read source guide"),
+        "bash": ("运行工作区计算脚本", "Run workspace script"),
+        "write": ("写入工作区脚本文件", "Write workspace file"),
+        "edit": ("更新工作区脚本文件", "Update workspace file"),
+    }
+    if name in builtin:
+        return builtin[name][0 if zh else 1]
+    for section in ("dataGateway", "domainTools"):
+        tools = (config.get(section, {}).get("catalog", {}).get("tools") or {})
+        spec = tools.get(name) if isinstance(tools, dict) else None
+        if isinstance(spec, dict):
+            meta = spec.get("_meta")
+            cap = meta.get("data-gateway/capability") if isinstance(meta, dict) else None
+            sem = cap.get("semantics") if isinstance(cap, dict) else None
+            purpose = (sem.get("purpose") if isinstance(sem, dict) else None) or spec.get("description")
+            cleaned = clean_label(purpose, shared_prefixes=shared_prefixes, zh=zh)
+            if cleaned and (not zh or not re.search(r'[a-zA-Z]{4,}|_', cleaned)):
+                return cleaned
+    return None
+
+
+def _step_action_label(config, tools, decision_text, *, shared_prefixes=(), zh: bool = True,
+                       scopes=(), instruction=''):
+    """Prefer a validated concise step decision; fall back deterministically to catalog action labels."""
+    if isinstance(decision_text, str):
+        cleaned = clean_label(decision_text, zh=zh)
+        if cleaned and (not zh or not re.search(r'[a-zA-Z]{4,}|_', cleaned)):
+            return cleaned
+    if zh:
+        kinds = {'metrics': '指标', 'fields': '字段', 'tables': '表', 'object_types': '对象类型'}
+        for scope in scopes:
+            if not isinstance(scope, dict) or not isinstance(scope.get('kind'), str):
+                continue
+            label = kinds.get(scope['kind'])
+            queries = scope.get('queries')
+            if not label or not isinstance(queries, list) or len(queries) > 32:
+                continue
+            # Expose only short spans of the user's own instruction, never free-form tool inputs.
+            terms = list(dict.fromkeys(v for v in queries if isinstance(v, str)
+                         and re.fullmatch(r'[\u3400-\u9fff]{2,12}', v) and v in instruction))[:2]
+            detail = '、'.join(terms)
+            if len(queries) > len(terms):
+                detail += ('等共 ' if terms else '') + f'{len(queries)} 个检索词'
+            title = f'检索{label}' + (f'（{detail}）' if detail else '')
+            if 1 < len(tools) and len(title) <= 38:
+                title += f'等 {len(tools)} 项操作'
+            return title
+        for field, action in (('job', '核对查询任务进度'), ('metric', '查询指定指标的量测数据')):
+            if scopes and all(isinstance(s, dict) and s.get(field) is True for s in scopes):
+                return action if len(tools) == 1 else f'{action}（{len(tools)} 项操作）'
+    labels: list[str] = []
+    for name in tools:
+        label = _tool_progress_label(config, name, shared_prefixes=shared_prefixes, zh=zh)
+        if label and label not in labels:
+            labels.append(label)
+    if not labels:
+        return "执行状态核查" if zh else "Run state check"
+    if len(labels) == 1:
+        return labels[0]
+    joined = ("、".join(labels[:2]) if zh else ", ".join(labels[:2]))
+    return clean_label(joined, zh=zh) or labels[0]
+
+
+def _extract_points_from_data(data: dict[str, Any]) -> tuple[int | None, bool]:
+    aligned = bool(data.get("alignment"))
+    for key in ("aligned_valid_count", "aligned_count", "valid_count", "point_count"):
+        value = data.get(key)
+        if type(value) is int and 1 <= value <= 10000000:
+            return value, aligned or key in {"aligned_valid_count", "aligned_count"}
+    results = data.get("results")
+    candidates: list[int] = []
+    entries = results.values() if isinstance(results, dict) else results if isinstance(results, list) else ()
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        for key in ("aligned_valid_count", "aligned_count", "valid_count", "point_count"):
+            value = entry.get(key)
+            if type(value) is int and 1 <= value <= 10000000:
+                candidates.append(value)
+                if key in {"aligned_valid_count", "aligned_count"}:
+                    aligned = True
+                break
+    return (max(candidates), aligned) if candidates else (None, aligned)
+
+
+def _observation_metrics(name, source, outline, result):
+    """Extract bounded integer metrics from admitted tool receipts without exposing raw strings."""
+    metrics: dict[str, Any] = {}
+    if name == "agent_tool_load" and isinstance(result, dict):
+        content = result.get("content")
+        if isinstance(content, list) and content and isinstance(content[0], dict):
+            raw = content[0].get("text")
+            if isinstance(raw, str) and len(raw) <= 32768:
+                try:
+                    parsed = json.loads(raw)
+                except ValueError:
+                    parsed = None
+                if isinstance(parsed, dict):
+                    res = parsed.get("name_resolutions") or parsed.get("activated") or parsed.get("tools")
+                    if isinstance(res, list) and res:
+                        metrics["contracts"] = len(res)
+    if name == INSPECT:
+        metrics["verified"] = 1
+    if isinstance(source, dict) and isinstance(source.get("data"), dict):
+        pts, aligned = _extract_points_from_data(source["data"])
+        if pts:
+            metrics["points"] = pts
+            if aligned:
+                metrics["aligned"] = True
+    if isinstance(outline, dict) and isinstance(outline.get("returned_items"), dict):
+        counts = [v for v in outline["returned_items"].values() if type(v) is int and 1 <= v <= 10000000]
+        if counts:
+            metrics["items"] = max(counts)
+    return metrics
+
+
+def _observation_items_count(source, outline):
+    """Extract a bounded integer result size without exposing raw data strings."""
+    metrics = _observation_metrics("", source, outline, None)
+    return metrics.get("points") or metrics.get("items")
+
+
 def _gateway_view(source, arguments, call_id, preview) -> tuple[str, dict[str, Any]]:
     """Preserve the task-issued read path, independent of the transport envelope."""
     body, hints = source, {}
@@ -200,19 +497,20 @@ def _gateway_view(source, arguments, call_id, preview) -> tuple[str, dict[str, A
                     break
         except (ValueError, TypeError, AttributeError):
             pass  # A missing preview cannot overwrite the verified observation.
-    data = source.get("data", source)
+    denoised_source = _denoise_gateway_value(source)
+    data = denoised_source.get("data", denoised_source)
     outline = {"observation_ref": call_id, "query_excerpt": _sample(work_query_label(arguments), 320),
                "result_excerpt": _sample(data, 260)}
-    if source.get("gaps"):
-        outline["gaps_excerpt"] = _sample(source["gaps"], 220)
-    outline.update(_locators(source))
+    if denoised_source.get("gaps"):
+        outline["gaps_excerpt"] = _sample(denoised_source["gaps"], 220)
+    outline.update(_locators(denoised_source))
     # Reserve space for the issued continuation and replay identity.
     for field in ("fields_at", "result_excerpt", "query_excerpt", "returned_items", "gaps_excerpt"):
         if len(_compact(outline).encode()) <= 3456:
             break
         outline.pop(field, None)
         outline["index_partial"] = True
-    document = {"result": body, "observation_ref": call_id}
+    document = {"result": _denoise_gateway_value(body), "observation_ref": call_id}
     if hints:
         document["navigation"] = hints
     if len(_compact(document)) > 32768:
@@ -631,6 +929,159 @@ def _selected_work(storage, request, config, source_revision, *, depth=0, select
         return None
 
 
+_LOW_PRIORITY_SESSION_TOOLS = frozenset({
+    "agent_workspace_memory",
+    "data_gateway_discover_national_bus",
+    "data_gateway_search_national_directory",
+})
+
+
+def _same_session_work(storage, request, config, source_revision):
+    """Project verified completed-turn observations from earlier attempts in the same session."""
+    context = config.get("context", {})
+    if context.get("task_handoff_selected") is True or (config.get("alignment", {}).get("response") or {}):
+        return None
+    workspace = request.managed_workspace
+    thread = (context.get("business_context") or {}).get("workspace_id")
+    source = context.get("selected_task_source")
+    if not (storage and workspace and isinstance(thread, str) and thread and isinstance(source, dict)):
+        return None
+    if source.get("thread_id") != thread:
+        return None
+    from .native_task_context import public_document
+    native = public_document(request.native_context or {})
+    policy = native.get("policy") if isinstance(native, dict) else None
+    if (not isinstance(native, dict) or not isinstance(policy, dict)
+            or native.get("work_mode") != "aligned"):
+        return None
+    seen = {request.parent_attempt_id}
+    prev_id = source.get("attempt_id")
+    prior_turns = []
+    observations = []
+    try:
+        for _ in range(4):
+            if not isinstance(prev_id, str) or not prev_id or prev_id in seen:
+                break
+            seen.add(prev_id)
+            task = "pi-" + sha256((prev_id + "\0conversation").encode()).hexdigest()
+            with storage.lock:
+                record = storage.load(task)
+                if not record or record.get("expired") or not record.get("result"):
+                    break
+                original = record["request"]
+                prior = original.get("native_context") or {}
+                if (request_hash(original) != record["request_hash"] or original["task_id"] != task
+                        or original["parent_attempt_id"] != prev_id
+                        or original.get("managed_workspace") != workspace
+                        or (original.get("business_context") or {}).get("workspace_id") != thread
+                        or prior.get("work_mode") != "aligned"
+                        or prior.get("gateway_binding") != native.get("gateway_binding")
+                        or not set((prior.get("policy") or {}).get("allowed_tools", ())) <= set(policy["allowed_tools"])):
+                    break
+                path = storage.root / "work" / task / "events.sqlite3"
+                if not path.is_file():
+                    break
+                state = WorkJournal(path, workspace, prev_id, read_only=True).load()
+                completed_ts = path.stat().st_mtime
+                try:
+                    with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as conn:
+                        last_row = conn.execute("SELECT body FROM work_events ORDER BY seq DESC LIMIT 1").fetchone()
+                    if last_row and last_row[0]:
+                        last_body = last_row[0].decode() if isinstance(last_row[0], (bytes, bytearray)) else last_row[0]
+                        at_ns = json.loads(last_body).get("at_ns")
+                        if isinstance(at_ns, (int, float)) and at_ns > 0:
+                            completed_ts = float(at_ns) / 1e9
+                except (OSError, sqlite3.Error, ValueError, TypeError):
+                    pass
+            if (not state or state["binding"]["run"] != prev_id or state["binding"]["lease"] != task
+                    or state["binding"]["session"] != thread or state["binding"]["source"] != source_revision):
+                break
+            result = state.get("result") or {}
+            outcome = result.get("outcome")
+            if state.get("status") != "done" or outcome not in {"complete", "limited"}:
+                break
+            completed_at = datetime.fromtimestamp(completed_ts, timezone.utc).isoformat(timespec="seconds")
+            age_seconds = max(0, int(time.time() - completed_ts))
+            prior_turns.append({
+                "attempt_id": prev_id,
+                "instruction": _sample(state.get("instruction", ""), 600),
+                "outcome": outcome,
+                "completed_at": completed_at,
+                "age_seconds": age_seconds,
+                "limits": list(result.get("limits") or ()),
+                "answer_excerpt": _sample(result.get("text", ""), 1200),
+            })
+            attempt_obs = []
+            nodes = state.get("nodes") or {}
+            ordered_nodes = sorted(
+                nodes.items(),
+                key=lambda item: (item[1].get("observed_at", item[1].get("recorded_at", 0)), item[0]),
+            )
+            for nid, row in ordered_nodes:
+                if row.get("kind") not in {"read", "external"} or row.get("status") not in {"ok", "partial"}:
+                    continue
+                receipt = row.get("receipt")
+                if not isinstance(receipt, dict):
+                    continue
+                tool = receipt.get("tool") or row.get("tool")
+                if not isinstance(tool, str) or tool in {"agent_tool_load", "agent_tool_search"}:
+                    continue
+                raw_summary = receipt.get("summary")
+                parsed = raw_summary
+                if isinstance(raw_summary, str) and raw_summary.lstrip().startswith(("{", "[")):
+                    try:
+                        parsed = json.loads(raw_summary)
+                    except ValueError:
+                        parsed = raw_summary
+                if isinstance(parsed, dict):
+                    parsed = _denoise_gateway_value(parsed)
+                elif isinstance(parsed, list):
+                    parsed = [_denoise_gateway_value(item) for item in parsed]
+                compact_summary = _compact(parsed)
+                if len(compact_summary) <= 4096:
+                    summary_value = parsed
+                else:
+                    summary_value = {"truncated": True, "result_excerpt": _sample(parsed, 1200)}
+                outline = receipt.get("outline") or {}
+                query_excerpt = outline.get("query_excerpt") if isinstance(outline, dict) else None
+                if not query_excerpt and isinstance(row.get("arguments"), dict):
+                    query_excerpt = _sample(work_query_label(row["arguments"]), 320)
+                attempt_obs.append({
+                    "attempt_id": prev_id,
+                    "node": nid,
+                    "tool": tool,
+                    "status": row["status"],
+                    **({"query_excerpt": query_excerpt} if query_excerpt else {}),
+                    "summary": summary_value,
+                })
+            observations = attempt_obs + observations
+            next_source = prior.get("selected_task_source") or {}
+            if not isinstance(next_source, dict) or next_source.get("thread_id") != thread:
+                break
+            prev_id = next_source.get("attempt_id")
+    except (OSError, sqlite3.Error, KeyError, TypeError, ValueError) as error:
+        logging.getLogger(__name__).warning("Same-session prior work unavailable. Type %s", type(error).__name__)
+        return None
+    if not prior_turns and not observations:
+        return None
+    prior_turns.reverse()
+    while len(observations) > 12 or len(_compact(observations).encode()) > 24576:
+        drop_idx = next(
+            (i for i, item in enumerate(observations)
+             if item["tool"] in _LOW_PRIORITY_SESSION_TOOLS
+             or (isinstance(item["summary"], dict) and item["summary"].get("truncated") is True)),
+            0,
+        )
+        observations.pop(drop_idx)
+    return {
+        "scope": "same_session_verified_prior_work",
+        "thread_id": thread,
+        "source_attempts": [turn["attempt_id"] for turn in prior_turns],
+        "prior_turns": prior_turns,
+        "observations": observations,
+    }
+
+
 class NativeWork:
     """One private stream per task. It grants no new execution or evidence privileges."""
 
@@ -643,6 +1094,7 @@ class NativeWork:
         self.cancelled = cancelled
         self.allowed = frozenset(config["applicationPolicy"]["allowed_tools"])
         self.gateway_names = set(config.get("dataGateway", {}).get("catalog", {}).get("tools", {}))
+        self.domain_names = set(config.get("domainTools", {}).get("catalog", {}).get("tools", {}))
         self.resources = _resource_grants(config, self.allowed)
         native = getattr(request, "native_context", None) or {}
         self.materials = NativeMaterials(config, self.resources, native.get("work_inputs"))
@@ -724,11 +1176,25 @@ class NativeWork:
                               write_budget=storage.work_write_budget if storage else None)
         self.work = Work(journal, self.access,
                          max_reads=COMPOSITION_POLICY["max_calls"], max_models=MODEL_REQUEST_POOL_POLICY["max_requests"])
+        self.session_work = (None if self.predecessor or "session_work" in native else
+                             _same_session_work(storage, request, config, self.source))
         revision = self.work.instruct(self.task, self.input, scope=self._scope(self.task), expected=0,
                                       predecessor=self.predecessor, prior_direct=prior.guards if prior else None,
                                       read_plan=read_plan, requirements=requirements, source_text=self.input)
         self.exit_owner = digest(self.work.journal.load()["binding"])
         self.updates = ReaderUpdates(self.task, self.attempt, self.input, revision)
+        gk = config.get("gatewayKnowledge")
+        if isinstance(gk, dict) and isinstance(gk.get("hits"), dict):
+            self.updates.prior_loaded(gk["hits"], gateway_label=gk.get("gateway_label"), through=1)
+        self._shared_prefixes = _shared_catalog_prefixes(config)
+        self._zh = bool(re.search(r"[\u3400-\u9fff]", self.input))
+        self._wake_reason = "instruction"
+        self._step_counter = 0
+        self._last_limited_step: int | None = None
+        self._active_steps: dict[int, dict[str, Any]] = {}
+        self._call_to_step: dict[str, int] = {}
+        self._planned_step_meta: dict[str, int] = {}
+        self._call_started_ms: dict[str, int] = {}
 
     def interrupt(self, error):
         """Fence an exited process before the separate owner failure is persisted."""
@@ -854,6 +1320,14 @@ class NativeWork:
         self.continuations.clear()
         self.early_errors.clear()
         self.selections.clear()
+        self._active_steps.clear()
+        self._call_to_step.clear()
+        self._planned_step_meta.clear()
+        self._call_started_ms.clear()
+        self._step_counter = 0
+        self._last_limited_step = None
+        self._wake_reason = "correction"
+        self._zh = bool(re.search(r"[\u3400-\u9fff]", content))
         self.claim = None
         self.terminal = None
 
@@ -974,6 +1448,7 @@ class NativeWork:
 
     def _dispatch(self, *, during=None):
         calls = self.work.dispatch(self.capacity, during=during)
+        now_ms = int(time.time() * 1000)
         dispatched = []
         for call in calls:
             self.calls[call["request"]] = dict(call)
@@ -994,6 +1469,13 @@ class NativeWork:
                                   if row["status"] == "ok" and row.get("tool") == "agent_resource_open"
                                   and (item := row.get("receipt", {}).get("outline", {}).get("material"))
                                   and item.get("variable") == call["arguments"].get("input")]
+            self._call_started_ms[call["request"]] = now_ms
+            step_no = self._planned_step_meta.pop(call["id"], None)
+            if step_no is not None and step_no in self._active_steps:
+                step = self._active_steps[step_no]
+                step["pending_nodes"].discard(call["id"])
+                step["pending_calls"].add(call["request"])
+                self._call_to_step[call["request"]] = step_no
             dispatched.append(call)
         unbound = [c for c in dispatched if "revalidated" not in c]
         validated = {item["request"]: item for item in self._rechecks(unbound)}
@@ -1066,8 +1548,12 @@ class NativeWork:
                               for key in packet["decision_need"].get("questions", {})}
             self.continuations = packet["decision_need"]["can_advance"]
             self.executions = packet["decision_need"].get("can_execute", {})
+            raw_reason = packet.get("reason")
+            self._wake_reason = raw_reason if raw_reason in {
+                "instruction", "results", "capability", "repair", "correction", "reuse"
+            } else "results"
             self.claim = claim["request"]
-            return {"action": "model", **claim}
+            return {"action": "model", **claim, **({"session_work": self.session_work} if self.session_work else {})}
         if route["action"] == "wait" and self.claim:
             raise RuntimeError("Check the original model request before resuming")
         if route["action"] == "limited":
@@ -1185,7 +1671,7 @@ class NativeWork:
         require(isinstance(findings, list) and len(findings) <= 16, "Invalid findings")
         identities = set()
         for i, finding in enumerate(findings):
-            require(isinstance(finding, dict) and not finding.keys() - {"id", "text", "field", "status", "refs", "answers"},
+            require(isinstance(finding, dict) and not finding.keys() - {"id", "text", "field", "status", "refs", "answers", "resolves"},
                     "Invalid finding")
             key = identifier(finding.get("id", f"f{prefix}_{i}"))
             require(key not in identities, "Use a distinct id for each finding")
@@ -1202,7 +1688,8 @@ class NativeWork:
             else:
                 statement = text(finding.get("text"))
             item = dict(kind="finding", status=finding.get("status", status), text=statement, **links,
-                        **({"targets": finding["answers"]} if "answers" in finding else {}))
+                        **({"targets": finding["answers"]} if "answers" in finding else {}),
+                        **({"resolves": finding["resolves"]} if "resolves" in finding else {}))
             item = measurement_assessment(item, self.index, self.input, self.fields)
             item.pop("kind")
             if key in self.basis:
@@ -1261,10 +1748,11 @@ class NativeWork:
             edits.append(dict(id=f"i{prefix}_{i}", version=0, tool=INSPECT, arguments=args,
                               when={key: source["status"]}, purpose=proposal.get("decision", INSPECT)))
         if "decision" in proposal or "basis" in proposal or "addresses" in proposal:
-            require("decision" in proposal, "Link basis to a decision")
+            decision_text = proposal.pop("decision", None)
             edits.append(dict(id="d_" + prefix, kind="decision", version=0, status="selected",
                               **({"targets": proposal.pop("addresses")} if "addresses" in proposal else {}),
-                              text=text(proposal.pop("decision")), **self._links(proposal.pop("basis", []))))
+                              text=text(decision_text) if decision_text is not None else "Record current work step",
+                              **self._links(proposal.pop("basis", []))))
         return edits
 
     def _record(self, payload, proposal):
@@ -1310,6 +1798,9 @@ class NativeWork:
                 raise InvalidPlan("Give one complete answer") from error
         require("<capstone-" not in answer and "</capstone-" not in answer,
                 "Give the answer without control tags")
+        require(not _is_metadata_delivery(answer),
+                'deliver must contain the reader-facing answer text in the user language, '
+                'not JSON metadata such as {"basis": [...]}; put node ids in basis or findings.')
         check_draft(self.work.journal.load(), answer)
         links = self._links(choice.get("basis", []))
         require(not links.get("diagnostics"), "A failed read cannot support a delivery")
@@ -1374,6 +1865,11 @@ class NativeWork:
                 isinstance(c, dict) and isinstance(c.get("tool"), str) and c["tool"] in together
                 for c in calls), "Only discovery, inspection and granted reads can accompany a work decision")
         proposal = dict(proposal)
+        step_decision_text = None
+        if isinstance(payload.get("record"), dict) and isinstance(payload["record"].get("decision"), str):
+            step_decision_text = payload["record"]["decision"]
+        elif isinstance(proposal.get("decision"), str):
+            step_decision_text = proposal["decision"]
         # A short explanation of a selected operation is optional. A
         # versioned change, explicit dependency or read target is part of
         # the plan and must still pass as submitted.
@@ -1397,7 +1893,7 @@ class NativeWork:
         series = {}
         references = {}
         for call in calls:
-            require(isinstance(call, dict) and set(call) - {"original_fingerprint", "selection"}
+            require(isinstance(call, dict) and set(call) - {"original_fingerprint", "selection", "purpose", "scope"}
                     == {"id", "tool", "fingerprint"} and ("selection" in call) == (call["tool"] in MEASUREMENTS),
                     "Invalid tool binding")
             call_id = text(call["id"], 128)
@@ -1410,6 +1906,8 @@ class NativeWork:
                                  fingerprint=text(call["fingerprint"], 128)))
             if "original_fingerprint" in call:
                 external[-1]["original_fingerprint"] = text(call["original_fingerprint"], 128)
+            if isinstance(call.get("purpose"), str) and call["purpose"].strip():
+                external[-1]["purpose"] = text(call["purpose"], 240)
             if call["tool"] in MEASUREMENTS:
                 if call["tool"] == SHOW:
                     require(len(calls) == 1 and not self.calls and not proposal and not records and not questions,
@@ -1434,6 +1932,60 @@ class NativeWork:
                                      fallback_questions=questions)
         if "reader" in payload:
             self.updates.selected(payload["reader"], selection)
+        planned_reads = [
+            edit for edit in proposal.get("changes", ())
+            if isinstance(edit, dict) and isinstance(edit.get("tool"), str) and isinstance(edit.get("id"), str)
+        ]
+        # Track substantive business/domain/workspace actions for the user timeline;
+        # keep internal framework plumbing (tool search/load, observation_read, runtime_tools)
+        # in diagnostics so users see real decisions and domain progress instead of plumbing noise.
+        tracked_tools = self.gateway_names | self.domain_names | {"agent_align_checkpoint"}
+        if self.gateway_names or self.domain_names:
+            tracked_tools = tracked_tools | {"bash", "write", "edit"}
+        step_tools = [row["tool"] for row in external if row["tool"] in tracked_tools] + [
+            edit["tool"] for edit in planned_reads if edit["tool"] in tracked_tools
+        ]
+        if step_tools:
+            self._step_counter += 1
+            step_no = self._step_counter
+            wake_reason = self._wake_reason
+            parent_step = self._last_limited_step if wake_reason == "repair" else None
+            action = _step_action_label(
+                self.config, step_tools, step_decision_text,
+                shared_prefixes=self._shared_prefixes, zh=self._zh,
+                scopes=[c.get("scope") for c in calls if c["tool"] in self.gateway_names],
+                instruction=self.updates.source,
+            )
+            now_ms = int(time.time() * 1000)
+            tracked_external = [row for row in external if row["tool"] in tracked_tools]
+            tracked_planned = [edit for edit in planned_reads if edit["tool"] in tracked_tools]
+            pending_calls = {row["request"] for row in tracked_external}
+            pending_nodes = {edit["id"] for edit in tracked_planned}
+            node_ids = [row["id"] for row in tracked_external] + [edit["id"] for edit in tracked_planned]
+            deps = [parent_step] if parent_step is not None else ([step_no - 1] if step_no > 1 else [])
+            self._active_steps[step_no] = {
+                "step": step_no,
+                "action": action,
+                "wake_reason": wake_reason,
+                "parent_step": parent_step,
+                "depends_on_steps": deps,
+                "node_ids": node_ids,
+                "pending_calls": pending_calls,
+                "pending_nodes": pending_nodes,
+                "stats": {},
+                "operations": [],
+                "limits": [],
+                "started_at_ms": now_ms,
+            }
+            for row in tracked_external:
+                self._call_to_step[row["request"]] = step_no
+                self._call_started_ms[row["request"]] = now_ms
+            for edit in tracked_planned:
+                self._planned_step_meta[edit["id"]] = step_no
+            self.updates.step_started(
+                step_no, action, self.work.snapshot()["seq"],
+                wake_reason=wake_reason, parent_step=parent_step,
+            )
         for row in external:
             if row["request"] in series:
                 row["series_role"] = series[row["request"]]["role"]
@@ -1568,6 +2120,11 @@ class NativeWork:
             # Match the display hints only after the host accepts that call.
             key = (event.get("toolCallId"), event.get("toolName"))
             selection = _inspection(key[1], event.get("args"))
+            if selection is None and isinstance(event.get("args"), dict):
+                if key[1] in self.gateway_names:
+                    selection = {"query_excerpt": _sample(work_query_label(event["args"]), 420)}
+                elif key[1] in {"read", "write", "edit"} and isinstance(event["args"].get("path"), str):
+                    selection = {"selection_excerpt": _sample({"path": event["args"]["path"]}, 240)}
             if key[1] == "bash" and isinstance(event.get("args"), dict):
                 args = event["args"]
                 if sources := self.materials.bindings(args.get("command")):
@@ -1613,7 +2170,7 @@ class NativeWork:
             preview = None
         outline: dict[str, Any] | None
         outline, address = self.selections.pop((call_id, name), (None, None))
-        status, fields, region = ("error" if failed else "ok"), {}, None
+        status, fields, region, source = ("error" if failed else "ok"), {}, None, None
         if name in self.gateway_names and not failed:
             access = self.access()
             if not access:
@@ -1661,7 +2218,24 @@ class NativeWork:
                     sources = program_inputs(self.work.journal.load()["nodes"], selection["bindings"], self.referenced)
                     if sources:
                         outline = {**(outline or {}), "program_inputs": sources}
+                if selection and (prior_excerpt := selection.get("selection_excerpt")) is not None:
+                    outline = {**(outline or {}), "selection_excerpt": prior_excerpt}
+            elif name in self.domain_names and not failed:
+                domain_outline = _domain_tool_outline(result)
+                if domain_outline is not None:
+                    outline = {**(outline or {}), **domain_outline}
             summary = _summary(result, call_id, preview)
+            if name in self.gateway_names and failed:
+                denoised_lines = []
+                for line in summary.splitlines():
+                    try:
+                        parsed_err = json.loads(line)
+                    except ValueError:
+                        parsed_err = None
+                    denoised_lines.append(
+                        _compact(_denoise_gateway_value(parsed_err)) if isinstance(parsed_err, dict) else line
+                    )
+                summary = "\n".join(denoised_lines)
             if outline is not None:
                 if name == INSPECT and not failed and result.get("content"):
                     # Inspection returns JSON, followed by an optional transport receipt.
@@ -1687,9 +2261,77 @@ class NativeWork:
                 outline["result_excerpt"] = summary[:240]
         admitted = self.work.observe(call_id, status=status, summary=summary, ref=call_id, fields=fields,
                                      outline=outline, member=member, region=region)
-        if (admitted and name in self.gateway_names and outline and not outline.get("reused_from")
-                and not result.get("details", {}).get("reused_from")):
-            self.updates.observed(call_id, status, self.work.snapshot)
+        reused_call = bool((outline and outline.get("reused_from")) or result.get("details", {}).get("reused_from"))
+        if admitted and name in self.gateway_names and outline and not reused_call and status == "ok":
+            self.updates.received.add(call_id)
+        step_no = self._call_to_step.pop(call_id, None)
+        started_ms = self._call_started_ms.pop(call_id, None)
+        if step_no is not None and step_no in self._active_steps:
+            step = self._active_steps[step_no]
+            step["pending_calls"].discard(call_id)
+            metrics = _observation_metrics(name, source, outline, result)
+            stats = step["stats"]
+            non_converged = _is_non_converged_observation(name, self.domain_names, result, outline)
+            if status == "ok" or non_converged:
+                stats["ok"] = stats.get("ok", 0) + 1
+                if non_converged:
+                    stats["non_converged"] = stats.get("non_converged", 0) + 1
+            elif status == "partial":
+                stats["partial"] = stats.get("partial", 0) + 1
+            else:
+                stats["failed"] = stats.get("failed", 0) + 1
+                step["limits"].append(f"{name}: {status}")
+            if metrics.get("contracts"):
+                stats["contracts"] = stats.get("contracts", 0) + metrics["contracts"]
+            if metrics.get("verified") and status == "ok":
+                stats["verified"] = stats.get("verified", 0) + metrics["verified"]
+            if metrics.get("points"):
+                stats["points"] = max(stats.get("points", 0), metrics["points"])
+            if metrics.get("aligned"):
+                stats["aligned"] = True
+            if metrics.get("items"):
+                stats["items"] = max(stats.get("items", 0), metrics["items"])
+            now_ms = int(time.time() * 1000)
+            op_entry: dict[str, Any] = {
+                "call_id": str(call_id)[:128],
+                "tool": str(name)[:128],
+                "status": status if status in {"ok", "partial", "error", "gap"} else "error",
+                "reused": reused_call,
+            }
+            if metrics.get("items"):
+                op_entry["items"] = metrics["items"]
+            if metrics.get("points"):
+                op_entry["points"] = metrics["points"]
+            if started_ms is not None and now_ms >= started_ms:
+                op_entry["duration_ms"] = now_ms - started_ms
+            step["operations"].append(op_entry)
+            if not step["pending_calls"] and not step["pending_nodes"]:
+                settled = self._active_steps.pop(step_no)
+                s_stats = settled["stats"]
+                is_limited = bool(s_stats.get("failed") or (s_stats.get("partial") and not s_stats.get("ok")))
+                self._last_limited_step = step_no if (is_limited or s_stats.get("failed")) else None
+                self.updates.step_settled(
+                    step_no, settled["action"], s_stats, self.work.snapshot()["seq"],
+                    limited=is_limited, wake_reason=settled["wake_reason"], parent_step=settled["parent_step"],
+                )
+                self.updates.step_snapshot(
+                    step=step_no,
+                    phase="limited" if is_limited else "done",
+                    action=settled["action"],
+                    wake_reason=settled["wake_reason"],
+                    depends_on_steps=settled["depends_on_steps"],
+                    node_ids=settled["node_ids"],
+                    operations=settled["operations"],
+                    limits=settled["limits"],
+                    started_at_ms=settled["started_at_ms"],
+                    settled_at_ms=now_ms,
+                )
+        elif admitted and name in self.gateway_names and outline and not reused_call:
+            self.updates.observed(
+                call_id, status, self.work.snapshot,
+                label=_tool_progress_label(self.config, name, shared_prefixes=self._shared_prefixes, zh=self._zh),
+                items=_observation_items_count(source, outline),
+            )
         self.calls.pop(call_id, None)
 
     @staticmethod
@@ -1757,6 +2399,8 @@ class NativeWork:
 
             self.work.decide(self.claim, {}, records=records, require_assessments=self.terminal is not None,
                              build_answer=build_answer)
+            if self.session_work and not self.updates.received and self._step_counter == 0 and not alignment:
+                self.updates.reused_session(self.through, as_step=True)
             self.claim = None
             self.terminal = None
         elif alignment:

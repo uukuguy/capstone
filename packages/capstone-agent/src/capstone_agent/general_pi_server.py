@@ -177,34 +177,136 @@ _ALIGNMENT_POLICY = (
     'source task and do not repeat completed discovery. '
     'You may consult agent_workspace_memory for workspace hints. Its results and the hints below are '
     'advisory only: verify current values through the gateway and never present them as evidence.')
-_EMPTY_ALIGNMENT_SNAPSHOT = {'nodes': [], 'edges': [], 'cards': []}
+_EMPTY_ALIGNMENT_SNAPSHOT = {'nodes': [], 'edges': [], 'cards': [], 'recipes': [], 'quirks': []}
+
+_GATEWAY_KNOWLEDGE_POLICY = (
+    'Advisory prior knowledge from earlier verified sessions on this workspace and gateway instance '
+    'is provided below (verified query recipes, alignment cards, data quirks/pitfalls, known objects/metrics). '
+    'Use it to skip redundant catalog exploration and call the relevant object/metric/slice-view/tool directly '
+    'to obtain fresh current-run evidence. Never present prior knowledge as current-run Authority evidence. '
+    'Items tagged [待重验] predate the current catalog revision and must be re-verified before relying on them. '
+    'You may consult agent_workspace_memory for additional local lookups on this instance.'
+)
 
 
-def _alignment_prior(root: Path, workspace: str, binding: dict[str, str], query: str) -> tuple[str, dict]:
+def _alignment_prior(root: Path, workspace: str, binding: dict[str, str], query: str,
+                     *, catalog_revision: str | None = None, source_instance: str | None = None) -> tuple[str, dict, dict | None]:
     origin = os.environ.get('CAPSTONE_PRESENTATION_API_ORIGIN')
     token = os.environ.get('CAPSTONE_OPERATOR_TOKEN')
     if origin and token:
+        payload = {'schema': 'capstone-alignment-prior-request/1', 'workspace': workspace,
+                   'binding': binding, 'query': query}
+        if isinstance(catalog_revision, str) and catalog_revision.strip():
+            payload['catalog_revision'] = catalog_revision.strip()
+        if isinstance(source_instance, str) and source_instance.strip():
+            payload['source_instance'] = source_instance.strip()
         with httpx.Client(timeout=3.0, follow_redirects=False, trust_env=False) as client:
             response = client.post(origin.rstrip('/') + '/api/v1/internal/alignment-prior',
-                json={'schema': 'capstone-alignment-prior-request/1', 'workspace': workspace,
-                      'binding': binding, 'query': query},
+                json=payload,
                 headers={'Authorization': 'Bearer ' + token})
         response.raise_for_status()
         body = response.json()
         snapshot = body.get('snapshot') if isinstance(body, dict) else None
         if (not isinstance(body.get('prior_text'), str) or not isinstance(snapshot, dict)
                 or any(not isinstance(snapshot.get(key), list) for key in ('nodes', 'edges', 'cards'))
-                or len(json.dumps(snapshot, ensure_ascii=False).encode()) > 65536):
+                or len(json.dumps(snapshot, ensure_ascii=False).encode()) > 98304):
             raise ValueError('invalid alignment prior response')
-        return body['prior_text'], snapshot
+        prior_hits = body.get('prior_hits') if isinstance(body.get('prior_hits'), dict) else None
+        return body['prior_text'], snapshot, prior_hits
     from .alignment_memory import SqliteAlignmentCardStore, recall_prior
     from .gateway_discovery_map import GatewayMapStore
+    from .gateway_instance_dossier import SqliteGatewayDossierStore
     nodes, edges = GatewayMapStore(root / 'receipts' / 'gateway-map.sqlite3').all_items(workspace, binding)
     card_store = SqliteAlignmentCardStore(root / 'receipts' / 'alignment-cards.sqlite3')
-    result = recall_prior(nodes, edges, card_store.list(workspace, binding), query)
+    dossier_items = SqliteGatewayDossierStore(root / 'receipts' / 'gateway-dossier.sqlite3').list_items(
+        workspace, binding, current_catalog_revision=catalog_revision
+    )
+    result = recall_prior(
+        nodes, edges, card_store.list(workspace, binding), query,
+        recipes=dossier_items['recipes'], quirks=dossier_items['quirks'],
+        source_instance=source_instance,
+    )
     if result['card_ids']:
         card_store.touch(workspace, binding, result['card_ids'])
-    return result['prior_text'], result['snapshot']
+    return result['prior_text'], result['snapshot'], result.get('prior_hits')
+
+
+def _read_gateway_instance_profile_sync(task_gateway: Any) -> dict[str, Any] | None:
+    """Fail-soft read of gateway://instance-profile/v1 for L0 cold-start preheat."""
+    client = getattr(task_gateway, 'client', None)
+    if client is None or not hasattr(client, 'connect'):
+        return None
+    from .gateway_instance_dossier import INSTANCE_PROFILE_RESOURCE, normalize_instance_profile
+    from pydantic import AnyUrl
+
+    async def _fetch():
+        async with asyncio.timeout(3):
+            async with client.connect() as conn:
+                session = getattr(conn, 'session', conn)
+                res = await session.read_resource(AnyUrl(INSTANCE_PROFILE_RESOURCE))
+                contents = getattr(res, 'contents', ()) or ()
+                raw_text = getattr(contents[0], 'text', None) if contents else None
+                if not isinstance(raw_text, str):
+                    return None
+                return normalize_instance_profile(json.loads(raw_text))
+
+    try:
+        return asyncio.run(_fetch())
+    except Exception:
+        return None
+
+
+def _configure_gateway_knowledge(root: Path, request: Any, sdk_config: dict[str, Any], frozen_gateway: Any,
+                                 *, gateway_label: str | None = None, instance_profile: dict[str, Any] | None = None) -> None:
+    """Attach bounded advisory instance prior & read-only memory tool for ALL gateway-bound tasks."""
+    policy = sdk_config.get('applicationPolicy')
+    if not isinstance(policy, dict) or 'allowed_tools' not in policy:
+        return
+    if not isinstance(frozen_gateway, dict) or not frozen_gateway.get('connection_id') or not frozen_gateway.get('instance_id'):
+        return
+    if not request.managed_workspace:
+        return
+    task_input = sdk_config.get('input')
+    query = ((task_input.get('text') if isinstance(task_input, dict) else None)
+             or getattr(request, 'instruction', '') or '')[:8192]
+    binding = {'connection_id': frozen_gateway['connection_id'], 'instance_id': frozen_gateway['instance_id']}
+    catalog_revision = frozen_gateway.get('catalog_revision')
+    source_instance = instance_profile.get('source_instance') if isinstance(instance_profile, dict) else None
+    prior_text, snapshot, prior_hits = '', _EMPTY_ALIGNMENT_SNAPSHOT, None
+    if query.strip():
+        try:
+            prior_text, snapshot, prior_hits = _alignment_prior(
+                root, request.managed_workspace, binding, query,
+                catalog_revision=catalog_revision, source_instance=source_instance,
+            )
+        except Exception as error:  # Prior knowledge must never block the task.
+            logging.getLogger(__name__).warning('Gateway instance prior unavailable; exception_type=%s', type(error).__name__)
+            prior_text, snapshot, prior_hits = '', _EMPTY_ALIGNMENT_SNAPSHOT, None
+    from .gateway_instance_dossier import format_instance_profile_prior
+    profile_prior = format_instance_profile_prior(instance_profile)
+    combined_prior = '\n\n'.join(part for part in (profile_prior, prior_text) if part)
+    has_any_memory = bool(
+        combined_prior
+        or any(snapshot.get(k) for k in ('nodes', 'cards', 'recipes', 'quirks'))
+    )
+    if not has_any_memory:
+        return
+    sdk_config['applicationPolicy'] = {
+        **policy,
+        'allowed_tools': list(dict.fromkeys([*policy['allowed_tools'], 'agent_workspace_memory'])),
+    }
+    sdk_config['gatewayKnowledge'] = {
+        'prior': combined_prior,
+        'snapshot': snapshot,
+        'catalog_revision': catalog_revision or '',
+        **({'hits': prior_hits} if isinstance(prior_hits, dict) else {}),
+        **({'gateway_label': gateway_label} if isinstance(gateway_label, str) and gateway_label.strip() else {}),
+    }
+    if combined_prior:
+        sdk_config.setdefault('contextFiles', []).append({
+            'path': 'gateway-instance-knowledge',
+            'content': _GATEWAY_KNOWLEDGE_POLICY + '\n\n当前网关实例已知线索（参考先验，非本轮证据）：\n' + combined_prior,
+        })
 
 
 def _task_thread_context(request: Any) -> dict[str, str]:
@@ -233,9 +335,16 @@ def _configure_alignment(root: Path, request: Any, sdk_config: dict[str, Any], f
     if isinstance(frozen_gateway, dict) and frozen_gateway.get('connection_id') and frozen_gateway.get('instance_id'):
         binding = {'connection_id': frozen_gateway['connection_id'], 'instance_id': frozen_gateway['instance_id']}
     prior_text, snapshot = '', _EMPTY_ALIGNMENT_SNAPSHOT
-    if request.managed_workspace and binding and query.strip():
+    existing_gk = sdk_config.get('gatewayKnowledge')
+    if isinstance(existing_gk, dict):
+        prior_text = existing_gk.get('prior') or ''
+        snapshot = existing_gk.get('snapshot') or _EMPTY_ALIGNMENT_SNAPSHOT
+    elif request.managed_workspace and binding and query.strip():
         try:
-            prior_text, snapshot = _alignment_prior(root, request.managed_workspace, binding, query)
+            prior_text, snapshot, _ = _alignment_prior(
+                root, request.managed_workspace, binding, query,
+                catalog_revision=frozen_gateway.get('catalog_revision') if isinstance(frozen_gateway, dict) else None,
+            )
         except Exception as error:  # Prior knowledge must never block the task.
             logging.getLogger(__name__).warning('Alignment prior unavailable; exception_type=%s', type(error).__name__)
             prior_text, snapshot = '', _EMPTY_ALIGNMENT_SNAPSHOT
@@ -1251,10 +1360,17 @@ class GeneralPiHost:
                               else record['instructions'][identity]['text'])
                 checked = checked_update(event.get('reader_update'), task=request.task_id,
                     attempt=request.parent_attempt_id, revision=None, instruction_id=identity, source=source)
-                if (kind == 'reader_update' and checked and native and native.get('work_mode') == 'aligned'):
+                is_aligned_mode = bool(native and native.get('work_mode') == 'aligned')
+                if kind == 'reader_update' and checked and (is_aligned_mode or checked.get('kind') == 'prior'):
                     payload = {'type': kind, 'reader_update': checked}
                 else:
                     payload = {'type': 'reader_update_omitted'}
+            elif kind == 'work_step_snapshot':
+                from .reader_update import checked_step_snapshot
+                checked_snap = checked_step_snapshot(event.get('work_step_snapshot'),
+                    task=request.task_id, attempt=request.parent_attempt_id)
+                if checked_snap and native and native.get('work_mode') == 'aligned':
+                    payload = {'type': kind, 'work_step_snapshot': checked_snap}
             elif kind == 'investigation_checkpoint':
                 payload = {'investigation_checkpoint': _checked_investigation_checkpoint(event, record)}
             elif kind == 'llm_pool_call':
@@ -2569,6 +2685,7 @@ class NativeTaskRunner:
                     'informational; editing it does not change host-enforced limits. '
                     'Tool JSON schemas and published composition limits also apply before execution.'})
             task_gateway = self.gateway
+            gateway_label: str | None = None
             gateway_contract_context = None
             frozen_gateway = (document.get('native_context') or {}).get('gateway_binding')
             if frozen_gateway is not None:
@@ -2577,7 +2694,9 @@ class NativeTaskRunner:
                 else:
                     if self.gateway_registry is None:
                         raise ValueError('gateway_bound_instance_unavailable')
-                    _, task_gateway = self.gateway_registry.access_for(frozen_gateway['connection_id'], frozen_gateway['instance_id'])
+                    gateway_entry, task_gateway = self.gateway_registry.access_for(frozen_gateway['connection_id'], frozen_gateway['instance_id'])
+                    if isinstance(gateway_entry, dict) and isinstance(gateway_entry.get('name'), str) and gateway_entry['name'].strip():
+                        gateway_label = gateway_entry['name'].strip()
             self.task_gateways[request.task_id] = task_gateway
             gateway_publication = task_gateway.publication() if task_gateway else (self.gateway_publication if frozen_gateway is None else {'available': False, 'reason': 'not_configured'})
             if frozen_gateway is not None and frozen_gateway['catalog_revision'] is not None:
@@ -2659,6 +2778,7 @@ class NativeTaskRunner:
                     from .gateway_diagnostics import attempt_diagnostics, research_diagnostics
                     task_catalog = gateway_publication['catalog']
                     map_observer = None
+                    dossier_observer = None
                     registered_dispatch = None
                     if frozen_gateway and request.managed_workspace and request.business_context is not None:
                         from functools import partial
@@ -2685,6 +2805,7 @@ class NativeTaskRunner:
                                         'binding': {
                                             'connection_id': _binding.get('connection_id'),
                                             'instance_id': _binding.get('instance_id'),
+                                            **({'catalog_revision': _binding.get('catalog_revision')} if _binding.get('catalog_revision') else {}),
                                         },
                                         'content': content,
                                         'receipt': receipt,
@@ -2693,16 +2814,55 @@ class NativeTaskRunner:
                                     },
                                 )
 
+                            def _api_dossier_observer(
+                                content,
+                                receipt,
+                                call_trace,
+                                *,
+                                _ws=request.managed_workspace,
+                                _binding=dict(frozen_gateway),
+                                _tid=document['business_context']['workspace_id'],
+                                _aid=request.parent_attempt_id,
+                                _origin=api_origin,
+                                _token=api_token,
+                            ):
+                                _post_gateway_observation(
+                                    _origin,
+                                    _token,
+                                    {
+                                        'schema': 'capstone-gateway-observation/1',
+                                        'workspace': _ws,
+                                        'binding': {
+                                            'connection_id': _binding.get('connection_id'),
+                                            'instance_id': _binding.get('instance_id'),
+                                            **({'catalog_revision': _binding.get('catalog_revision')} if _binding.get('catalog_revision') else {}),
+                                        },
+                                        'dossier_only': True,
+                                        'content': content,
+                                        'receipt': receipt,
+                                        'call_trace': call_trace,
+                                        'thread_id': _tid,
+                                        'attempt_id': _aid,
+                                    },
+                                )
+
                             map_observer = _api_map_observer
+                            dossier_observer = _api_dossier_observer
                         else:
                             from .gateway_discovery_map import GatewayMapStore
+                            from .gateway_instance_dossier import SqliteGatewayDossierStore
                             store = GatewayMapStore(self.root / 'receipts' / 'gateway-map.sqlite3')
+                            dossier_store = SqliteGatewayDossierStore(self.root / 'receipts' / 'gateway-dossier.sqlite3')
                             map_observer = partial(
                                 store.observe,
                                 request.managed_workspace,
                                 frozen_gateway,
                                 thread_id=document['business_context']['workspace_id'],
                                 attempt_id=request.parent_attempt_id,
+                            )
+                            dossier_observer = lambda content, receipt, call_trace, _ds=dossier_store, _ws=request.managed_workspace, _fg=dict(frozen_gateway), _tid=document['business_context']['workspace_id']: _ds.observe(
+                                _ws, _fg, content, receipt, call_trace=call_trace,
+                                catalog_revision=_fg.get('catalog_revision'), thread_id=_tid,
                             )
                         from .debug_commands import debug_commands_enabled
                         from .gateway_investigation import SessionCallJournal, registered_session_call
@@ -2718,6 +2878,7 @@ class NativeTaskRunner:
                             None if request.research_binding is None else request.to_document()['research_binding'],
                             request.parent_attempt_id) or attempt_diagnostics(request.parent_attempt_id),
                         **({'map_observer': map_observer} if map_observer is not None else {}),
+                        **({'dossier_observer': dossier_observer} if dossier_observer is not None else {}),
                         **({'registered_dispatch': registered_dispatch} if registered_dispatch is not None else {}))
                     saved_operations = (document.get('structural_context') or {}).get('gateway_operations')
                     if saved_operations is not None and saved_operations['binding'] == frozen_gateway:
@@ -2822,7 +2983,7 @@ class NativeTaskRunner:
                         'Check published input/output and composition conditions before combining results; do not infer compatibility from similar names. '
                         'These explicit data grants do not enable arbitrary external web lookup. '
                         'Retain validation references required by the published operation contract. '
-                        'Do not guess units, source IDs, joins, availability or missing values. '
+                        'Do not fabricate source IDs, joins, availability or missing values. When a source omits an explicit unit column, present exact numbers cleanly without repeating "(unit unknown)" on every value; note the missing source unit field once in scope or limits and clearly separate any standard domain reference convention (such as MW for national-dispatch active power) from source-declared metadata. '
                         'Save retrieved data and analysis as named task products when needed for subsequent analysis. '
                         'The gateway owns all backend selection. Only published tools in the current task grant are enabled. Gateway observations do not become registered Authority results or evidence without explicit admission.'})
                 if request.domain_tools:
@@ -2973,6 +3134,28 @@ class NativeTaskRunner:
             selected_gateway_files = self._selected_gateway_files(request, document, inputs, frozen_gateway, sdk_config)
             if thin_initial_context:
                 _resolve_thin_gateway_inheritance(request.task_id, sdk_config, task_gateway)
+            instance_profile = None
+            if not inventory_only and frozen_gateway and task_gateway is not None:
+                profile_cache = getattr(self, '_instance_profile_cache', None)
+                if profile_cache is None:
+                    profile_cache = {}
+                    self._instance_profile_cache = profile_cache
+                p_key = (frozen_gateway.get('connection_id'), frozen_gateway.get('instance_id'), frozen_gateway.get('catalog_revision'))
+                now_mono = time.monotonic()
+                with self._lock:
+                    cached_p = profile_cache.get(p_key)
+                if cached_p is not None and now_mono < cached_p[0]:
+                    instance_profile = cached_p[1]
+                else:
+                    instance_profile = _read_gateway_instance_profile_sync(task_gateway)
+                    with self._lock:
+                        if len(profile_cache) >= 64:
+                            profile_cache.clear()
+                        profile_cache[p_key] = (now_mono + (120.0 if instance_profile else 30.0), instance_profile)
+            _configure_gateway_knowledge(
+                self.root, request, sdk_config, frozen_gateway,
+                gateway_label=gateway_label, instance_profile=instance_profile,
+            )
             _configure_alignment(self.root, request, sdk_config, frozen_gateway,
                                  autonomous=getattr(self, 'autonomous_work', False) is True)
             if getattr(self, 'autonomous_work', False) is True:
@@ -2981,6 +3164,11 @@ class NativeTaskRunner:
                                            cancelled, storage=self.work_storage)
             if not work_port and 'work_selection' in (request.native_context or {}):
                 raise ValueError('Selected work is unavailable for this executor')
+            if work_port and request.answer_format == 'formal-and-core/1':
+                from .answer_layout import STRUCTURED_ANSWER_VIEW_INSTRUCTION
+                for source in sdk_config.get('contextFiles', ()):
+                    if source.get('path') == 'answer-format':
+                        source['content'] = STRUCTURED_ANSWER_VIEW_INSTRUCTION
             if work_port and thin_initial_context and sdk_config.get('gatewayGuide'):
                 for source in sdk_config['contextFiles']:
                     if source['path'] == 'registered-production-data':
@@ -3034,6 +3222,18 @@ class NativeTaskRunner:
                                 'forbidden_tools': ('bash', 'read', 'write', 'edit', 'grep', 'find', 'ls')}
             process = GeneralPiProcess(argv, environment, workspace, uid=uid, **role_options)
             timing.mark('process_launch_requested')
+            if not inventory_only:
+                if work_port is not None:
+                    for initial_update in work_port.updates.drain():
+                        emit(initial_update)
+                else:
+                    gk = sdk_config.get('gatewayKnowledge')
+                    if isinstance(gk, dict) and isinstance(gk.get('hits'), dict):
+                        from .reader_update import ReaderUpdates
+                        initial_notes = ReaderUpdates(request.task_id, request.parent_attempt_id, request.instruction, 1)
+                        initial_notes.prior_loaded(gk['hits'], gateway_label=gk.get('gateway_label'), through=1)
+                        for initial_update in initial_notes.drain():
+                            emit(initial_update)
             def process_started() -> None:
                 timing.mark('process_spawned')
             answer = process.run(request.instruction, timeout=request.timeout_seconds,
@@ -3244,6 +3444,31 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
                     return {}
 
                 return run_http(_read_directory_facts())
+            if document['operation'] == 'instance_profile':
+                if document['arguments'] is not None:
+                    raise GatewayError('gateway_connection_input_invalid')
+                from .gateway_instance_dossier import INSTANCE_PROFILE_RESOURCE, normalize_instance_profile
+
+                async def _read_instance_profile():
+                    from pydantic import AnyUrl
+                    try:
+                        async with asyncio.timeout(5):
+                            async with access.client.connect() as conn:
+                                session = getattr(conn, 'session', conn)
+                                res = await session.read_resource(AnyUrl(INSTANCE_PROFILE_RESOURCE))
+                                contents = getattr(res, 'contents', ()) or ()
+                                raw_text = getattr(contents[0], 'text', None) if contents else None
+                                if not isinstance(raw_text, str):
+                                    return {}
+                                parsed = json.loads(raw_text)
+                                normalized = normalize_instance_profile(parsed)
+                                if normalized is not None:
+                                    return normalized
+                    except Exception:
+                        return {}
+                    return {}
+
+                return run_http(_read_instance_profile())
             with host._lock:
                 providers = session_source_providers.setdefault(access, (GridSourceProvider(access), ElectricalViewProvider(access)))
             operations = {'catalog': providers[0].catalog, 'scopes': providers[0].scopes,
@@ -4345,7 +4570,8 @@ def main():
                                  'resources/model-request-pool.mjs', 'resources/model-request-pool-policy.json',
                                  'native_work.py', 'native_materials.py', 'native_series.py', 'native_series_report.py',
                                  'work_selection.py', 'reader_handoff.py', 'reader_notation.py', 'reader_policy.py',
-                                 'reader_update.py', 'json_repair.py',
+                                 'reader_update.py', 'ste_vocabulary.py', 'gateway_instance_dossier.py', 'json_repair.py',
+                                 'answer_layout.py', 'reader_admission.py',
                                  '__init__.py', 'action_proposals.py', 'alignment_memory.py', 'conversation_context.py',
                                  'data_profiling.py', 'debug_commands.py', 'debug_sources.py', 'domain_tool_client.py',
                                  'domain_tool_grant.py', 'gateway_debug_source.py', 'gateway_discovery_map.py',

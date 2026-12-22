@@ -178,12 +178,26 @@ def create_host_app(
             with wake_lock:
                 last_wake = time.monotonic()
 
+    warm_gateways = None
+
+    async def refresh_gateways():
+        while True:
+            try:
+                await asyncio.to_thread(warm_gateways)
+            except Exception as error:
+                logging.getLogger(__name__).warning("Gateway initialization unavailable (%s)", type(error).__name__)
+            await asyncio.sleep(60)
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         diagrams.prewarm()
+        refresh = asyncio.create_task(refresh_gateways()) if warm_gateways else None
         try:
             yield
         finally:
+            if refresh:
+                refresh.cancel()
+                await asyncio.gather(refresh, return_exceptions=True)
             diagrams.close()
 
     app = FastAPI(title="capstone-agent", docs_url=None, redoc_url=None,
@@ -1192,10 +1206,21 @@ def create_host_app(
             resolved_alignment_card_store = PostgresAlignmentCardStore(thread_dsn)
             resolved_alignment_card_store.initialize()
 
-        register_grid_source_routes(app, executor_provider=lambda: native_artifact_executor,
-                                    authorize=authorize_grid_source, thread_service=thread_service,
+        resolved_gateway_dossier_store = None
+        if isinstance(thread_dsn, str) and thread_dsn:
+            from .gateway_dossier_pg import PostgresGatewayDossierStore
+            resolved_gateway_dossier_store = PostgresGatewayDossierStore(thread_dsn)
+            resolved_gateway_dossier_store.initialize()
+
+        warm, seed_gateway = register_grid_source_routes(app, executor_provider=lambda: native_artifact_executor,
+                                    authorize=authorize_grid_source,
+                                    authorize_knowledge=require_private_thread,
+                                    thread_service=thread_service,
                                     gateway_map_store=resolved_gateway_map_store,
-                                    alignment_card_store=resolved_alignment_card_store)
+                                    alignment_card_store=resolved_alignment_card_store,
+                                    gateway_dossier_store=resolved_gateway_dossier_store)
+        if callable(getattr(native_artifact_executor, 'gateway_connections', None)):
+            warm_gateways = warm
 
         @app.post("/api/v1/internal/alignment-prior")
         async def post_alignment_prior(request: Request):
@@ -1209,12 +1234,24 @@ def create_host_app(
                 document = checked_prior_request(json.loads(raw))
             except (ValueError, UnicodeError):
                 raise HTTPException(400, 'alignment_prior_request_invalid') from None
-            map_store, card_store = resolved_gateway_map_store, resolved_alignment_card_store
+            map_store, card_store, dossier_store = (
+                resolved_gateway_map_store, resolved_alignment_card_store, resolved_gateway_dossier_store
+            )
 
             def recall() -> dict:
+                seed_gateway(document['workspace'], document['binding'], document.get('source_instance'))
                 nodes, edges = ([], []) if map_store is None else map_store.all_items(document['workspace'], document['binding'])
                 cards = [] if card_store is None else card_store.list(document['workspace'], document['binding'])
-                result = recall_prior(nodes, edges, cards, document['query'])
+                dossier_items = ({'recipes': [], 'quirks': []} if dossier_store is None else
+                                 dossier_store.list_items(
+                                     document['workspace'], document['binding'],
+                                     current_catalog_revision=document.get('catalog_revision'),
+                                 ))
+                result = recall_prior(
+                    nodes, edges, cards, document['query'],
+                    recipes=dossier_items['recipes'], quirks=dossier_items['quirks'],
+                    source_instance=document.get('source_instance'),
+                )
                 if card_store is not None and result['card_ids']:
                     card_store.touch(document['workspace'], document['binding'], result['card_ids'])
                 return result
@@ -1254,16 +1291,27 @@ def create_host_app(
                 raise HTTPException(400, str(error) or 'invalid gateway observation') from None
 
             store = resolved_gateway_map_store
+            dossier_store = resolved_gateway_dossier_store
+            dossier_only = body.get('dossier_only') is True
+            call_trace = body.get('call_trace') if isinstance(body.get('call_trace'), dict) else None
             def persist() -> int:
                 assert store is not None
                 written = 0
                 if content is not None:
                     assert isinstance(receipt, dict)
-                    written += int(store.observe(
-                        ws, binding, content, receipt,
-                        thread_id=body.get('thread_id'),
-                        attempt_id=body.get('attempt_id'),
-                    ) or 0)
+                    if not dossier_only:
+                        written += int(store.observe(
+                            ws, binding, content, receipt,
+                            thread_id=body.get('thread_id'),
+                            attempt_id=body.get('attempt_id'),
+                        ) or 0)
+                    if dossier_store is not None:
+                        written += int(dossier_store.observe(
+                            ws, binding, content, receipt,
+                            call_trace=call_trace,
+                            catalog_revision=binding.get('catalog_revision') if isinstance(binding, dict) else None,
+                            thread_id=body.get('thread_id'),
+                        ) or 0)
                 if session_call is not None:
                     if store.record_session_call(
                         workspace=ws,

@@ -885,6 +885,49 @@ test('agent_tool_load with appendLoads auto-includes companions unless legacy mo
 
   const legacyOptIn=JSON.parse((await legacyController.tools[1].execute('load-opt-in',{names:['data_gateway_list_slice_views'],include_companions:true})).content[0].text);
   assert.ok(legacyOptIn.auto_included_companions.includes('data_gateway_describe_slice_view'));
+
+  const hooks=new Map();
+  legacyController.configure({on:(name,fn)=>hooks.set(name,fn),getActiveTools:()=>[],setActiveTools:()=>{}});
+  assert.deepEqual(legacyController.activeToolNames(),[]);
+  hooks.get('turn_end')?.();
+  assert.deepEqual(legacyController.activeToolNames(),['data_gateway_describe_slice_view','data_gateway_list_slice_views','data_gateway_run_slice_view']);
+});
+
+test('thin tool view delegates discovery-owned tools even when marked stable and retains truncated activation summary',async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'capstone-thin-load-'));
+  try{
+    const hugeSchema={type:'object',properties:Object.fromEntries(Array.from({length:40},(_,i)=>['col_'+i,{type:'string',description:'x'.repeat(200)}]))};
+    const publications={
+      gateway_big:{description:'Large schema gateway tool',inputSchema:{type:'object',properties:{key:{type:'string'}}},outputSchema:hugeSchema},
+    };
+    const tools=[{name:'gateway_big',label:'gateway_big',description:'Large schema gateway tool',parameters:publications.gateway_big.inputSchema,execute:async()=>({content:[{type:'text',text:'ok'}]})},
+      {name:'native_read',label:'native_read',description:'Read file',parameters:{type:'object'},execute:async()=>({content:[{type:'text',text:'ok'}]})},
+      {name:'native_optional',label:'native_optional',description:'Optional tool',parameters:{type:'object'},execute:async()=>({content:[{type:'text',text:'ok'}]})},
+    ];
+    const discovery=createToolDiscovery({tools:[tools[0]],publications,admittedNames:['gateway_big'],cwd:dir,appendLoads:true});
+    const hooks=new Map();let active=[];
+    discovery.configure({on:(n,f)=>hooks.set(n,f),getActiveTools:()=>active,setActiveTools:n=>{active=n;}});
+    const thin=host.createThinToolView(['gateway_big','native_read','native_optional'],['gateway_big','native_read']);
+    thin.project({tools});
+    const loader=thin.loader(discovery.tools[1],discovery.ownsTool);
+
+    const first=JSON.parse((await loader.execute('load-gw-1',{names:['gateway_big']})).content[0].text);
+    assert.equal(first.preview_truncated,true);
+    assert.equal(first.activation,'next_turn');
+    assert.deepEqual(first.loaded,['gateway_big']);
+    assert.deepEqual(first.active_tools,['gateway_big']);
+
+    hooks.get('turn_end')?.();
+    const repeatGw=JSON.parse((await loader.execute('load-gw-2',{names:['gateway_big']})).content[0].text);
+    assert.equal(repeatGw.activation,'already_active');
+    assert.deepEqual(repeatGw.active_tools,['gateway_big']);
+
+    const stableRes=JSON.parse((await loader.execute('load-native',{names:['native_read','native_optional']})).content[0].text);
+    assert.deepEqual(stableRes.loaded,['native_optional']);
+    assert.deepEqual(stableRes.already_active,['native_read']);
+  }finally{
+    await rm(dir,{recursive:true,force:true});
+  }
 });
 
 

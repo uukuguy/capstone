@@ -119,6 +119,7 @@ export default function ThreadWorkspace({ preparation, sidebar, heading, childre
   }, [currentNavOpen, expanded, share])
   const headingBar=<div className={conversationOnly ? 'workspace-workhead' : 'thread-workspace-heading'}>{heading}
     <div className="workspace-session-tools" role="group" aria-label="会话工具">
+    {sharedNavigation?.threadGatewayLabel && <span className="thread-gateway-label" title={`当前会话网关：${sharedNavigation.threadGatewayLabel}`}>网关 · {sharedNavigation.threadGatewayLabel}</span>}
     {!expanded && workspaceActions}
     {sharedNavigation?.copilot?.available && (
       <button

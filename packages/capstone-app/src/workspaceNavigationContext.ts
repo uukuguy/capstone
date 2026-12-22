@@ -22,6 +22,7 @@ export type WorkspaceNavigationState={
   panelId:string
   toggleRef:RefObject<HTMLButtonElement|null>
   gateway:GatewayConnectionStatus|undefined
+  threadGatewayLabel?:string
   catalog:ThreadListPage|null
   refreshCatalog:()=>void
   myRole?:WorkspaceMemberRole

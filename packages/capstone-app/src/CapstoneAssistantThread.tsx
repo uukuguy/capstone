@@ -8,6 +8,7 @@ import WelcomeConnections from './WelcomeConnections'
 import {instructionProductScopes,instructionProductLabel,type InstructionProductScope} from './instructionProducts'
 import ResearchProgressSummary from './ResearchProgressSummary'
 import ReaderProgress from './ReaderProgress'
+import AnswerResultView, {parseAnswerView, type AnswerView} from './AnswerResultView'
 import {readerUpdate, readerUpdates, type ReaderUpdate} from './readerUpdates'
 import {applicationCapacity,observeCapacity} from './applicationCapacity'
 import {capacityFailureNotice} from './capacityFailure'
@@ -653,6 +654,9 @@ export function projectAssistantMessages(events: readonly EventEnvelope[], instr
             coreReply: event.visibility === 'public' && completed && answer !== missingReaderMessage
               ? (typeof event.payload.answer_core_summary === 'string' ? readerMessage(event.payload.answer_core_summary.trim()) : '')
                 || (key ? recoveredSummaries.get(key) : undefined) : undefined,
+            answerView: event.visibility === 'public' && completed && answer && answer !== missingReaderMessage
+              ? parseAnswerView(event.payload.answer_view)
+              : undefined,
             toolCount: relatedTools,
             modelContextId: event.modelContextId || (key ? contextByAttempt.get(key)?.modelContextId : undefined),
             selectionRevision: event.selectionRevision || (key ? contextByAttempt.get(key)?.selectionRevision : undefined),
@@ -1170,7 +1174,7 @@ export function ResultProjectionCard({ projection, tableId, onFocusElement, rowS
   </section>
 }
 
-function FoldableAnswer({ id, attemptId, text, author, finishedAt, summary, toolbar }: { id: string; attemptId: string; text: string; author: string; finishedAt?: string; summary?: string; toolbar?: ReactNode }) {
+function FoldableAnswer({ id, attemptId, text, author, finishedAt, summary, answerView, toolbar }: { id: string; attemptId: string; text: string; author: string; finishedAt?: string; summary?: string; answerView?: AnswerView; toolbar?: ReactNode }) {
   const body = useRef<HTMLDivElement>(null)
   const { collapsed, toggle } = useContext(AnswerReadingContext)
   // The zero-layout fallback is used by server/test rendering. Browsers use the
@@ -1178,7 +1182,7 @@ function FoldableAnswer({ id, attemptId, text, author, finishedAt, summary, tool
   const [foldable, setFoldable] = useState(text.length > 220 || text.split('\n').length > 3)
   const [previewHeight, setPreviewHeight] = useState(51.15)
   useLayoutEffect(() => {
-    if (summary !== undefined) return
+    if (summary !== undefined || answerView !== undefined) return
     const node = body.current
     if (!node) return
     const measure = () => {
@@ -1193,8 +1197,8 @@ function FoldableAnswer({ id, attemptId, text, author, finishedAt, summary, tool
     observer?.observe(node)
     window.addEventListener('resize', measure)
     return () => { observer?.disconnect(); window.removeEventListener('resize', measure) }
-  }, [text, summary])
-  const canFold = summary !== undefined || foldable
+  }, [text, summary, answerView])
+  const canFold = summary !== undefined || answerView !== undefined || foldable
   const folded = canFold && collapsed.has(id)
   useLayoutEffect(() => {
     if (!hasAnswerArrival(attemptId) || !body.current || folded || document.visibilityState !== 'visible') return
@@ -1220,17 +1224,21 @@ function FoldableAnswer({ id, attemptId, text, author, finishedAt, summary, tool
   return <div className={`capstone-answer${folded ? ' is-collapsed' : ''}`} data-answer-state={folded ? 'collapsed' : 'expanded'}>
     <div className="capstone-answer-header"><span className="capstone-chat-role">{author}</span>
       {finishedAt && <InstructionTime value={finishedAt} completion />}
-      {canFold && <button type="button" className={`capstone-answer-toggle${folded ? ' is-collapsed' : ''}`} aria-label={folded ? '展开完整回答' : '折叠回答'} title={folded ? '展开完整回答' : '收起回答'} aria-expanded={!folded} aria-controls={`${id}-content`} onClick={(event) => toggle(id, event.currentTarget)}>{folded ? <ChevronDown aria-hidden="true" /> : <ChevronUp aria-hidden="true" />}</button>}
+      {canFold && <button type="button" className={`capstone-answer-toggle${folded ? ' is-collapsed' : ''}`} aria-label={folded ? '展开完整回答' : '折叠回答'} title={folded ? '展开完整回答' : '收起回答'} aria-expanded={!folded} aria-controls={`${id}-content`} onClick={(event) => toggle(id, event.currentTarget)}><span className="capstone-answer-toggle-label">{folded ? '展开完整回答' : '折叠完整回答'}</span>{folded ? <ChevronDown aria-hidden="true" /> : <ChevronUp aria-hidden="true" />}</button>}
     </div>
     {toolbar}
     <div className="capstone-answer-body">
-      {folded && summary !== undefined ? <div id={`${id}-content`} className="capstone-answer-summary" aria-label="答复摘要">
-        {summary ? <MarkdownMessage>{answerSummaryMarkdown(summary)}</MarkdownMessage> : <p>暂无回答摘要。</p>}
+      {answerView ? (
+        <div ref={folded ? undefined : body} id={`${id}-content`} className={folded ? 'capstone-answer-summary' : 'capstone-answer-content'} aria-label={folded ? '答复摘要' : undefined}>
+          <AnswerResultView view={answerView} folded={folded} />
+        </div>
+      ) : folded && summary !== undefined ? <div id={`${id}-content`} className="capstone-answer-summary" aria-label="答复摘要">
+        <MarkdownMessage>{answerSummaryMarkdown(summary)}</MarkdownMessage>
       </div> : <div ref={body} id={`${id}-content`} className={`capstone-answer-content${folded ? ' is-collapsed' : ''}`} style={folded ? { maxHeight: previewHeight } : undefined} aria-hidden={folded || undefined} inert={folded || undefined}>
         <MarkdownMessage>{text}</MarkdownMessage>
       </div>}
     </div>
-    {folded && summary === undefined && <span className="visually-hidden">{text.slice(0, 220)}…</span>}
+    {folded && summary === undefined && !answerView && <span className="visually-hidden">{text.slice(0, 220)}…</span>}
   </div>
 }
 
@@ -1293,7 +1301,8 @@ function ChatMessage({ requestLocation, onOpenInstructionContext, resolveRequest
   const selectionRevision = typeof custom?.selectionRevision === 'string' ? custom.selectionRevision : undefined
   const answerModel = contextId === modelSummary?.contextId ? modelSummary : undefined
   const activities = Array.isArray(custom?.activities) ? custom.activities as ChatActivity[] : []
-  const coreReply = role === 'assistant' && hasText && typeof custom?.coreReply === 'string' ? custom.coreReply : ''
+  const coreReply = role === 'assistant' && hasText && typeof custom?.coreReply === 'string'
+    ? custom.coreReply.trim() || undefined : undefined
   const processStorageKey = `capstone-process-open:${typeof custom?.stepStorageKey === 'string' ? custom.stepStorageKey : attemptId}`
   const [activityOpen, setActivityOpen] = useState(() => {
     try { return localStorage.getItem(processStorageKey) === 'true' } catch { return false }
@@ -1419,13 +1428,13 @@ function ChatMessage({ requestLocation, onOpenInstructionContext, resolveRequest
         <p>{custom.retainedResearchGoal}</p>
       </details>}
       {custom?.recoveredDelivery === true && <ThreadSystemNotice tone="info">执行中断后已恢复交付。</ThreadSystemNotice>}
-      {role === 'assistant' && <ReaderProgress rows={updates} connected={connected} silentThrough={silentThrough}
+      {role === 'assistant' && <ReaderProgress rows={updates} connected={connected} silentThrough={silentThrough} startedAt={startedAt}
         state={messageState === 'running' ? 'running' : completedAnswer || pendingChoice ? 'complete' : 'stopped'}/>}
       {terminalNotice ? <>
         {typeof custom?.partialText === 'string' && custom.partialText && <MarkdownMessage>{custom.partialText}</MarkdownMessage>}
         <ThreadSystemNotice tone={custom?.terminalPhase === 'failed' ? 'error' : 'info'}><MarkdownMessage>{terminalNotice}</MarkdownMessage></ThreadSystemNotice>
       </> : completedAnswer ? <FoldableAnswer id={id} attemptId={attemptId} text={text} author={author} finishedAt={finishedAt}
-        summary={inlineExecution ? coreReply : undefined} toolbar={inlineExecution ? toolbar : undefined} /> : hasText
+        summary={inlineExecution ? coreReply : undefined} answerView={inlineExecution ? (custom?.answerView as AnswerView | undefined) : undefined} toolbar={inlineExecution ? toolbar : undefined} /> : hasText
         ? role==='assistant'?<MarkdownMessage>{text}</MarkdownMessage>:debugTurn?<><p>/debug {debugTurn[2]}</p><details><summary>查看本轮调查输入</summary><pre>{text}</pre></details></>:<MessagePrimitive.Parts components={{Text:()=> <MessagePartPrimitive.Text smooth={false} component="p" />}}/>
         : role === 'assistant' && (!updates.length || terminalWithoutText) && <span className={`capstone-chat-placeholder${terminalWithoutText ? ' is-terminal' : ''}`}>{terminalWithoutText ? 'Attempt 已结束，暂无可显示的回答。' : (custom?.initialThinking as InitialThinking|undefined)?.phase==='queued'?'等待执行…':'正在生成回答…'}</span>}
     </div>
@@ -1754,14 +1763,21 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
     return [...rows,{id:`user-${submittingThinking.id}`,role:'user' as const,content:submittingThinking.text,metadata:{custom:{source:'optimistic-submit'}}},{id:submittingThinking.id,role:'assistant' as const,content:'',status:{type:'running' as const},metadata:{custom:{source:'optimistic-submit',initialThinking:{text:'',phase:'queued',handedOff:false,startedAt:submittingThinking.at} satisfies InitialThinking,stepStorageKey:submittingThinking.id}}}]
   }, [thinkingPreviews, projectedMessages, events, instructionModels, systemNotices, historyAtLatest,submittingThinking,inputCatalog?.stored_resources])
   const firstPublicEventSeq = useMemo(() => events.reduce((first, event) => event.visibility === 'public' ? Math.min(first, event.eventSeq) : first, Number.POSITIVE_INFINITY), [events])
-  const [foldState, setFoldState] = useSessionViewState<{ thread: string | undefined; ids: string[]; through?: number; expanded?: string[] }>('conversation.folds',{ thread: storageKey, ids: [] })
-  const collapsedAnswers = new Set(foldState.thread === storageKey ? foldState.ids : [])
-  if (foldState.thread === storageKey && foldState.through !== undefined) {
-    const expanded = new Set(foldState.expanded)
+  const [foldState, setFoldState] = useSessionViewState<{ thread: string | undefined; ids: string[]; through?: number; expanded?: string[]; mode?: 'default' | 'folded' | 'unfolded' }>('conversation.folds',{ thread: storageKey, ids: [] })
+  const completedAnswers = allMessages.filter((message) => message.role === 'assistant' && message.status?.type === 'complete' && !message.metadata?.custom?.systemNotice)
+  const isSameFoldThread = foldState.thread === storageKey
+  const foldMode = isSameFoldThread ? (foldState.mode ?? 'default') : 'default'
+  const collapsedAnswers = new Set(isSameFoldThread ? foldState.ids : [])
+  const expandedAnswers = new Set(isSameFoldThread ? foldState.expanded : [])
+  if (foldMode === 'default') {
+    for (const message of completedAnswers) {
+      if (message.id && !expandedAnswers.has(message.id)) collapsedAnswers.add(message.id)
+    }
+  } else if (isSameFoldThread && foldState.through !== undefined) {
     for (const message of allMessages) {
       const sequence = message.metadata?.custom?.completionSequence
       if (message.id && message.status?.type === 'complete' && typeof sequence === 'number' &&
-          sequence <= foldState.through && !expanded.has(message.id)) collapsedAnswers.add(message.id)
+          sequence <= foldState.through && !expandedAnswers.has(message.id)) collapsedAnswers.add(message.id)
     }
   }
   const viewportRef = useRef<HTMLDivElement>(null)
@@ -1843,7 +1859,7 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
     repair()
     return()=>{observer?.disconnect();cancelAnimationFrame(frame)}
   },[storageKey,readingTailSpace])
-  type ReadingAnchor = { id: string; top: number; control?: HTMLButtonElement; instructionId?: string; element?: HTMLElement }
+  type ReadingAnchor = { id: string; top: number; control?: HTMLButtonElement; instructionId?: string; element?: HTMLElement; mode?: 'control' | 'history' }
   const scrollAnchor = useRef<ReadingAnchor | null>(null)
   const historyAnchor = useRef<ReadingAnchor | null>(null)
   const historyLoadToken = useRef(0)
@@ -1895,16 +1911,12 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
   function captureScrollAnchor(id: string, control: HTMLButtonElement) {
     const viewport = viewportRef.current
     if (!viewport) return
-    const nodes = Array.from(viewport.querySelectorAll<HTMLElement>('[data-message-id]'))
     setReadingLayoutChanging(true)
-    const instructionId = allMessages.find((message) => message.id === id)?.metadata?.custom?.instructionMessageId
-    const instructionIndex = typeof instructionId === 'string' ? allMessages.findIndex((message) => message.id === instructionId) : -1
-    scrollAnchor.current = { id, top: control.getBoundingClientRect().top, control,
-      instructionId: instructionIndex >= 0 ? instructionId as string : undefined }
+    scrollAnchor.current = { id, top: control.getBoundingClientRect().top, control, mode: 'control' }
   }
   function preserveControl(id: string, element: HTMLElement) {
     if (!viewportRef.current) return
-    scrollAnchor.current = { id, top: element.getBoundingClientRect().top, element }
+    scrollAnchor.current = { id, top: element.getBoundingClientRect().top, element, mode: 'control' }
     historyAnchor.current = null
     setReadingLayoutChanging(true)
   }
@@ -1950,22 +1962,34 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
     const control = anchor.control?.isConnected ? anchor.control : anchor.control ? answer?.querySelector<HTMLButtonElement>('.capstone-answer-toggle') : undefined
     const node = control || (anchor.element?.isConnected ? anchor.element : answer)
     if (anchor && node && viewport) {
-      let desired = viewport.scrollTop + node.getBoundingClientRect().top - anchor.top
-      const instruction = nodes.find((item) => item.dataset.messageId === anchor.instructionId)
+      let desired = Math.max(0, viewport.scrollTop + node.getBoundingClientRect().top - anchor.top)
+      const instruction = anchor.mode !== 'control'
+        ? nodes.find((item) => item.dataset.messageId === anchor.instructionId)
+        : undefined
       if (instruction) {
         const view = viewport.getBoundingClientRect()
         const question = instruction.getBoundingClientRect()
         const upper = viewport.scrollTop + question.top - view.top - 8
         const lower = viewport.scrollTop + question.bottom - view.bottom + 8
-        // Keep both ends of the associated instruction in view. An unusually
-        // tall instruction falls back to its start instead of another message.
+        // Keep both ends of the associated instruction in view for bulk history actions.
         desired = lower <= upper ? Math.min(upper, Math.max(lower, desired)) : upper
       }
-      const maximum = viewport.scrollHeight - viewport.clientHeight
-      // Collapsing the final reply can remove the scroll range required to
-      // keep its control in place. Preserve only the missing reading space.
-      if (desired > maximum + 1) setReadingTailSpace(readingTailSpace + desired - maximum)
-      else viewport.scrollTop = desired
+      const maximum = Math.max(0, viewport.scrollHeight - viewport.clientHeight)
+      // Collapsing a reply near the bottom can remove the scroll range required
+      // to keep its control pinned under the cursor. Add only the exact deficit,
+      // and reclaim surplus tail space smoothly without snapping.
+      if (desired > maximum + 1) {
+        const maxAllowedTail = Math.max(0, viewport.clientHeight - 80)
+        const nextTail = Math.min(maxAllowedTail, readingTailSpace + Math.ceil(desired - maximum))
+        viewport.scrollTop = maximum
+        if (nextTail > readingTailSpace) setReadingTailSpace(nextTail)
+      } else {
+        viewport.scrollTop = desired
+        if (readingTailSpace > 0) {
+          const surplus = Math.floor(maximum - desired)
+          if (surplus > 0) setReadingTailSpace(Math.max(0, readingTailSpace - surplus))
+        }
+      }
       control?.focus({ preventScroll: true })
     }
   }
@@ -1978,20 +2002,28 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
   }, [firstPublicEventSeq, historyAnchorRevision])
   useEffect(() => {
     if (!readingLayoutChanging) return
-    // Assistant-ui follows height changes while at the latest reply. Pause that
-    // behavior until the stable control and content resize settle.
+    // Pause auto-scroll and re-pin the active control across paint + late layout resizes.
     let second: number | undefined
+    const viewport = viewportRef.current
+    const anchor = scrollAnchor.current
+    const targetMessage = anchor && viewport
+      ? viewport.querySelector<HTMLElement>(`[data-message-id="${anchor.id}"]`)
+      : null
+    const resizeObserver = targetMessage && typeof ResizeObserver !== 'undefined'
+      ? new ResizeObserver(() => restoreReadingAnchor())
+      : undefined
+    if (targetMessage && resizeObserver) resizeObserver.observe(targetMessage)
     const first = window.requestAnimationFrame(() => {
       restoreReadingAnchor()
       second = window.requestAnimationFrame(() => {
         restoreReadingAnchor()
-        const anchor = scrollAnchor.current
-        if (anchor && historyAnchor.current === anchor) {
+        const currentAnchor = scrollAnchor.current
+        if (currentAnchor && historyAnchor.current === currentAnchor) {
           const nodes = Array.from(viewportRef.current?.querySelectorAll<HTMLElement>('[data-message-id]') || [])
-          const node = anchor.element?.isConnected ? anchor.element : nodes.find((item) => item.dataset.messageId === anchor.id)
+          const node = currentAnchor.element?.isConnected ? currentAnchor.element : nodes.find((item) => item.dataset.messageId === currentAnchor.id)
           // At a scroll boundary, the browser rounds the requested position.
           // Hold its actual landing point during the next history action.
-          if (node) historyAnchor.current = { ...anchor, top: node.getBoundingClientRect().top }
+          if (node) historyAnchor.current = { ...currentAnchor, top: node.getBoundingClientRect().top }
         }
         const pending = pendingHistoryAnchor.current
         const waitingForHistory = pending && (!pending.settled || firstPublicEventSeq >= pending.baselineFirstEventSeq)
@@ -2000,7 +2032,11 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
         setReadingLayoutChanging(false)
       })
     })
-    return () => { window.cancelAnimationFrame(first); if (second !== undefined) window.cancelAnimationFrame(second) }
+    return () => {
+      resizeObserver?.disconnect()
+      window.cancelAnimationFrame(first)
+      if (second !== undefined) window.cancelAnimationFrame(second)
+    }
   }, [readingLayoutChanging, foldState, readingTailSpace, firstPublicEventSeq])
   const previousStorageKey=useRef(storageKey)
   useEffect(() => {
@@ -2012,19 +2048,19 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
   }, [storageKey])
   function toggleAnswer(id: string, control: HTMLButtonElement) {
     historyAnchor.current = null
+    cancelReadingScrollIntent()
     control.focus({ preventScroll: true })
     captureScrollAnchor(id, control)
-    setReadingTailSpace(0)
     setFoldState((state) => {
       const ids = new Set(state.thread === storageKey ? state.ids : [])
       const expanded = new Set(state.thread === storageKey ? state.expanded : [])
       if (collapsedAnswers.has(id)) { ids.delete(id); expanded.add(id) }
       else { ids.add(id); expanded.delete(id) }
       return { thread: storageKey, ids:[...ids], expanded:[...expanded],
-        through: state.thread === storageKey ? state.through : undefined }
+        through: state.thread === storageKey ? state.through : undefined,
+        mode: state.thread === storageKey ? (state.mode ?? 'default') : 'default' }
     })
   }
-  const completedAnswers = allMessages.filter((message) => message.role === 'assistant' && message.status?.type === 'complete' && !message.metadata?.custom?.systemNotice)
   function organizeHistory(fold: boolean) {
     if (completedAnswers.some((message) => message.id && collapsedAnswers.has(message.id) !== fold)) {
       captureHistoryAnchor()
@@ -2032,7 +2068,7 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
     }
     const ids = fold ? completedAnswers.flatMap((message) => message.id ? [message.id] : []) : []
     const through = fold ? events.reduce((seq, event) => Math.max(seq, event.eventSeq), 0) : undefined
-    setFoldState({ thread: storageKey, ids, through })
+    setFoldState({ thread: storageKey, ids, through, mode: fold ? 'folded' : 'unfolded' })
   }
   const messages = allMessages
   const [locatingInstruction, setLocatingInstruction] = useState(false)
@@ -2140,12 +2176,16 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
     onPointerDown: (event: React.PointerEvent<HTMLElement>) => engageReadingScroll(event.currentTarget),
     onScroll: (event: React.UIEvent<HTMLElement>) => {
       const position = readingScroll.current
-      const top = event.currentTarget.scrollTop
+      const target = event.currentTarget
+      const top = target.scrollTop
       if (position.engaged) {
-        readingAbove.current = event.currentTarget.scrollHeight - event.currentTarget.clientHeight - top > 48
+        readingAbove.current = target.scrollHeight - target.clientHeight - top > 48
         if (!readingAbove.current) setReaderNotice(false)
+        if (readingTailSpace > 0 && top + target.clientHeight <= target.scrollHeight - readingTailSpace) {
+          setReadingTailSpace(0)
+        }
       }
-      if (position.engaged && top < position.top) prefetchOlder(event.currentTarget)
+      if (position.engaged && top < position.top) prefetchOlder(target)
       position.top = top
     },
     onKeyDown: cancelReadingScrollIntentForKey,
@@ -2191,7 +2231,7 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
   const normalizedActivity = activity.map((item) => typeof item === 'string' ? { id: item, label: item, source: 'capstone-harness', status: 'completed' as const } : item)
   const legacyActivity = activity.some((item) => typeof item === 'string')
   const waitingForAlignment = composerMode !== 'text' && inputCatalogLoading === true && !inputCatalog &&
-    activeInput.work_mode === 'aligned' && !lockDraft
+    activeInput.work_mode !== 'standard' && !lockDraft
   const runtime = useExternalStoreRuntime<ThreadMessageLike>({
     messages,
     convertMessage: (message) => message,
@@ -2207,7 +2247,7 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
         try {
         if (composerMode === 'text') {
           const sent=inputDraft
-          if(activeInput.context_product_refs?.length){await onSend('automatic',text.trim(),buildInputSubmission(text.trim(),{...emptyInputDraft(runtimeMode),context_product_refs:activeInput.context_product_refs}));setInputDraft(current=>current===sent?{...current,context_product_refs:[]}:current)}
+          if(activeInput.context_product_refs?.length){await onSend('automatic',text.trim(),buildInputSubmission(text.trim(),{...emptyInputDraft(runtimeMode),context_product_refs:activeInput.context_product_refs},false));setInputDraft(current=>current===sent?{...current,context_product_refs:[]}:current)}
           else await onSend('automatic', text.trim())
           returnToLatest()
           return
@@ -2296,8 +2336,7 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
     }}>
       <div className="capstone-assistant-runtime-label">{runtimeMode === 'capstone'&&<span role="img" aria-label={connectionState==='live'?'会话实时连接已连接':'会话实时连接未连接'} title={connectionState==='live'?'会话实时连接已连接':'会话实时连接未连接'} className={`assistant-live-dot${connectionState==='live'?' is-live':''}`}/>}{runtimeMode === 'pi_reference' ? 'Pi' : 'CAPSTONE'}{runtimeMode === 'capstone' && <span>· HARNESS</span>}<small>{runtimeStatus??'实时响应'}</small></div>
       <ThreadPrimitive.Root className="capstone-chat-runtime">
-        {(hasOlderHistory || !historyAtLatest || historyError) && <div className="capstone-chat-history-controls" aria-label="消息历史">
-          {hasOlderHistory && <button type="button" disabled={historyLoading} onClick={() => void olderMessages()}>{historyLoading ? '正在加载…' : '查看之前的对话'}</button>}
+        {(!historyAtLatest || historyError) && <div className="capstone-chat-history-controls" aria-label="消息历史">
           {!historyAtLatest && <button type="button" onClick={returnToLatest}>返回最新对话</button>}
           {historyError && <span role="alert">{historyError}</span>}
         </div>}
@@ -2308,7 +2347,7 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
           <ThreadPrimitive.Messages components={{ Message: ThreadChatMessage }} />
           {historyAtLatest && transcriptStatus}
           {readingTailSpace > 0 && <div aria-hidden="true" style={{ height: readingTailSpace, flexShrink: 0 }} />}
-        </div> : <ThreadPrimitive.Viewport ref={viewportRef} data-reading-key="conversation" className="capstone-chat-viewport" role="region" aria-label="会话内容" tabIndex={0} autoScroll={!restoringSessionPosition&&!readingLayoutChanging&&!locatingInstruction} scrollToBottomOnInitialize={false} scrollToBottomOnRunStart={false} {...readerEvents}>
+        </div> : <ThreadPrimitive.Viewport ref={viewportRef} data-reading-key="conversation" className="capstone-chat-viewport" role="region" aria-label="会话内容" tabIndex={0} autoScroll={isRunning&&!restoringSessionPosition&&!readingLayoutChanging&&!locatingInstruction} scrollToBottomOnInitialize={false} scrollToBottomOnRunStart={false} {...readerEvents}>
           {messages.length === 0 && <>{emptyState ?? <EmptyThreadState disabled={disabled} />}{(inputCatalog||inputCatalogLoading)&&<WelcomeConnections catalog={inputCatalog} gateway={welcomeGateway} profileId={activeInput.llm_profile_id} loading={inputCatalogLoading}/>}</>}
           <ThreadPrimitive.Messages components={{ Message: ThreadChatMessage }} />
           {historyAtLatest && transcriptStatus}
