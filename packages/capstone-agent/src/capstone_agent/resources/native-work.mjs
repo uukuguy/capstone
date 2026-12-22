@@ -215,7 +215,7 @@ export function projectWorkTools(context,isRead,available={},reconsider=false,lo
         const knownClock=state.timestamped&&bound;
         const scope_ref={type:'string',enum:[state.previousScope.scope_ref,...(opened?['current']:[])],
           ...(opened?{description:'Use the issued reference to keep the earlier bounds on the new file, or current to use only this request on an opened file.'}:{})};
-        return {...tool,description:'Calculate new measurements on the newly attached file using the previous time or frequency bounds.',
+        return {...tool,description:'Calculate new measurements for the selected file in inputs.previous_scope using its time or frequency bounds.',
           parameters:{...tool.parameters,properties:{scope_ref,...(multiple?{input:base.input}:{}),
             ...(!knownClock?{time_column:base.time_column}:{}),...(show?{delivery}:{})},
             required:['scope_ref',...(multiple&&bound?['input']:[]),...(show?['delivery']:[])]}};
@@ -264,8 +264,12 @@ export function projectWorkTools(context,isRead,available={},reconsider=false,lo
       return {...tool,description:'Search the admitted business tool catalog by purpose and return matching names.',
         parameters:{...tool.parameters,properties}};
     }
-    if(state?.compact&&tool.name==='agent_runtime_tools'&&!state.history){
-      const properties=Object.fromEntries(Object.entries(tool.parameters.properties).filter(([k])=>!k.startsWith('history_')));
+    if(state?.compact&&tool.name==='agent_runtime_tools'){
+      // Current resources are outside the history index. Keep paging and
+      // exact reads. Expose phrase search on navigation or an independent turn.
+      const byIndex=state.previousScope&&!state.indexed;
+      const properties=Object.fromEntries(Object.entries(tool.parameters.properties).filter(([k])=>
+        !k.startsWith('history_')||state.history&&!(byIndex&&k==='history_query')));
       return {...tool,parameters:{...tool.parameters,properties}};
     }
     if(tool.name!==workToolName)return tool;

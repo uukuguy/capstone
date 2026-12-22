@@ -990,7 +990,10 @@ class NativeWork:
                 inputs["draft"] = check
             if (inputs and usable and self.replacement and usable.replacement == self.replacement
                     and unresolved_scope(state["scope"], observations)):
-                inputs["previous_scope"] = self.replacement["offer"]
+                offer = self.replacement["offer"]
+                target = self.materials.records[offer["resource_id"]]
+                inputs["previous_scope"] = dict(offer, tool=SERIES, file_name=target["file_name"],
+                    version=target["version"], attached_here=offer["resource_id"] in (self.materials.attached or ()))
             claim = self.work.claim(capacity=self.capacity, historical=previous, capabilities=options,
                                     inputs=inputs, managed=True)
             packet = claim["view"]

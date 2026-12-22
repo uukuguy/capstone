@@ -500,3 +500,20 @@ test('multiple opened inputs require a choice among the issued variables',async(
   assert.ok(menu({...base,timestamped:false}).properties.time_column);
   assert.deepEqual(tools[1].parameters.properties.input,{type:'string'});
 });
+
+test('a current bound choice keeps history available by index and defers phrase search until navigation',async()=>{
+  const {projectWorkTools,workToolName}=await import('../src/capstone_agent/resources/native-work.mjs');
+  const names=['guide','history_role','history_query','history_index','history_indexes','history_before'];
+  const properties=Object.fromEntries(names.map(k=>[k,{type:'string'}]));
+  const tools=[{name:workToolName},{name:'agent_runtime_tools',parameters:{type:'object',properties}}];
+  const choice={scope_ref:'offered',resource_id:'new'};
+  const menu=extra=>projectWorkTools({tools},()=>false,{},false,null,{},
+    {compact:true,history:4,previousScope:choice,...extra}).tools
+      .find(t=>t.name==='agent_runtime_tools').parameters.properties;
+  assert.deepEqual(Object.keys(menu({})),names.filter(n=>n!=='history_query'));
+  assert.deepEqual(menu({indexed:true}),properties);
+  assert.deepEqual(menu({previousScope:null}),properties);
+  assert.deepEqual(menu({compact:false}),properties);
+  assert.deepEqual(Object.keys(menu({history:0})),['guide']);
+  assert.deepEqual(Object.keys(properties),names);
+});

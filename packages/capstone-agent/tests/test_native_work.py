@@ -4114,6 +4114,8 @@ def test_new_attachment_can_take_the_previous_window_but_never_its_results(tmp_p
         assert "results" not in inputs
         offer = inputs["previous_scope"]
         assert offer["resource_id"] == "B" and offer["variable"] == "CAPSTONE_INPUT_2"
+        assert offer["file_name"] == b["file_name"] and offer["version"] == b["version"]
+        assert offer["attached_here"] is True and offer["tool"] == "agent_series_analyze"
         assert offer["parameters"] == {"last_seconds": 60}
         assert "result_digest" not in str(offer) and "0.75 Hz" not in str(offer)
         tools = {t["function"]["name"]: t["function"] for t in sent[0]["tools"]}
@@ -4289,6 +4291,7 @@ def test_resume_an_unresolved_replacement_requires_a_new_choice(tmp_path, numeri
         assert "results" not in view and all(not f["attached_here"] for f in view["available"])
         offer = view["previous_scope"]
         assert offer["resource_id"] == "B" and offer["parameters"] == {"last_seconds": 60}
+        assert offer["attached_here"] is False and offer["file_name"] == b["file_name"]
         assert len(set([*tickets, offer["scope_ref"]])) == 3
         assert not list((root / "requests").iterdir())
         return select("agent_series_analyze", dict(scope_ref=offer["scope_ref"], delivery="report"), "new-analysis")
