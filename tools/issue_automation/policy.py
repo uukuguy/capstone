@@ -63,7 +63,7 @@ class Policy:
     max_context_bytes: int = 240000
     attachment_hosts: tuple = ("github.com", "user-images.githubusercontent.com")
     attachment_urls: tuple = ()
-    required_ci: tuple = ("verify (macos-latest)",)
+    required_ci: tuple = ("verify (ubuntu-latest)",)
     check_profile: str = "app-and-backend"
     publisher_login: str = "capstone-xiaoshi[bot]"
     publisher_app_id: int = 0

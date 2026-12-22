@@ -99,15 +99,15 @@ def test_required_ci_rejects_one_failed_or_missing_matrix_job():
 
 
 @pytest.mark.parametrize("target,release,expected", [
-    ("dev", False, {"verify (macos-latest)": True}),
-    ("main", False, {"verify (ubuntu-latest)": False, "verify (macos-latest)": True}),
-    (None, False, {"verify (ubuntu-latest)": False, "verify (macos-latest)": True}),
-    ("feature/unknown", False, {"verify (ubuntu-latest)": False, "verify (macos-latest)": True}),
-    ("dev", True, {"verify (ubuntu-latest)": False, "verify (macos-latest)": True}),
+    ("dev", False, {"verify (ubuntu-latest)": True}),
+    ("main", False, {"verify (macos-latest)": False, "verify (ubuntu-latest)": True}),
+    (None, False, {"verify (macos-latest)": False, "verify (ubuntu-latest)": True}),
+    ("feature/unknown", False, {"verify (macos-latest)": False, "verify (ubuntu-latest)": True}),
+    ("dev", True, {"verify (macos-latest)": False, "verify (ubuntu-latest)": True}),
 ])
 def test_ci_requirements_keep_main_release_and_unknown_context_on_both_platforms(target, release, expected):
     sha = "a" * 40
-    rows = [{"name": "verify (macos-latest)", "status": "completed", "conclusion": "success",
+    rows = [{"name": "verify (ubuntu-latest)", "status": "completed", "conclusion": "success",
              "head_sha": sha, "app": {"slug": "github-actions", "owner": {"login": "github"}},
              "check_suite": {"id": 1}}]
     github = GitHub(Policy(), api=lambda *args: {"check_runs": rows})
