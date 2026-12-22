@@ -17,8 +17,11 @@ from .reader_policy import DRAFT_ROUTES, MATERIAL_ROUTES
 LEGACY_POLICY = "measurement-delivery/1"
 PLAN_POLICY = "measurement-delivery/2"
 TIMEOUT_POLICY = "measurement-delivery/3"
-POLICY = "measurement-delivery/4"
-POLICIES = (POLICY, TIMEOUT_POLICY, PLAN_POLICY, LEGACY_POLICY)
+REFERENCE_POLICY = "measurement-delivery/4"
+POLICY = "measurement-delivery/5"
+REPORT_POLICIES = (POLICY, REFERENCE_POLICY)
+TIMEOUT_POLICIES = (*REPORT_POLICIES, TIMEOUT_POLICY)
+POLICIES = (*TIMEOUT_POLICIES, PLAN_POLICY, LEGACY_POLICY)
 LEGACY_DRAFT = "file-draft/1"
 NOTICE_ROUTES = frozenset({"coverage", "partialReport", "directory", "previous", "limited"})
 EMPTY_INPUTS = digest({"schema": "work-inputs/1", "attached": []})
@@ -192,7 +195,7 @@ def _fits(record, zh, *, policy=POLICY):
                         f"- {label} produced no matching estimate.")
     lines.append("\n".join(fits))
     left, right = modes.get("prony"), modes.get("matrix_pencil")
-    if left and right and policy == POLICY:
+    if left and right and policy in REPORT_POLICIES:
         delta = _fmt(abs(left["frequency_hz"] - right["frequency_hz"]))
         a, b = left["damping_ratio"], right["damping_ratio"]
         points = _fmt(100 * abs(a - b))
@@ -277,7 +280,7 @@ def _replay(record, zh, policy):
     events.append(f"末窗状态为{state}" if zh else f"Final state is {state}")
     lines.append(("时间从所选窗口起点算起。" + "，".join(events) + "。" if zh else
                   "Times are relative to the selected window. " + ". ".join(events) + "."))
-    if policy in (POLICY, TIMEOUT_POLICY, PLAN_POLICY):
+    if policy != LEGACY_POLICY:
         lines.extend(_monitoring_plan(record, zh))
     lines.append("以上为离线示例，未接入实时流或发送通知。上线前需用正常工况和已知事件校准阈值与误报率。"
                  if zh else "This offline example has no live feed and sends no alerts. "
@@ -291,8 +294,12 @@ def render_series(record, zh, *, policy=POLICY):
     return "\n\n".join([*_spectrum(record, zh), *_fits(record, zh, policy=policy), *_replay(record, zh, policy)])
 
 
-def _calculation_history(proof, zh):
+def _calculation_history(proof, zh, policy):
     if "replacement" in proof:
+        if policy == POLICY and "via" in proof["replacement"]["origin"]:
+            return ("已恢复上次未完成的文件切换。沿用前次选定的分析范围，本轮对上次换入的附件重新计算。" if zh else
+                    "This run resumed the pending file change. It used the previous analysis bounds "
+                    "and calculated new results for the previously selected file.")
         return ("沿用前次选定的分析范围。以下结果均来自本轮新附件的重新计算。" if zh else
                 "This run applied the previous analysis bounds to the new file and calculated new results.")
     if "revalidation" in proof:
@@ -341,7 +348,7 @@ def _assemblies(nodes, refs, zh, *, policy=POLICY):
         if len(selected) > 1:
             title += f" · {record['sha256'][:10]} · {len(products) + 1}"
         proof = nodes[key]["receipt"]["outline"]["calculation"]
-        history = _calculation_history(proof, zh) if policy == POLICY else ""
+        history = _calculation_history(proof, zh, policy) if policy in REPORT_POLICIES else ""
         products.append("\n\n".join(s for s in (title, history, render_series(record, zh, policy=policy)) if s))
     return list(selected), "\n\n".join(products)
 
@@ -502,7 +509,7 @@ def verify_report(nodes, result, instruction, *, policy=POLICY, timed_out=False,
         return
     if timed_out:
         keys, expected = timeout_report(nodes, instruction, check_coverage=check_coverage, policy=policy)
-        require(policy in (POLICY, TIMEOUT_POLICY) and result["outcome"] == "limited" and result["text"] == expected
+        require(policy in TIMEOUT_POLICIES and result["outcome"] == "limited" and result["text"] == expected
                 and result["references"] == {k: nodes[k]["receipt"]["ref"] for k in keys},
                 "Timeout delivery differs from the checked products")
         return

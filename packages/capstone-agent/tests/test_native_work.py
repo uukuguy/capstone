@@ -4305,6 +4305,18 @@ def test_resume_an_unresolved_replacement_requires_a_new_choice(tmp_path, numeri
     assert state["scope"]["work_inputs"] == digest({"schema": "work-inputs/1", "attached": []})
     assert "3000" in state["result"]["text"] and "1.25 Hz" in state["result"]["text"]
     assert "0.75 Hz" not in state["result"]["text"]
+    assert "上次换入的附件" in state["result"]["text"] and "本轮新附件" not in state["result"]["text"]
+    from capstone_agent.native_series_report import measurement_reply, verify_report
+    old = "measurement-delivery/4"
+    selected = state["result"]["reported_from"]
+    legacy = measurement_reply(state["nodes"], request.instruction, policy=old, selected=selected)
+    assert "本轮新附件" in legacy["text"]
+    previous = dict(state["result"], text=legacy["text"])
+    verify_report(state["nodes"], previous, request.instruction, policy=old)
+    with pytest.raises(InvalidPlan):
+        verify_report(state["nodes"], previous, request.instruction)
+    english = measurement_reply(state["nodes"], "Continue.", selected=selected)
+    assert "previously selected file" in english["text"]
     verify_predecessor(state)
     for field in ("resume_scope", "resume_target", "via", "binding", "missing"):
         clone = deepcopy(state)

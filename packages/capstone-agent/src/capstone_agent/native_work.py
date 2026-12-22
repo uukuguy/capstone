@@ -33,7 +33,7 @@ from .native_materials import (CHOICE_POLICY, DISCOVERY, MATERIAL_POLICY, MEASUR
                                replacement_scope, resume_binding, resume_scope, revalidate_calculation,
                                series_fingerprint, series_receipt, unresolved_scope,
                                verify_predecessor)
-from .native_series_report import (POLICY as REPORT_POLICY, TIMEOUT_POLICY, bind_report, check_draft,
+from .native_series_report import (POLICY as REPORT_POLICY, REPORT_POLICIES, TIMEOUT_POLICIES, bind_report, check_draft,
                                    check_projected_draft, draft_route, measurement_reply, timeout_report, verify_report)
 from .work_selection import parameter_edit, plan_references, series_action, series_reference
 
@@ -1711,7 +1711,7 @@ def _bound_receipt(state, task, workspace, attempt, instruction, answer):
     if marker is not None:
         require(marker.get("reason") == "timeout" and marker.get("model") == "permitted"
                 and marker.get("owner") == digest(state["binding"]) and marker.get("through") == state["seq"] - 1
-                and state["scope"].get("product_policy") in (REPORT_POLICY, TIMEOUT_POLICY),
+                and state["scope"].get("product_policy") in TIMEOUT_POLICIES,
                 "Invalid timeout delivery marker")
     if "product_policy" in state["scope"]:
         if "series_reference" in state["scope"] and state["scope"].get("instruction") == task:
@@ -1743,7 +1743,7 @@ def _bound_receipt(state, task, workspace, attempt, instruction, answer):
                                                  verdict=result["acceptance"]["verdict"]),
                     "Unverified direct reply")
         if "reported_from" in result:
-            require(not direct and not marker and state["scope"].get("product_policy") == REPORT_POLICY,
+            require(not direct and not marker and state["scope"].get("product_policy") in REPORT_POLICIES,
                     "Conflicting delivery contracts")
         verify_report(nodes, result, instruction, policy=state["scope"].get("product_policy", REPORT_POLICY),
                       timed_out=marker is not None, check_coverage=check_coverage, direct=direct)
