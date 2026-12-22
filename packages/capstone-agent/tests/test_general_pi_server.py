@@ -1846,7 +1846,7 @@ def test_executor_revision_changes_when_the_published_v2_schema_changes(tmp_path
                  'execution_queue': execution_queue, 'work_graph': work_graph, 'work_runtime': work_runtime,
                  'work_journal': work_journal, 'work_contract': work_contract}
     before = eval(compiled, namespace)
-    for name in ('reader_policy.py', 'reader_notation.py'):
+    for name in ('reader_policy.py', 'reader_handoff.py', 'reader_notation.py'):
         reader_policy = tmp_path / name
         original_policy = reader_policy.read_bytes()
         reader_policy.write_bytes(original_policy + b'\n')

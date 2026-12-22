@@ -20,6 +20,7 @@ from tempfile import TemporaryDirectory
 
 from check import JAR_SHA256
 from trace_goal import check_goal, observation_goal, publication_goal
+from trace_progress import progress_projection
 
 SPEC = Path(__file__).with_name("WorkTrace.tla").resolve()
 KINDS = frozenset("instruction handoff retired_confirmed model_claim model_permit model_queue "
@@ -797,6 +798,7 @@ def projection(state, patch, details, kind, alias, current_materials=False, curr
         raise TraceError(state["seq"], "Planning")
     admitted = [r for r in patch.get("nodes", {}).values() if r.get("recorded_at") == state["seq"]]
     return dict(**acceptance(state, result, alias), **question_projection(state, alias),
+                progress=progress_projection(state, result, alias, MEASUREMENT_TOOLS),
                 **material_projection(state, result, alias, current_materials),
                 **output_projection(state, result, details, alias),
                 **recovery_projection(state, result, details),

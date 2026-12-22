@@ -1061,9 +1061,9 @@ class NativeWork:
         require(not self.claim and not self.calls and not self.terminal, "Work is still running")
         reason = route["reason"]
         require(reason in {"no_progress", "model_budget", "output_incomplete"}, "Unknown work limit")
-        message = ("未能确定可执行的下一步。现有信息没有变化，已停止重复尝试。" if reason == "no_progress" else
-                   "本次任务已达到模型调用上限，尚未完成全部要求。")
-        message += "已保存此前的执行记录。可在本会话补充资料或调整要求后继续。"
+        message = ("已保存本轮执行记录。连续尝试未取得新信息，已停止重复操作。可补充数据来源或调整范围后继续。"
+                   if reason == "no_progress" else
+                   "已保存本轮执行记录。本轮已达到模型调用上限，可在本会话指定要优先处理的部分继续。")
         state = self.work.journal.load()
         nodes = state["nodes"]
         limits = material_limits(nodes, delivery_limits(nodes))

@@ -2999,3 +2999,5 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-22 12:58 [bebf2c82f] Check explicit question links and preserve every unresolved item across delivery, checkpoints and independent replay.
 - 2026-12-22 13:05 [6fe37a2e6] Recorded per-question recovery rules, independent checks, measured cost and the remaining semantic limits.
 - 2026-12-22 14:34 [6fe37a2e6] Verified 39 Reader proofs, 36 mutations, 316 App tests and progress rendering at 390 and 1280 pixels.
+- 2026-12-22 14:34 [cee074f8f] Bound progress labels and entry visibility to Lean decisions. Keep internal counts separate from unfinished business work.
+- 2026-12-22 14:45 [cee074f8f] Checked two handoffs, sixteen substitutions, 24 historical traces, packaging, types and thirteen result cases before isolated service verification.

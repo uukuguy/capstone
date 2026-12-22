@@ -273,6 +273,7 @@ check-harness: check-harness-lean
 		packages/capstone-agent/tests/test_work_selection.py \
 		packages/capstone-agent/tests/test_work_progress.py \
 		packages/capstone-agent/tests/test_reader_update.py \
+		packages/capstone-agent/tests/test_reader_handoff.py \
 		packages/capstone-agent/tests/test_instruction_*.py \
 		packages/capstone-agent/tests/test_native_instruction_transport.py \
 		packages/capstone-agent/tests/test_thread_work_execution.py \

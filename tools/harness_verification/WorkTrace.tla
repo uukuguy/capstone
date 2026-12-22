@@ -178,6 +178,15 @@ Delivery(p, e) ==
         /\ Missing(e) \subseteq e.limits
         /\ (e.outcome = "complete" => Missing(e) = {} /\ e.ready = {}))
 
+\* Each entry carries the selected result, receipt and public source signature.
+\* Pair a proposed action with its own section, even when two sections have
+\* the same source. The sequence comparison preserves order and multiplicity.
+Handoff(h) ==
+    /\ h.selected = h.shown
+    /\ (h.pending => h.next # {})
+    /\ h.next \subseteq h.offers
+    /\ (h.pending => \A i \in DOMAIN h.selected : \E a \in h.next : a[1] = i)
+
 \* Resolve each question by identity. New evidence needs a new assessment,
 \* unless it is a reused request or the same observation in another view.
 QuestionAnswered(e, q) ==
@@ -472,6 +481,7 @@ Check(i) ==
        ELSE IF ~Reference(e) THEN "Reference"
        ELSE IF ~Report(p, e) THEN "Report"
        ELSE IF ~Material(e) THEN "Material"
+       ELSE IF e.progress.enabled /\ ~Handoff(e.progress) THEN "Handoff"
        ELSE IF ~ExitRecord(p, e) THEN "Interruption"
        ELSE IF Closed /\ (i+1 = Len(Rows)) /\ ~ReferenceGoal(e) THEN "ReferenceGoal"
        ELSE IF Closed /\ (i+1 = Len(Rows)) /\ ~ObservationGoal(e) THEN "ObservationGoal"

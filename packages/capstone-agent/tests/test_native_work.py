@@ -3625,6 +3625,9 @@ def test_sdk_series_calculation_is_an_optional_read_of_an_opened_version(tmp_pat
         return _bound_receipt(updated, REQUEST.task_id, REQUEST.managed_workspace, REQUEST.parent_attempt_id,
                               REQUEST.instruction, updated["result"]["text"])
     assert "Proposed live feed" in body and "unconfirmed" in body and "no live feed" in body
+    assert state["scope"]["product_policy"] == "measurement-delivery/6"
+    assert f"File version {resource['version']}." in body
+    assert f"Content fingerprint `{str(resource['sha256'])[:12]}`" in body and len(body.split("#### Next step")) == 2
     assert "maximum window amplitude" in body and "different frequencies" in body
     for mutation in ("reference", "measure", "prose", "owner", "policy", "version", "channel", "threshold"):
         changed = deepcopy(state)
@@ -3652,7 +3655,18 @@ def test_sdk_series_calculation_is_an_optional_read_of_an_opened_version(tmp_pat
         assert delivery["outcome"] == "limited" and "重复分量" in delivery["text"]
         assert "离线示例" in delivery["text"] and raw not in delivery["text"]
         assert "实时接入与通知建议" in delivery["text"] and "同一事件号" in delivery["text"]
-        verify_report(state["nodes"], dict(delivery, references=state["result"]["references"]), "分析本轮数据")
+        basis = f"附件第 {resource['version']} 版"
+        public_text = delivery["text"]
+        assert isinstance(public_text, str)
+        assert basis in public_text and "还有要求或说明未能核实" not in public_text
+        head, step = public_text.split("\n\n#### 下一步\n\n")
+        assert "已知事件" in step
+        published = dict(delivery, references=state["result"]["references"])
+        verify_report(state["nodes"], published, "分析本轮数据")
+        for bad in (head, head.replace(basis, "附件第 99 版") + "\n\n#### 下一步\n\n" + step,
+                    head + "\n\n#### 下一步\n\n已开启在线监控。"):
+            with pytest.raises(ValueError, match="handoff"):
+                verify_report(state["nodes"], dict(published, text=bad), "分析本轮数据")
     from capstone_agent.native_series_report import _assemblies, _compose, LEGACY_POLICY, timeout_report
     mixed = deepcopy(state["nodes"])
     extra = deepcopy(next(r for r in mixed.values() if r.get("tool") == "agent_resource_open"))
@@ -3675,6 +3689,13 @@ def test_sdk_series_calculation_is_an_optional_read_of_an_opened_version(tmp_pat
     legacy["result"]["text"] = _compose(panel, "Retain the original interpretation.", False, False)
     assert "Proposed live feed" not in legacy["result"]["text"]
     assert check(legacy)["outcome"] == "complete"
+    old = "measurement-delivery/5"
+    _, old_panel = _assemblies(state["nodes"], state["result"]["references"], False, policy=old)
+    previous = dict(state["result"], outcome="limited", text=_compose(old_panel, "", False, True, policy=old))
+    assert "Some requirements" in previous["text"] and "#### Next step" not in previous["text"]
+    verify_report(state["nodes"], previous, REQUEST.instruction, policy=old)
+    with pytest.raises(ValueError):
+        verify_report(state["nodes"], previous, REQUEST.instruction)
     assert all(str(path) not in json.dumps(r, ensure_ascii=False) for r in requests)
     assert name not in {t["function"]["name"] for t in requests[0]["tools"]}
     assert name in {t["function"]["name"] for t in requests[1]["tools"]}

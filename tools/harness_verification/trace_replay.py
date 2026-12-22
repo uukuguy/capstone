@@ -459,6 +459,60 @@ def range_sample(path, jar):
     print("WorkTrace checked both staging notices and rejected four substituted outcomes.")
 
 
+def progress_sample(root, jar):
+    """Two separate receipts need their own source, result range and offered step."""
+    from capstone_agent.native_series_report import POLICY, _basis, _next_step
+
+    name = "agent_series_analyze"
+    access = Access("private-session", "private-run", "private-owner", "access", "source",
+                    {name: Grant("v1", None, lambda args: True)})
+    for zh in (False, True):
+        path = root / f"progress-{zh}.sqlite3"
+        work = Work(WorkJournal(path, "ws", "work"), lambda: access)
+        plan = [dict(id=f"p{i}", tool=name, arguments={"window": i}, version=0, required=True) for i in (1, 2)]
+        work.instruct("input", "继续分析" if zh else "Continue", expected=0, scope={"product_policy": POLICY},
+                      read_plan=plan)
+        panels, steps, sources = [], [], []
+        heading = "#### 下一步" if zh else "#### Next step"
+        for call in work.dispatch(2):
+            i = call["arguments"]["window"]
+            source = dict(id=f"private-file-{i}", version=i, sha256=str(i) * 64)
+            data: dict = dict(schema="sampled-series/2", sha256=source["sha256"], start_row=1, source_rows=100, samples=100)
+            if zh:
+                data["replay"] = dict(first_confirmed_s=24 if i == 1 else None, first_candidate_s=22)
+            elif i == 1:
+                data["replay"] = dict(first_confirmed_s=None, first_candidate_s=None)
+            assert work.observe(call["request"], status="ok", ref=f"private-result-{i}",
+                                summary=encode(data).decode(), outline=dict(program_inputs=[source],
+                                                                          calculation=dict(result_digest=stamp(data))))
+            sources.append(_basis(source, zh))
+            steps.append(_next_step(data, zh))
+            panels.append("\n\n".join(["### 已核对的计算结果" if zh else "### Checked measurements",
+                                       "第 1–100 行，共 100 点，等间隔采样。" if zh else
+                                       "Data rows 1–100 contain 100 uniform samples at a fixed rate.",
+                                       sources[-1], heading, steps[-1]]))
+        text = "\n\n".join(panels)
+        work.deliver(dict(text=text, refs=["p1", "p2"], outcome="limited", limits=[]))
+        events = open_rows(path)
+        rows = project(events)
+        assert rows[-1]["progress"]["enabled"] and len(rows[-1]["progress"]["selected"]) == 2
+        assert all(v not in tla(tuple(rows)) for v in ("private-", *sources, *steps, "111111111111"))
+        validate(rows, jar)
+        for wrong in [panels[0], text.replace(sources[0], sources[1]), "\n\n".join(reversed(panels)),
+                      text.replace("\n\n" + heading + "\n\n" + steps[1], ""),
+                      text.replace(steps[0], steps[1]), text.replace(steps[0], "Monitoring is active."),
+                      text.replace("1–100", "2–100"), text + "\n\n" + heading + "\n\n" + steps[-1]]:
+            changed = deepcopy(events)
+            changed[-1]["patch"]["result"]["text"] = wrong
+            try:
+                validate(project(checked_events(reseal(changed))), jar)
+            except TraceError as exc:
+                assert (exc.rule, exc.position) == ("Handoff", len(events)), str(exc)
+            else:
+                raise AssertionError("A broken result handoff passed")
+    print("WorkTrace checked two bilingual handoffs and rejected sixteen substitutions.")
+
+
 def observation_sample(path, jar):
     """Two valid receipts cannot cover each other's missing facts."""
     from trace_goal import check_goal, sha
@@ -1071,6 +1125,7 @@ def reseal(events):
 def compare_observations(jar):
     with TemporaryDirectory() as tmp:
         question_sample(Path(tmp), jar)
+        progress_sample(Path(tmp), jar)
         planning_sample(Path(tmp), jar)
         observation_sample(Path(tmp) / "observations.sqlite3", jar)
         range_sample(Path(tmp) / "ranges.sqlite3", jar)
