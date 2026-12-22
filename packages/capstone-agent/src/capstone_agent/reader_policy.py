@@ -162,3 +162,15 @@ REVIEW_NUMBER = {
     (True, True, True, False): False,
     (True, True, True, True): True,
 }
+
+# Readable body, identical projection, every field admitted.
+ADMIT_VIEW = {
+    (False, False, False): False,
+    (False, False, True): False,
+    (False, True, False): False,
+    (False, True, True): False,
+    (True, False, False): False,
+    (True, False, True): False,
+    (True, True, False): False,
+    (True, True, True): True,
+}

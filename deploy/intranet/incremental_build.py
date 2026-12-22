@@ -149,6 +149,64 @@ def _matches_dependency_input(path: str, exact_files: set[str], dir_prefixes: se
     return any(path.startswith(prefix) for prefix in dir_prefixes)
 
 
+def native_source_copy_update(before: str, after: str) -> bool:
+    """Accept only source additions and the replayable move of the kernel COPY.
+
+    Match the existing, explicit allowlists. Leave all other instructions intact,
+    including dependency installation, command order, stage and mount options.
+    """
+    kernel, app = NATIVE_TRIGGER_PREFIXES[1], NATIVE_TRIGGER_PREFIXES[0]
+    groups = ((kernel, 'execution_queue.py', 'capability_agent/runtime/'),
+              (app, '__init__.py', 'capstone_agent/'))
+
+    def normal(text: str, *, target: bool) -> tuple[list[str], list[list[str]]]:
+        # Keep non-COPY lines byte-for-byte. Neither shell nor JSON forms are
+        # permitted for the module lists, and the old wildcard cannot expand.
+        lines = [line for line in re.split(r'(?<!\\)\n', text) if line]
+        marker, = [i for i, line in enumerate(lines) if line.startswith(NATIVE_CUT_MARKER)]
+        modules = []
+        for root, first, dest in groups:
+            pos, = [i for i, line in enumerate(lines) if line.startswith(f'COPY {root}{first} ')]
+            parts = lines[pos].replace('\\\n', ' ').split()
+            names = parts[1:-1]
+            if (parts[-1] != dest or len(names) != len(set(names)) or
+                    any(not re.fullmatch(re.escape(root) + r'[a-zA-Z0-9_]+\.py', name)
+                        and name != app + 'managed_resource*.py' for name in names)):
+                raise ValueError('Changed module form')
+            modules.append(names)
+            if root == kernel:
+                if pos != marker + 1 and (target or pos > marker):
+                    raise ValueError('Kernel must be replayed')
+                lines.pop(pos)
+                if pos < marker:
+                    marker -= 1
+            else:
+                if pos <= marker:
+                    raise ValueError('Application must be replayed')
+                lines[pos] = 'COPY <application modules>'
+        # Expand only the equivalent, ordered same-path policy copies.
+        settings = ['configs/runtime/' + name + '.json' for name in
+                    ('capacity-policy', 'resource-permissions', 'ste-controlled-vocabulary')]
+        for i in range(marker + 1, len(lines)):
+            tokens = lines[i].replace('\\\n', ' ').split()
+            if (tokens == ['COPY', *settings, 'configs/runtime/'] or
+                    tokens == ['COPY', *settings[:2], 'configs/runtime/']):
+                lines[i:i + 1] = [f'COPY {path} {path}' for path in tokens[1:-1]]
+                break
+        return lines, modules
+
+    try:
+        old, original = normal(before, target=False)
+        new, updated = normal(after, target=True)
+    except ValueError:
+        return False
+    return old == new and all(
+        [path for path in right if path in left] == left and
+        all('*' not in path or path in left for path in right)
+        for left, right in zip(original, updated, strict=True)
+    )
+
+
 def check_incremental_eligibility(repo_root: Path, base_rev: str, target_rev: str) -> EligibilityResult:
     """Mechanically check whether target_rev can reuse base_rev dependency layers safely."""
     base_sha = _git(repo_root, 'rev-parse', f'{base_rev}^{{commit}}')
@@ -162,11 +220,17 @@ def check_incremental_eligibility(repo_root: Path, base_rev: str, target_rev: st
     diff_deleted = _git(repo_root, 'diff', '--diff-filter=D', '--name-only', base_sha, target_sha)
     deleted_files = [line for line in diff_deleted.splitlines() if line.strip()]
 
+    native_file = 'deploy/general-pi.Dockerfile'
+    if native_file in changed_files and native_source_copy_update(
+        _git(repo_root, 'show', f'{base_sha}:{native_file}'),
+        _git(repo_root, 'show', f'{target_sha}:{native_file}'),
+    ):
+        exact_files.remove(native_file)
     dep_changes = sorted(p for p in changed_files if _matches_dependency_input(p, exact_files, dir_prefixes))
     app_changed = any(p.startswith('packages/capstone-app/') for p in changed_files)
     backend_prefixes = ('packages/', 'configs/', 'validation/', 'tools/', 'scripts/', 'schemas/', 'third-party-notices/', 'deploy/')
     backend_changed = any(p.startswith(backend_prefixes) and not p.startswith('packages/capstone-app/') for p in changed_files)
-    native_changed = any(p.startswith(NATIVE_TRIGGER_PREFIXES) for p in changed_files)
+    native_changed = native_file in changed_files or any(p.startswith(NATIVE_TRIGGER_PREFIXES) for p in changed_files)
 
     return EligibilityResult(
         eligible=len(dep_changes) == 0,

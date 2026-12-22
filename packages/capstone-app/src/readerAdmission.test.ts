@@ -1,6 +1,18 @@
 import {expect, it} from 'vitest'
 import examples from '../../../tools/harness_verification/reader_cases.json'
-import {progressLine, readerMessage} from './readerAdmission'
+import {progressLine, readableField, readerLabels, readerMessage} from './readerAdmission'
+
+it('applies one label rule to cards, lists and tables while preserving literal text', () => {
+  const line = ' ** 【接入层】 **说明。 **【闭环验证】** `**代码**` $**公式**$ x ** 2 + y ** 2'
+  for (const mode of ['field','markdown'] as const) {
+    expect([...readerLabels(line, mode)].map(item => item.label)).toEqual(['【接入层】', '【闭环验证】'])
+  }
+  expect([...readerLabels('**Result**', 'field')][0].label).toBe('Result')
+  expect(readableField('**【接入层】** 说明。')).toBe(true)
+  for (const value of ['{"answer":"hidden"}', '{"x":', '["data"]', '<capstone-work>draft', '\u0000']) {
+    expect(readableField(value)).toBe(false)
+  }
+})
 
 it('admits short progress text without payloads, remote images or control cards', () => {
   expect(progressLine('  **计算已保存**  ')).toBe('**计算已保存**')

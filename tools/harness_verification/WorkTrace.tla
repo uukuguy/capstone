@@ -489,7 +489,7 @@ Check(i) ==
        ELSE IF ~Reference(e) THEN "Reference"
        ELSE IF ~Report(p, e) THEN "Report"
        ELSE IF ~Material(e) THEN "Material"
-       ELSE IF e.progress.enabled /\ ~Handoff(e.progress) THEN "Handoff"
+       ELSE IF e.progress.enabled /\ (~Handoff(e.progress) \/ ~e.progress.prose) THEN "Handoff"
        ELSE IF ~ExitRecord(p, e) THEN "Interruption"
        ELSE IF Closed /\ (i+1 = Len(Rows)) /\ ~ReferenceGoal(e) THEN "ReferenceGoal"
        ELSE IF Closed /\ (i+1 = Len(Rows)) /\ ~ObservationGoal(e) THEN "ObservationGoal"

@@ -342,6 +342,27 @@ theorem qualitativeUnchanged (note : String) (f : Finding) (h : f.text ≠ note)
 theorem boundPreserved (note : String) (f : Finding) (h : f.text ≠ note) :
     assess true true true note f = f := by simp [assess, reviewNumber, h]
 
+/- An optional presentation is a projection of this body. It cannot change
+   the body, add another claim or turn a rejected answer into a visible card. -/
+def admitView (readable same fields : Bool) : Bool :=
+  readable && same && fields
+
+def withView (body projected : String) (readable : Bool) (checks : List Bool) :
+    String × Option String :=
+  (body, if admitView readable (body == projected) (checks.all id) then some projected else none)
+
+theorem viewExact (r s f : Bool) :
+    admitView r s f = true ↔ r = true ∧ s = true ∧ f = true := by
+  simp [admitView, and_assoc]
+
+theorem independentBody (body projected : String) (r : Bool) (checks : List Bool) :
+    (withView body projected r checks).1 = body := by rfl
+
+theorem visibleView (body projected : String) (r : Bool) (checks : List Bool)
+    (ok : (withView body projected r checks).2 = some projected) :
+    r = true ∧ body = projected ∧ ∀ f ∈ checks, f = true := by
+  simpa [withView, admitView, and_assoc] using ok
+
 end Reader
 
 #print axioms Reader.noObjectFallback
@@ -389,6 +410,9 @@ end Reader
 #print axioms Reader.unrelatedUnchanged
 #print axioms Reader.qualitativeUnchanged
 #print axioms Reader.boundPreserved
+#print axioms Reader.viewExact
+#print axioms Reader.independentBody
+#print axioms Reader.visibleView
 
 open Reader
 
@@ -440,3 +464,7 @@ def main : IO Unit := do
       for b in [false, true] do
         for n in [false, true] do
           IO.println s!"{m} {d} {b} {n} {reviewNumber m d b n}"
+  for r in [false, true] do
+    for s in [false, true] do
+      for f in [false, true] do
+        IO.println s!"{r} {s} {f} {admitView r s f}"

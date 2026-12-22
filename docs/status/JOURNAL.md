@@ -3040,4 +3040,9 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-22 15:48 [0973e331a] Aligned local architecture and verification records so the next review can distinguish assessment from delivery and recovery.
 - 2026-12-22 16:40 [22d67f79a] Verified numeric field selection with 66 SDK checks, Lean, TLC, record playback, and graph layout.
 - 2026-12-22 16:48 [9d25ac38e] Distinguish lost execution authority from cancellation. Offer checked pre-exit results only under a new matching grant.
+- 2026-12-22 16:57 [ce01fdbdd] Constrain the decision menu to legal reads. Keep distinct guidance and history choices after catalog access.
 - 2026-12-22 17:14 [d295fd020] Preserve deployed answer views and session scoping while applying deterministic work admission, evidence and continuation checks.
+- 2026-12-22 17:17 [cc464104c] Replay kernel modules in incremental builds to keep the executor and API on the same verified revision.
+- 2026-12-22 17:27 [39c83f702] Scope development checks to chain and reader changes while retaining product and release gates for other paths.
+- 2026-12-22 17:37 [0ca5b0a16] Keep short replies visible and apply the same emphasis rules to compact cards, expanded lists and tables.
+- 2026-12-22 17:38 [ce0fd7f2f] Prevent unverified view replacement and reject empty interpretations without changing historical measurement contracts.

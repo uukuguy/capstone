@@ -120,6 +120,8 @@ def test_native_scientific_install_precedes_volatile_source_and_backend_image():
     steps = instructions((ROOT / "deploy/general-pi.Dockerfile").read_text())
     scientific = index_of(steps, "uv pip install --system --require-hashes --only-binary :all: -r configs/runtime/native-analysis.lock.txt")
     smoke = index_of(steps, "python tools/native_analysis_smoke.py")
+    runtime = index_of(steps, "runtime/work_runtime.py")
+    assert smoke < runtime and "runtime/work_reference.py" in steps[runtime]
     backend_runtime = index_of(steps, "COPY --from=managed-runtime")
     report = index_of(steps, "/usr/local/bin/capstone-report")
     typescript = index_of(steps, "/opt/pi/node_modules/tsx/dist/cli.mjs /usr/local/bin/tsx")

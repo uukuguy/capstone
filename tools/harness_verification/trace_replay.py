@@ -526,7 +526,9 @@ def progress_sample(root, jar):
                 assert (exc.rule, exc.position) == ("Assessment", len(events)), str(exc)
             else:
                 raise AssertionError("An unbound measurement judgment passed")
+        appendix = "\n\n### 解读与建议\n\n" if zh else "\n\n### Interpretation and next steps\n\n"
         for wrong in [panels[0], text.replace(sources[0], sources[1]), "\n\n".join(reversed(panels)),
+                      text + appendix + "---", text + appendix + "Check.\n\n---",
                       text.replace("\n\n" + heading + "\n\n" + steps[1], ""),
                       text.replace(steps[0], steps[1]), text.replace(steps[0], "Monitoring is active."),
                       text.replace("1–100", "2–100"), text + "\n\n" + heading + "\n\n" + steps[-1]]:
@@ -538,7 +540,7 @@ def progress_sample(root, jar):
                 assert (exc.rule, exc.position) == ("Handoff", len(events)), str(exc)
             else:
                 raise AssertionError("A broken result handoff passed")
-    print("WorkTrace checked two bilingual handoffs and rejected sixteen substitutions and twelve assessment faults.")
+    print("WorkTrace checked two bilingual handoffs and rejected twenty substitutions and twelve assessment faults.")
 
 
 def observation_sample(path, jar):

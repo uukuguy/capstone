@@ -100,6 +100,50 @@ def test_incremental_eligibility_fails_closed_on_dependency_change(tmp_path: Pat
     assert changed_path in elig.dependency_changes
 
 
+def test_runtime_copy_migration_replays_sources_without_changing_dependencies(tmp_path):
+    repo, _ = _init_mini_repo(tmp_path)
+    path = repo / 'deploy/general-pi.Dockerfile'
+    module = 'packages/capability-agent-kernel/src/capability_agent/runtime/'
+    app = 'packages/capstone-agent/src/capstone_agent/'
+    config = 'configs/runtime/'
+    kernel_copy = f'COPY {module}execution_queue.py {module}work_runtime.py capability_agent/runtime/\n'
+    app_copy = f'COPY {app}__init__.py {app}relay.py capstone_agent/\n'
+    settings = ['capacity-policy.json', 'resource-permissions.json', 'ste-controlled-vocabulary.json']
+    separate = ''.join(f'COPY {config}{name} {config}{name}\n' for name in settings)
+    grouped = 'COPY ' + ' '.join(config + name for name in settings) + ' ' + config + '\n'
+    original = path.read_text().replace(NATIVE_CUT_MARKER, kernel_copy + 'RUN echo installed\n' + NATIVE_CUT_MARKER)
+    original = original.replace(f'COPY {app}relay.py capstone_agent/\n', app_copy + separate)
+    path.write_text(original)
+    material = repo / (module + 'work_runtime.py')
+    material.parent.mkdir(parents=True)
+    material.write_text('version = 1\n')
+    _git(repo, 'add', '.')
+    _git(repo, 'commit', '-m', 'prior runtime')
+    base = _git(repo, 'rev-parse', 'HEAD')
+    material.write_text('version = 2\n')
+    current = original.replace(kernel_copy, '').replace(app_copy, kernel_copy + app_copy).replace(separate, grouped)
+    current = current.replace(module + 'work_runtime.py', module + 'work_runtime.py ' + module + 'work_reference.py')
+    current = current.replace(app + 'relay.py', app + 'relay.py ' + app + 'reader_handoff.py')
+    path.write_text(current)
+    _git(repo, 'commit', '-am', 'replay source groups')
+    eligibility = check_incremental_eligibility(repo, base, 'HEAD')
+    assert eligibility.eligible and eligibility.native_changed
+    native = generate_native_incremental_dockerfile('base', current, REV_5511)
+    assert 'work_reference.py' in native and 'work_runtime.py' in native and 'reader_handoff.py' in native
+    assert 'RUN echo installed' not in native and 'ste-controlled-vocabulary.json' in native
+    for old, new in [('echo installed', 'echo changed'), ('FROM python', 'FROM altered'),
+                     (module + 'work_runtime.py ', ''), (app + 'relay.py ', ''),
+                     (module + 'work_reference.py', module + '../unsafe.py'),
+                     (app + 'reader_handoff.py', app + '*.py'),
+                     ('capability_agent/runtime/\n', 'unrelated/\n'), (grouped, 'COPY . .\n'),
+                     (grouped, grouped + 'RUN echo altered\n'), ('resource-permissions.json ', '')]:
+        assert old in current
+        path.write_text(current.replace(old, new))
+        _git(repo, 'commit', '-am', 'incompatible')
+        rejected = check_incremental_eligibility(repo, base, 'HEAD')
+        assert not rejected.eligible and 'deploy/general-pi.Dockerfile' in rejected.dependency_changes
+
+
 def test_source_only_change_is_eligible_and_tracks_deletions(tmp_path: Path):
     repo, base_rev = _init_mini_repo(tmp_path)
     _git(repo, 'rm', 'packages/capstone-agent/src/capstone_agent/relay.py')
