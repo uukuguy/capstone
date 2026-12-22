@@ -812,6 +812,25 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
         except (PiHTTPFailure, httpx.HTTPError, RuntimeError, OSError, TimeoutError, ValueError):
             raise HTTPException(503, 'gateway_knowledge_unavailable') from None
 
+    @app.post('/api/v1/threads/{thread_id}/grid-sources/data-gateway/cases')
+    async def national_cases(request: Request):
+        authorize(request)
+        query = await body(request)
+        try:
+            binding = await run_in_threadpool(session_binding, request)
+            if not binding or not binding.get('instance_id'):
+                raise HTTPException(409, 'gateway_bound_instance_unavailable')
+            result = await run_in_threadpool(
+                executor_provider().session_grid_source, binding, 'national_cases', query
+            )
+            if not isinstance(result, dict) or len(json.dumps(result, allow_nan=False).encode()) > PAGE_BYTES:
+                raise ValueError()
+            return result
+        except HTTPException:
+            raise
+        except (PiHTTPFailure, httpx.HTTPError, ValueError, RuntimeError, OSError, TimeoutError):
+            raise HTTPException(503, 'grid_cases_unavailable') from None
+
     if thread_service is not None:
         for route in list(app.routes):
             if getattr(route, 'path', '').startswith('/api/v1/grid-sources'):

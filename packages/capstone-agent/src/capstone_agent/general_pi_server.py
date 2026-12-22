@@ -3413,6 +3413,9 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
             if not isinstance(binding, dict) or not binding.get('instance_id'):
                 raise GatewayError('gateway_bound_instance_unavailable')
             _, access = registry.access_for(binding.get('connection_id'), binding['instance_id'])
+            if document['operation'] == 'national_cases':
+                from .grid_case_catalog import case_page
+                return run_http(case_page(access, document['arguments']))
             if document['operation'] == 'discovery_map':
                 from .gateway_discovery_map import GatewayMapStore
                 args = document['arguments']
@@ -4575,7 +4578,7 @@ def main():
                                  '__init__.py', 'action_proposals.py', 'alignment_memory.py', 'conversation_context.py',
                                  'data_profiling.py', 'debug_commands.py', 'debug_sources.py', 'domain_tool_client.py',
                                  'domain_tool_grant.py', 'gateway_debug_source.py', 'gateway_discovery_map.py',
-                                 'gateway_investigation.py', 'gateway_retrieval_plan.py', 'goal_mode.py', 'grid_case_policy_generated.py',
+                                 'gateway_investigation.py', 'gateway_retrieval_plan.py', 'goal_mode.py', 'grid_case_catalog.py', 'grid_case_policy_generated.py',
                                  'managed_resource_http.py', 'model_context_diagnostics.py', 'model_context_policy.py',
                                  'native_document_types.py', 'native_execution_authority.py', 'native_execution_renewal.py',
                                  'query_delivery.py', 'session_goal_plan.py', 'skill_activity.py', 'task_planning_policy.py',
