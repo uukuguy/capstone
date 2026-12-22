@@ -316,7 +316,8 @@ ObservationGoal(e) ==
        ELSE /\ e.phase = "done" /\ e.visible /\ e.outcome # "needs_input"
             /\ g.requested = g.instruction
             /\ IF g.independent
-               THEN e.reads = 0 /\ e.products = {} /\ e.cited = {} /\ e.history = {}
+               THEN e.outcome = "complete" /\ e.repairStage # "held"
+                    /\ e.reads = 0 /\ e.products = {} /\ e.cited = {} /\ e.history = {}
                     /\ \A n \in 2..Len(Rows) : Rows[n].starts = {}
                ELSE /\ g.source # 0 /\ Len(g.required) > 0
                     /\ \E p \in g.observations :

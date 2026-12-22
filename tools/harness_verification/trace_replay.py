@@ -163,6 +163,7 @@ def timeout_sample(path, jar):
 
 def draft_sample(path, jar):
     """A model may explain a concept but cannot pass off a guess or stop at a usable header."""
+    from trace_goal import sha
     from capstone_agent.native_series_report import bind_report, check_draft
     opener, series = "agent_resource_open", "agent_series_analyze"
     access = Access("session", "run", "owner", "access", "source",
@@ -196,7 +197,16 @@ def draft_sample(path, jar):
         work.decide(claim["request"], {"answer": result})
         events = open_rows(store)
         if not prepared:
-            validate(project(events), jar)
+            goal = dict(schema="work-observation-goal/1", instruction_sha256=sha("Explain"), mode="no_reads")
+            validate(project(events, expected_observation=goal), jar)
+            limited = deepcopy(events)
+            limited[-1]["patch"]["result"].update(outcome="limited", text="No further action was available.")
+            try:
+                validate(project(checked_events(reseal(limited)), expected_observation=goal), jar)
+            except TraceError as exc:
+                assert (exc.rule, exc.position) == ("ObservationGoal", len(events)), str(exc)
+            else:
+                raise AssertionError("A limited stop was counted as an independent answer")
         for body in ([answer] if prepared else ["1.234 Hz", "1. ０.７８９", "x = 1e-3", "0 < x < 1, x = 0.789"]):
             try:
                 check_draft(state, body)
