@@ -120,6 +120,7 @@ COPY packages/capstone-agent/src/capstone_agent/__init__.py \
      packages/capstone-agent/src/capstone_agent/alignment_memory.py \
      packages/capstone-agent/src/capstone_agent/grid_source_topology.py \
      packages/capstone-agent/src/capstone_agent/grid_electrical_view.py \
+     packages/capstone-agent/src/capstone_agent/grid_case_policy_generated.py \
      packages/capstone-agent/src/capstone_agent/incremental_artifacts.py \
      packages/capstone-agent/src/capstone_agent/native_llm_pool.py \
      packages/capstone-agent/src/capstone_agent/native_model_request_pool.py \
