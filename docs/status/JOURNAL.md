@@ -2980,3 +2980,10 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-22 10:14 [66d3de44d] Recognize Greek interval definitions across host and replay while retaining independent checks for unsupported measurements.
 - 2026-12-22 10:19 [51b235aec] Share proved retry eligibility between dispatch and menu projection to exclude settled or uncertain work.
 - 2026-12-22 10:21 [d2289f7fb] Project closed opens into SDK choices so inspecting B preserves A and advances the pending scope decision.
+- 2026-12-22 10:26 [5135ab038] Record three nine-turn runs and the distinction between a safe stop and an answered question.
+- 2026-12-22 10:40 [a3f60bf42] Keep alternative reads discoverable without advertising them before issued inputs and require explicit multi-file choices.
+- 2026-12-22 10:54 [6f1551636] Prove that independent definitions cannot conceal other unbound values and check both parser projections on mixed replies.
+- 2026-12-22 10:59 [b61bc9f40] Defer file commands while a replacement is unbound. The directory still grants explicit loading. SDK 21 and 3 tests passed.
+- 2026-12-22 11:01 [18bcba2b6] Prove bounded reissue without implicit execution. Lean checked 31 theorems, 29 mutations and 1152 routes. Kernel passed 55 tests.
+- 2026-12-22 11:17 [0f65d2dd3] Restore unresolved scope after a verified stop. SDK rejected stale tickets. TLC rejected six resume substitutions. 286 tests passed.
+- 2026-12-22 11:19 [e69c1bcff] Give current file choices a verified source label. Keep history by index. SDK passed 22 menu and seven integration tests.
