@@ -1,5 +1,19 @@
 # Architectural Decisions
 
+## 2026-12-22 — Preserve useful progress with traceable results and available next actions
+
+- Capstone supports decisions over enterprise data. Users can act on checked
+  results while a question remains open. The user judges when the result is
+  sufficient. A run ending does not settle that question.
+- The state machine owns progression and authorization. The verification
+  layer checks that selected results retain their source and public content.
+  For pending work, each selected item needs a next action supported by its
+  state. An action proposal has no execution authority.
+- The first adapter covers versioned time-series reports. The App also gates
+  progress entries by attempt and public visibility. An internal diagnostic
+  count cannot stand in for a list of outstanding business tasks.
+  See the [executable example](../../tools/harness_verification/HANDOFF.md).
+
 ## 2026-12-22 — Check recurring execution failures against a formal specification first
 
 - The state machine selects the next step. The verification layer constrains

@@ -3004,3 +3004,6 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-22 14:45 [8eec621a3] Applied proof-derived handoff decisions to versioned results and kept old records reproducible.
 - 2026-12-22 14:51 [8eec621a3] Four embedded Lean examples matched their expected outputs. The isolated handoff gate passed in 42.97 seconds.
 - 2026-12-22 14:51 [8eec621a3] One obsolete wording assertion failed. Four stop and recovery checks passed after requiring saved progress and actionable guidance.
+- 2026-12-22 14:51 [b76f7a201] Published executable examples and a focused gate for maintainers to reproduce delivery failures.
+- 2026-12-22 14:59 [b76f7a201] Replayed the original WAMS pair in 170 and 19 seconds. Eight corrupted copies failed. Five findings omitted question links.
+- 2026-12-22 15:00 [b76f7a201] Scoped gate passed in 573.70 seconds with temporary PostgreSQL. Verified documentation, links, working tree and graph layout.

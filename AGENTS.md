@@ -132,6 +132,10 @@ before changing deployment, release, or environment behavior.
 
 ## Replies and Failure Recovery
 
+- Lead with the work the user can use. Keep a traceable source for each
+  definite result. If more work remains, give a concrete next action that
+  fits the available evidence. Keep internal review counts out of the list
+  of user tasks. A suggested action gives no permission to run it.
 - Every submitted instruction and task must receive a visible reply. Record
   what finished, what remains open, and where the user can find saved products.
   Provide a reply even when the task cannot deliver its full result.
