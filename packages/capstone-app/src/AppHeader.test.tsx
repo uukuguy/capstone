@@ -6,63 +6,80 @@ import { readThreadAccess, resetThreadLaneInfo } from './threadAccess'
 
 afterEach(() => { cleanup(); resetThreadLaneInfo(); vi.unstubAllGlobals(); vi.unstubAllEnvs() })
 
-const deployment = { revision: 'a'.repeat(40), backend: 'b'.repeat(40), executor: 'c'.repeat(40) }
-const build = { version: '1.1.0', revision: 'd'.repeat(40), repositoryRevision: 'e'.repeat(40), dirty: true }
+const revision = '7003682a6' + 'a'.repeat(31)
+const receipt = (sha: string) => ({revision:sha, backend:sha, executor:sha})
+const deployment = receipt(revision)
+const build = {
+  version: '1.1.0', revision, repositoryRevision: revision, dirty: false,
+  sourceId:'29c03cefe8c7' + 'f'.repeat(52),
+}
 
-it.each<AppEnvironment | null>(['local-dev', 'local-demo', 'intranet-dev', 'dky3-dev', 'dky3-stable', 'dky3-canary', 'cloud-dev', 'cloud-demo', null])('shows the deployed commit for %s', environment => {
-  render(<AppVersion build={{ ...build, environment }} deployment={deployment} />)
+it.each<AppEnvironment | null>(['local-dev', 'local-demo', 'intranet-dev', 'dky3-dev', 'dky3-stable', 'dky3-canary', 'cloud-dev', 'cloud-demo', null])('displays just the environment and nine Git characters for %s', environment => {
+  render(<AppVersion build={{...build, environment}} deployment={deployment} />)
   const badge = screen.getByLabelText('App 版本')
-  expect(badge.textContent).toBe(`${environment ?? '环境未配置'} · v1.1.0 · aaaaaaaa`)
-  for (const revision of [build.repositoryRevision, ...Object.values(deployment)]) expect(badge.title).toContain(revision)
-  expect(badge.title).toContain('含未提交修改')
+  expect(badge.textContent).toBe(`${environment ?? '环境未配置'} · 7003682a6`)
+  expect(badge.title).toContain(revision)
+  expect(badge.title).not.toContain('29c03cefe8c7')
 })
 
-it('shows the 12-char source fingerprint directly without noisy mismatch labels', () => {
-  const sourceId = 'f'.repeat(64)
-  const identity = { ...build, sourceId, dirty: false, environment: 'local-dev' as const }
-  const receipt = (sha: string) => ({ revision: sha, backend: sha, executor: sha })
-  const {rerender} = render(<AppVersion build={identity} deployment={receipt(build.repositoryRevision)} />)
+it('compares full revisions before abbreviating and never substitutes a source fingerprint', () => {
+  const identity = {...build, environment:'local-dev' as const}
+  const {rerender} = render(<AppVersion build={identity} deployment={deployment} />)
   const badge = screen.getByLabelText('App 版本')
-  expect(badge.textContent).toBe('local-dev · v1.1.0 · ffffffffffff')
-  expect(badge.title).toContain(sourceId)
-  rerender(<AppVersion build={{...identity, environment: 'dky3-dev', repositoryRevision: undefined}} deployment={receipt(build.revision)} />)
-  expect(badge.textContent).toBe('dky3-dev · v1.1.0 · ffffffffffff')
-  rerender(<AppVersion build={identity} deployment={deployment} />)
-  expect(badge.textContent).toBe('local-dev · v1.1.0 · ffffffffffff')
-  rerender(<AppVersion build={{...identity, dirty: true}} deployment={receipt(build.repositoryRevision)} />)
-  expect(badge.textContent).toBe('local-dev · v1.1.0 · ffffffffffff')
+  const different = revision.slice(0, -1) + 'b'
+  for (const field of ['executor', 'backend', 'revision']) {
+    rerender(<AppVersion build={identity} deployment={{...deployment,[field]:different}} />)
+    expect(badge.textContent).toBe('local-dev · 版本不一致')
+    expect(badge.title).toContain(different)
+  }
+  rerender(<AppVersion build={identity} deployment={receipt(different)} />)
+  expect(badge.textContent).toBe('local-dev · 版本不一致')
+  rerender(<AppVersion build={{...identity, dirty:true}} deployment={deployment} />)
+  expect(badge.textContent).toBe('local-dev · 源码有改动')
+  rerender(<AppVersion build={{...identity, repositoryRevision:different, sourceBase:revision}} deployment={deployment} />)
+  expect(badge.textContent).toBe('local-dev · 版本不一致')
+  rerender(<AppVersion build={{...identity, sourceId:undefined, repositoryRevision:undefined}} deployment={deployment} />)
+  expect(badge.textContent).toBe('local-dev · 7003682a6')
+})
+
+it('checks the rendered version for each combination of the four policy inputs', () => {
+  const other = revision.slice(0, -1) + 'b'
+  const { rerender } = render(<AppVersion build={{...build, environment:'dky3-dev'}} />)
+  for (let mask = 0; mask < 16; mask++) {
+    const [dirty, known, services, app] = [8, 4, 2, 1].map(bit => Boolean(mask & bit))
+    const identity = {...build, environment:'dky3-dev' as const, dirty,
+      repositoryRevision: known ? (app ? revision : other) : '', revision: known ? revision : ''}
+    const service = {...deployment, executor: services ? revision : other}
+    rerender(<AppVersion build={identity} deployment={service} />)
+    const expected = dirty ? '源码有改动' : !known ? '版本待核对'
+      : services && app ? '7003682a6' : '版本不一致'
+    expect(screen.getByLabelText('App 版本').textContent).toBe('dky3-dev · ' + expected)
+  }
 })
 
 it('identifies the static local trial environment', () => {
   vi.stubEnv('PROD', true)
   render(<AppVersion build={{ ...build, environment: 'local-dev' }} deployment={deployment} />)
-  expect(screen.getByLabelText('App 版本').textContent).toContain('user-local')
+  expect(screen.getByLabelText('App 版本').textContent).toBe('user-local · 7003682a6')
 })
 
-it('shows local-dev dirty workspace fallback when deployment receipt is unregistered', () => {
-  const nullDeployment = { revision: null, backend: null, executor: null }
-  render(<AppVersion build={{ ...build, environment: 'local-dev' }} deployment={nullDeployment} />)
-  const localBadge = screen.getByLabelText('App 版本')
-  expect(localBadge.textContent).toBe('local-dev · v1.1.0 · eeeeeeee *')
-  expect(localBadge.title).toContain('未登记（本地开发工作区）')
-  cleanup()
-
-  render(<AppVersion build={{ ...build, environment: 'dky3-stable' }} deployment={nullDeployment} />)
-  expect(screen.getByLabelText('App 版本').textContent).toBe('dky3-stable · v1.1.0 · 部署版本未登记')
-  cleanup()
-
-  vi.stubEnv('PROD', true)
-  render(<AppVersion build={{ ...build, environment: 'local-dev' }} deployment={nullDeployment} />)
-  expect(screen.getByLabelText('App 版本').textContent).toBe('user-local · v1.1.0 · 部署版本未登记')
+it('does not claim matching sources without a complete deployment receipt', () => {
+  const identity = {...build, environment:'local-dev' as const}
+  const {rerender} = render(<AppVersion build={identity} />)
+  const badge = screen.getByLabelText('App 版本')
+  for (const missing of [undefined, {revision:null,backend:null,executor:null}, {...deployment,executor:null}]) {
+    rerender(<AppVersion build={identity} deployment={missing} />)
+    expect(badge.textContent).toBe('local-dev · 版本待核对')
+  }
 })
 
-it.each([deployment, { ...deployment, revision: 'latest' }, null])('loads only valid deployment receipts', async value => {
+it.each([{ ...deployment, revision: 'latest' }, null])('never uses an invalid receipt', async value => {
   const fetcher = vi.fn().mockResolvedValue(new Response(JSON.stringify(value)))
   vi.stubGlobal('fetch', fetcher)
   render(<PageHeader />)
-  await waitFor(() => expect(fetcher).toHaveBeenCalledWith('/api/v1/deployment-version', expect.anything()))
-  await waitFor(() => expect(screen.getByLabelText('App 版本').textContent).toContain(
-    value === deployment ? 'aaaaaaaa' : '部署版本未登记'))
+  await waitFor(() => expect(fetcher).toHaveBeenCalledWith('/api/v1/deployment-version',
+    expect.objectContaining({cache:'no-store'})))
+  expect(screen.getByLabelText('App 版本').textContent).toContain('版本待核对')
 })
 
 it('renders companion lane switcher links preserving workspace and thread', async () => {
@@ -100,11 +117,18 @@ it('refreshes live local-dev build identity in development mode', async () => {
   }
   const fetcher = vi.fn().mockImplementation((input: string) => {
     if (input === '/__capstone-build') return Promise.resolve(new Response(JSON.stringify(liveBuild)))
-    return Promise.resolve(new Response(JSON.stringify({ revision: null, backend: null, executor: null })))
+    return Promise.resolve(new Response(JSON.stringify(receipt(liveBuild.repositoryRevision))))
   })
   vi.stubGlobal('fetch', fetcher)
   render(<PageHeader />)
-  await waitFor(() => expect(screen.getByLabelText('App 版本').textContent).toBe('local-dev · v1.1.0 · ffffffff'))
+  await waitFor(() => expect(screen.getByLabelText('App 版本').textContent).toBe('local-dev · fffffffff'))
+  fetcher.mockResolvedValueOnce(new Response(JSON.stringify(liveBuild)))
+    .mockResolvedValueOnce(new Response(JSON.stringify(deployment)))
+  window.dispatchEvent(new Event('focus'))
+  await waitFor(() => expect(screen.getByLabelText('App 版本').textContent).toBe('local-dev · 版本不一致'))
+  fetcher.mockRejectedValue(new Error('offline'))
+  window.dispatchEvent(new Event('focus'))
+  await waitFor(() => expect(screen.getByLabelText('App 版本').textContent).toBe('local-dev · 版本待核对'))
 })
 
 it('renders KeystoneMark SVG inside AppBrand and PageHeader with aria-hidden="true"', () => {

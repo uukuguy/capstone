@@ -36,6 +36,28 @@ def test_reader_rejects_internal_or_failed_delivery(monkeypatch, body):
         lane_probe.verify_reader('thr_a', 'a')
 
 
+def test_visible_revision_must_pass_before_a_live_task(monkeypatch):
+    from deploy.intranet import release
+
+    target = '7' * 40
+    lease = type('Lease', (), {'poll': lambda self: None})()
+    rollout = release.Rollout(target, lease)
+    rollout.live = {'identity': 'worker'}
+    calls = []
+
+    def reject(args, **options):
+        assert args[1].endswith('deploy/verify_app_version.cjs')
+        assert args[2:] == ['dky3-dev', 'http://192.168.72.66:5176/', target]
+        assert options['check']
+        raise RuntimeError('Wrong visible version')
+
+    monkeypatch.setattr(release.subprocess, 'run', reject)
+    monkeypatch.setattr(release, 'submit', lambda *args: calls.append(args))
+    with pytest.raises(RuntimeError, match='Wrong visible version'):
+        rollout('dky3-dev', 'probe')
+    assert not calls
+
+
 def test_wrong_bundle_despite_correct_title():
     identity = 'revision:`abc`,dirty:!1,sourceId:`xyz`,environment:`dky3-dev`'
     validate_bundle(identity, 'dky3-dev', 'abc', 'xyz')

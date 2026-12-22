@@ -1,3 +1,4 @@
+import versionPolicy from './versionPolicy.generated.json'
 import type { ReactNode } from 'react'
 import { useEffect, useId, useState, useSyncExternalStore } from 'react'
 import { deploymentLabel, isAppBuildIdentity, type AppBuildIdentity } from './appBuild'
@@ -70,22 +71,31 @@ function isDeploymentVersion(value: unknown): value is DeploymentVersion {
     fields[key] === null || (typeof fields[key] === 'string' && /^[a-f0-9]{40}$/.test(fields[key])))
 }
 
+const versionStates: Readonly<Record<string, string>> = versionPolicy
+
+function versionLabel(build: AppBuildIdentity, deployment?: DeploymentVersion) {
+  const revision = deployment?.revision
+  const app = build.repositoryRevision || build.revision
+  const known = Boolean(revision && deployment?.backend && deployment.executor && app)
+  const servicesMatch = revision === deployment?.backend && revision === deployment?.executor
+  const appMatches = revision === app
+  const state = versionStates[[build.dirty, known, servicesMatch, appMatches].join('|')]
+  if (state === 'verified' && revision) return revision.slice(0, 9)
+  if (state === 'mixed') return '版本不一致'
+  if (state === 'changed') return '源码有改动'
+  return '版本待核对'
+}
+
 export function AppVersion({ build, deployment }: { build: AppBuildIdentity; deployment?: DeploymentVersion }) {
   const environment = deploymentLabel(build, import.meta.env.PROD) ?? '环境未配置'
-  const sourceRevision = build.repositoryRevision || build.revision
-  const localDevFallback = environment === 'local-dev' && sourceRevision
-    ? `${sourceRevision.slice(0, 8)}${build.dirty ? ' *' : ''}`
-    : null
-  const deployedSummary = deployment?.revision?.slice(0, 8) ?? localDevFallback ?? '部署版本未登记'
-  const sourceSummary = build.sourceId ? build.sourceId.slice(0, 12) : deployedSummary
   const details = [
-    ...(build.sourceId ? [`App 源码指纹（SHA-256）：${build.sourceId}`, '仅比对已提交源码与构建输入，不含环境、数据或模型配置。'] : []),
-    `环境：${environment}`, `部署版本：${deployment?.revision ?? (localDevFallback ? '未登记（本地开发工作区）' : '未登记')}`,
-    `App 源代码版本：${sourceRevision || '未知'}${build.dirty ? '（含未提交修改）' : ''}`,
-    `API / Worker：${deployment?.backend ?? '未知'}`, `执行器：${deployment?.executor ?? '未知'}`,
+    `部署提交 ${deployment?.revision ?? '未知'}`,
+    `前端 ${build.repositoryRevision || build.revision || '未知'}${build.dirty ? '（含未提交修改）' : ''}`,
+    `API / Worker ${deployment?.backend ?? '未知'}`,
+    `执行器 ${deployment?.executor ?? '未知'}`,
   ]
   return <span className="app-version" aria-label="App 版本" title={details.join('\n')}>
-    {environment} · v{build.version} · {sourceSummary}
+    {environment} · {versionLabel(build, deployment)}
   </span>
 }
 
@@ -93,18 +103,31 @@ export function WorkspaceBuildStatus() {
   const [build, setBuild] = useState<AppBuildIdentity>(__CAPSTONE_BUILD__)
   const [deployment, setDeployment] = useState<DeploymentVersion>()
   useEffect(() => {
-    const controller = new AbortController()
-    if (import.meta.env.DEV && import.meta.env.MODE !== 'test') {
-      void fetch('/__capstone-build', { signal: controller.signal, cache: 'no-store' })
-        .then(response => response.ok ? response.json() : null)
-        .then(value => { if (isAppBuildIdentity(value)) setBuild(value) })
-        .catch(() => {})
+    let controller: AbortController | undefined
+    const refresh = () => {
+      controller?.abort()
+      setDeployment(undefined)
+      controller = new AbortController()
+      const {signal} = controller
+      const options = {signal, cache:'no-store' as const}
+      const read = (path: string) => fetch(path, options)
+        .then(response => response.ok ? response.json() : null).catch(() => null)
+      const local = import.meta.env.DEV && import.meta.env.MODE !== 'test'
+      void Promise.all([
+        local ? read('/__capstone-build') : __CAPSTONE_BUILD__,
+        read(`${import.meta.env.VITE_API_ORIGIN || ''}/api/v1/deployment-version`),
+      ]).then(([app, receipt]) => {
+        if (signal.aborted) return
+        if (local && isAppBuildIdentity(app)) setBuild(app)
+        setDeployment((!local || isAppBuildIdentity(app)) && isDeploymentVersion(receipt) ? receipt : undefined)
+      })
     }
-    void fetch(`${import.meta.env.VITE_API_ORIGIN || ''}/api/v1/deployment-version`, { signal: controller.signal })
-      .then(response => response.ok ? response.json() : null)
-      .then(value => { if (isDeploymentVersion(value)) setDeployment(value) })
-      .catch(() => {})
-    return () => controller.abort()
+    refresh()
+    window.addEventListener('focus', refresh)
+    return () => {
+      controller?.abort()
+      window.removeEventListener('focus', refresh)
+    }
   }, [])
   return <AppVersion build={build} deployment={deployment} />
 }

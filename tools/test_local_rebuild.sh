@@ -29,6 +29,12 @@ case "$3" in
   status) printf '%s' "${CAPSTONE_TEST_BACKEND_DIRTY:-}" ;;
 esac
 SH
+cat > "$scratch/bin/node" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$CAPSTONE_TEST_CALLS"
+exit "${CAPSTONE_TEST_BADGE_EXIT:-0}"
+SH
+chmod +x "$scratch/bin/node"
 cat > "$scratch/bin/curl" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$CAPSTONE_TEST_CALLS"
@@ -78,6 +84,14 @@ grep -Eq 'uv run --project .*packages/pypsa-agent python - ' "$CAPSTONE_TEST_CAL
 grep -Eq 'verified_asset_path\(entry.catalog_id, root=source\)' "$CAPSTONE_TEST_STAGE_SCRIPT"
 grep -Eq '/__capstone-build' "$CAPSTONE_TEST_CALLS"
 grep -Eq 'preserve_local_runtime.py' "$CAPSTONE_TEST_CALLS"
+grep -Fq 'verify_app_version.cjs local-dev http://127.0.0.1:5174/ 0123456789012345678901234567890123456789' "$CAPSTONE_TEST_CALLS"
+
+if CAPSTONE_TEST_BADGE_EXIT=1 PATH="$scratch/bin:$PATH" "$repo_root/deploy/rebuild_local.sh" > "$scratch/output" 2>&1; then
+  echo 'local rebuild accepted the wrong visible revision' >&2
+  exit 1
+fi
+grep -Fq 'The App does not show the verified source revision' "$scratch/output"
+! grep -Fq 'Local deployment is ready' "$scratch/output"
 
 # A failed preservation must retain the old containers.
 : > "$CAPSTONE_TEST_CALLS"

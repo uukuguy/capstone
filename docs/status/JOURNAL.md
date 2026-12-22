@@ -3046,3 +3046,4 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-22 17:27 [39c83f702] Scope development checks to chain and reader changes while retaining product and release gates for other paths.
 - 2026-12-22 17:37 [0ca5b0a16] Keep short replies visible and apply the same emphasis rules to compact cards, expanded lists and tables.
 - 2026-12-22 17:38 [ce0fd7f2f] Prevent unverified view replacement and reject empty interpretations without changing historical measurement contracts.
+- 2026-12-22 17:50 [7003682a6] Align the deployed application with the tested reader policy, replay checks and build boundaries.
