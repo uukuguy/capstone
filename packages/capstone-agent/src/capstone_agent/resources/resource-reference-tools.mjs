@@ -7,7 +7,27 @@ import {setTimeout as delay} from 'node:timers/promises';
 const canonical=value=>Array.isArray(value)?value.map(canonical):value&&typeof value==='object'
  ?Object.fromEntries(Object.keys(value).sort().map(key=>[key,canonical(value[key])])):value;
 
+// A non-UTF-8 XML declaration is evidence about the sample even when the
+// extension and upload MIME type give no indication that it contains text.
+function declaredXmlPreview(bytes,truncated){
+ const header=bytes.subarray(0,512).toString('latin1');
+ const declaration=/^<\?xml\s+version\s*=\s*(['"])1\.[01]\1\s+encoding\s*=\s*(['"])([\w.-]+)\2(?:\s+standalone\s*=\s*(['"])(?:yes|no)\4)?\s*\?>/.exec(header);
+ if(!declaration)return;
+ const encoding=declaration[3].toLowerCase();
+ const sample={bytes_read:bytes.length,truncated,format:'xml',encoding};
+ if(!['gbk','gb2312','gb18030','utf-8'].includes(encoding))return {...sample,decode_status:'unsupported_declaration'};
+ try{
+  const text=new TextDecoder(encoding,{fatal:true}).decode(bytes,{stream:truncated});
+  if(!/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(text)){
+   return {...sample,text,processing_hint:'XML text. Decode the protected file with the declared encoding before parsing. In Python use open(path, encoding=encoding) with xml.etree.ElementTree.iterparse on the text stream. Inspect actual tag counts and attribute names before selecting elements. A preview is not the full document.'};
+  }
+ }catch{/* A bad sample does not establish that the source is binary. */}
+ return {...sample,decode_status:'invalid_sample'};
+}
+
 export function previewText(bytes,truncated,resource){
+ const xml=declaredXmlPreview(bytes,truncated);
+ if(xml)return xml;
  const sample={bytes_read:bytes.length,truncated};
  if(bytes.includes(0))return {...sample,format:'binary'};
  const dataText=/\.(?:csv|tsv|txt|log|dat)$/i.test(resource.file_name)||resource.media_type?.startsWith('text/');

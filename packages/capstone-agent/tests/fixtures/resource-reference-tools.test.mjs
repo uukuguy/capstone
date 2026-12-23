@@ -2,7 +2,22 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtemp,mkdir,readdir,readFile,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';import {join} from 'node:path';
-import {createResourceReferenceTools} from '../../src/capstone_agent/resources/resource-reference-tools.mjs';
+import {createResourceReferenceTools,previewText} from '../../src/capstone_agent/resources/resource-reference-tools.mjs';
+
+test('declared XML uses its source encoding independent of the file extension',()=>{
+ const header=Buffer.from('<?xml version="1.0" encoding="GBK"?>\n<G name="');
+ const sample=Buffer.concat([header,Buffer.from('d6d0cec4','hex'),Buffer.from('"/>')]);
+ const resource={file_name:'drawing.pic.g',media_type:'application/octet-stream'};
+ const preview=previewText(sample,false,resource);
+ assert.equal(preview.format,'xml');
+ assert.equal(preview.encoding,'gbk');
+ assert.ok(preview.text.endsWith('<G name="中文"/>'));
+ assert.equal(previewText(sample.subarray(0,header.length+3),true,resource).text,header.toString()+'中');
+ assert.equal(previewText(sample.subarray(0,header.length+3),false,resource).decode_status,'invalid_sample');
+ assert.equal(previewText(Buffer.from([0,128]),false,resource).format,'binary');
+ assert.equal(previewText(Buffer.from("<?xml version='1.0' encoding='GB2312'?><G/>"),false,resource).encoding,'gb2312');
+ assert.equal(previewText(Buffer.from('<?xml version="1.0" encoding="unknown"?>'),false,resource).decode_status,'unsupported_declaration');
+});
 
 test('reference open reads only an exact admitted reference and keeps source identity',async()=>{
  const root=await mkdtemp(join(tmpdir(),'capstone-reference-'));
