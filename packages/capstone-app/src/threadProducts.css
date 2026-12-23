@@ -84,6 +84,8 @@
   color: var(--wb-muted);
   letter-spacing: 0.3px;
 }
+.wb-prod-history { display: block; }
+.wb-prod-history > .wb-prod-list { margin-top: 4px; }
 .wb-prod-history-summary {
   cursor: pointer;
   user-select: none;

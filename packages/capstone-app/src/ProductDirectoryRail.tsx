@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Archive, BarChart3, Code, FileSpreadsheet, FileText, FileType2, FolderCheck, Globe, Image, Search, Table } from 'lucide-react'
 import { latestProductVersions, productRefKey, type ProductEntry } from './threadProducts'
 import { nativePreviewMedia } from './NativeArtifactsWorkspace'
@@ -168,7 +168,6 @@ export function ProductDirectoryList({
   onSelect: (entry: ProductEntry) => void
   emptyMessage?: string
 }) {
-  const [historyOpen, setHistoryOpen] = useState(false)
   const groups = useMemo(() => {
     const { latest } = latestProductVersions([...items])
     const latestKeys = new Set(latest.map(item => productRefKey(item.ref)))
@@ -212,19 +211,32 @@ export function ProductDirectoryList({
     ].filter(group => group.items.length > 0)
   }, [items])
 
+  const onlyHistory = groups.length === 1 && groups[0].id === 'history'
+  const selectedInHistory = Boolean(
+    selectedKey && groups.find(g => g.id === 'history')?.items.some(e => productRefKey(e.ref) === selectedKey),
+  )
+  const [historyOpen, setHistoryOpen] = useState(() => onlyHistory || selectedInHistory)
+
+  useEffect(() => {
+    if (onlyHistory || selectedInHistory) {
+      setHistoryOpen(true)
+    }
+  }, [onlyHistory, selectedInHistory])
+
   if (!items.length) {
     return <p className="wb-prod-empty" role="status">{emptyMessage}</p>
   }
 
-  const renderGroupList = (groupItems: readonly ProductEntry[]) => (
+  const renderGroupList = (groupItems: readonly ProductEntry[], isHistory: boolean) => (
     <ul className="wb-prod-list">
       {groupItems.map(entry => {
         const key = productRefKey(entry.ref)
         const sizeText = formatProductBytes(entry.byte_size)
         const badge = productBadgeLabel(entry)
         const eligible = isBundleEligible(entry)
+        const showCurrent = Boolean(entry.lineage?.is_current) && !isHistory
         const versionBadge = entry.lineage
-          ? `v${entry.lineage.version_ordinal} · ${entry.lineage.is_current ? '当前' : '历史'}`
+          ? `v${entry.lineage.version_ordinal} · ${showCurrent ? '当前' : '历史'}`
           : null
         return (
           <li key={key} className="wb-prod-row">
@@ -252,7 +264,7 @@ export function ProductDirectoryList({
                 <span className="wb-prod-item-meta">
                   <span className="wb-badge is-slate">{badge}</span>
                   {versionBadge ? (
-                    <span className={entry.lineage?.is_current ? 'wb-badge' : 'wb-badge is-slate'}>{versionBadge}</span>
+                    <span className={showCurrent ? 'wb-badge' : 'wb-badge is-slate'}>{versionBadge}</span>
                   ) : entry.ref.revision ? (
                     <span>v{entry.ref.revision}</span>
                   ) : null}
@@ -280,12 +292,12 @@ export function ProductDirectoryList({
             >
               {group.title} ({group.items.length})
             </summary>
-            {historyOpen ? renderGroupList(group.items) : null}
+            {historyOpen ? renderGroupList(group.items, group.id === 'history') : null}
           </details>
         ) : (
           <section key={group.id} className="wb-prod-group" aria-label={group.title}>
             <h4 className="wb-prod-group-title">{group.title} ({group.items.length})</h4>
-            {renderGroupList(group.items)}
+            {renderGroupList(group.items, group.id === 'history')}
           </section>
         )
       ))}

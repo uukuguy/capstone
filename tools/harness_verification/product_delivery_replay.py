@@ -725,7 +725,7 @@ def replay_product_delivery(fault: str, states: list[dict[str, Any]]) -> str:
                         _completed_event(
                             seq=next_seq(),
                             attempt_id=attempt_id,
-                            delivery_status="completed",
+                            delivery_status=gate_verified["status"],
                             reuse_verified_product={
                                 "product_id": prior_primary_id or "art_table_1",
                                 "verified": True,

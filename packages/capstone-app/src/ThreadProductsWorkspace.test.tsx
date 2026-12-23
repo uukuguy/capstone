@@ -461,7 +461,46 @@ it('renders current primary lineage badge first and tucks historical versions in
  expect(screen.getByRole('button',{name:'查看：station_ranking_v1.csv'})).toBeTruthy()
 })
 
-it('collapses superseded running entries sharing attempt_id and artifact_id with a completed entry',async()=>{
+it('auto-expands historical versions when search or scope yields only historical entries',async()=>{
+ const v1:ProductEntry={
+  ...entry,
+  ref:{...ref,origin:'native_file',product_id:'rank_v1',attempt_id:'attempt_one',event_seq:10,digest:'1'.repeat(64)},
+  title:'legacy_ranking_v1.csv',
+  media_type:'text/csv',
+  byte_size:2048,
+  source_status:'completed',
+  created_at:'2026-12-23T10:00:00Z',
+  source:{file_name:'legacy_ranking_v1.csv',artifact_id:'art_rank_v1',presentation_role:'primary'},
+  lineage:{logical_key:'work_current:primary:table',version_ordinal:1,supersedes_product_id:null,is_current:false},
+ }
+ const v2:ProductEntry={
+  ...entry,
+  ref:{...ref,origin:'native_file',product_id:'rank_v2',attempt_id:'attempt_two',event_seq:20,digest:'2'.repeat(64)},
+  title:'final_ranking_v2.csv',
+  media_type:'text/csv',
+  byte_size:2560,
+  source_status:'completed',
+  created_at:'2026-12-23T10:05:00Z',
+  source:{file_name:'final_ranking_v2.csv',artifact_id:'art_rank_v2',presentation_role:'primary'},
+  lineage:{logical_key:'work_current:primary:table',version_ordinal:2,supersedes_product_id:'rank_v1',is_current:true},
+ }
+ const client={
+  productIndex:vi.fn().mockResolvedValue({products:[v1,v2],hasMore:false,nextCursor:null}),
+  resolveProduct:vi.fn(async r=>({entry:r.product_id==='rank_v1'?v1:v2,bytes:new TextEncoder().encode('rank,station\n1,S1\n'),projection:null,record:null})),
+ }
+ const view=render(<ThreadProductsWorkspace client={client} threadId="thr_one" workId="work_current" revision={1}/>)
+ await screen.findByRole('heading',{name:'final_ranking_v2.csv'})
+ expect(screen.queryByRole('button',{name:'查看：legacy_ranking_v1.csv'})).toBeNull()
+ fireEvent.change(screen.getByRole('searchbox',{name:'搜索制品'}),{target:{value:'legacy'}})
+ expect(await screen.findByRole('button',{name:'查看：legacy_ranking_v1.csv'})).toBeTruthy()
+ fireEvent.click(screen.getByText('历史版本 (1)'))
+ expect(screen.queryByRole('button',{name:'查看：legacy_ranking_v1.csv'})).toBeNull()
+ fireEvent.change(screen.getByRole('searchbox',{name:'搜索制品'}),{target:{value:''}})
+ view.rerender(<ThreadProductsWorkspace client={client} threadId="thr_one" workId="work_current" revision={1} instructionScope={{attemptId:'attempt_one',number:1,text:'首轮排序'}}/>)
+ expect(await screen.findByRole('button',{name:'查看：legacy_ranking_v1.csv'})).toBeTruthy()
+})
+
+it.each(['running-first','completed-first'] as const)('collapses superseded running entries sharing attempt_id and artifact_id with a completed entry (%s)',async order=>{
  const runningEntry:ProductEntry={
   ...entry,
   ref:{...ref,origin:'native_file',product_id:'run_prod',event_seq:11,digest:'3'.repeat(64)},
@@ -483,8 +522,9 @@ it('collapses superseded running entries sharing attempt_id and artifact_id with
   source:{file_name:'ranking.csv',artifact_id:'art_shared_1',presentation_role:'primary'},
   lineage:{logical_key:'work_current:primary:table',version_ordinal:1,supersedes_product_id:null,is_current:true},
  }
+ const products=order==='running-first'?[runningEntry,completedEntry]:[completedEntry,runningEntry]
  const client={
-  productIndex:vi.fn().mockResolvedValue({products:[completedEntry,runningEntry],hasMore:false,nextCursor:null}),
+  productIndex:vi.fn().mockResolvedValue({products,hasMore:false,nextCursor:null}),
   resolveProduct:vi.fn().mockResolvedValue({entry:completedEntry,bytes:new TextEncoder().encode('rank,station\n1,S1\n'),projection:null,record:null}),
  }
  render(<ThreadProductsWorkspace client={client} threadId="thr_one" workId="work_current" revision={1}/>)
