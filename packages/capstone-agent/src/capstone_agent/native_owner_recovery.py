@@ -3,7 +3,7 @@ from hashlib import sha256
 import logging
 from types import SimpleNamespace
 
-from .answer_presentation import UNCONFIRMED
+from .answer_presentation import saved_file_reply
 from .native_failure_origin import native_failure_origin
 
 
@@ -74,7 +74,7 @@ def recover_exited_native_deliveries(service, executor) -> int:
                     if len(artifacts) == len(projected):
                         from .answer_layout import admit_native_answer
                         bundle = admit_native_answer(result.answer, core=binding['delivery_recovery_format'] == 'formal-and-core/1')
-                        answer, summary = (bundle.answer, bundle.summary) if bundle else (UNCONFIRMED, None)
+                        answer, summary = (bundle.answer, bundle.summary) if bundle else (saved_file_reply(artifacts), None)
                         payload = terminal_payload_for_admission(
                             AdmittedAttemptAnswer(answer, 'limited', 'limited')
                             if bundle is None
