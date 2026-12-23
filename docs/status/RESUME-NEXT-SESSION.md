@@ -16,7 +16,7 @@
 | local-dev | `f3cddd2ac` | 已更新验证 |
 | dky3-dev | `c29c0417e` | 未更新 |
 | dky3-canary | `8553dee82` | 保持原状 |
-| dky3-stable | `5ec09ed5a` | 仅增加管理员跨空间访问 |
+| dky3-stable | `e812f6d2f` | 文件预览和答复恢复已验证，通用修复经 #830 合入 dev |
 
 local-dev 前端、API、执行器版本一致。控制图尚需补记本次本地部署。
 
