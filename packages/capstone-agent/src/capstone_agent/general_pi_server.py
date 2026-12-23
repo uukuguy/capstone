@@ -1976,7 +1976,13 @@ class GeneralPiHost:
                     else:
                         presentation = delivery_presentation(view, task_id=request.task_id,
                             attempt_id=request.parent_attempt_id, owner=owner)
-            artifacts = collect_artifacts(workspace, request.task_id, request.parent_attempt_id, presentation=presentation)
+            artifacts = collect_artifacts(
+                workspace,
+                request.task_id,
+                request.parent_attempt_id,
+                presentation=presentation,
+                requires_table_delivery=bool(request.requires_table_delivery),
+            )
             self.storage.artifacts(request.task_id, workspace, artifacts)
             if record.get('graph_context') is not None:
                 artifacts.extend(record['graph_context'].artifacts(presentation))

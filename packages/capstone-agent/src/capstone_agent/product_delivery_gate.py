@@ -84,6 +84,10 @@ _CLAUSE_SPLIT_RE = re.compile(
     r"[，,]+|(?:\s*(?:并且|并|而且|且|同时|以及)\s*|\s+\b(?:and|then|while|but)\b\s+)",
     re.IGNORECASE,
 )
+_CONJOINED_VERB_SPLIT_RE = re.compile(r"^\s*(?:并且|并|而且|且)\s*$")
+_NEGATED_CONJOINED_PREFIX_RE = re.compile(
+    r"(?:未能|无法|没有|无需|不需要|未|不)[^，,。！？；;!?\s\x00]{1,6}$"
+)
 _MAX_CSV_INSPECT_BYTES = 1024 * 1024  # 1 MiB bounded sample for streaming CSV row check.
 _MAX_XLSX_SPOOL_BYTES = 8 * 1024 * 1024
 
@@ -410,6 +414,41 @@ def verify_table_bytes_nonempty(
     )
 
 
+def _split_clauses(sentence: str) -> list[str]:
+    placeholders: list[str] = []
+
+    def _mask(match: re.Match[str]) -> str:
+        token = f"\x00TBLFILE{len(placeholders)}\x00"
+        placeholders.append(match.group(0))
+        return token
+
+    masked = _TABLE_FILENAME_RE.sub(_mask, sentence)
+    raw_clauses: list[str] = []
+    start = 0
+    for match in _CLAUSE_SPLIT_RE.finditer(masked):
+        if _CONJOINED_VERB_SPLIT_RE.fullmatch(match.group(0)):
+            prefix = masked[start : match.start()].rstrip()
+            if _NEGATED_CONJOINED_PREFIX_RE.search(prefix):
+                continue
+        part = masked[start : match.start()].strip()
+        if part:
+            raw_clauses.append(part)
+        start = match.end()
+    tail = masked[start:].strip()
+    if tail:
+        raw_clauses.append(tail)
+
+    if not placeholders:
+        return raw_clauses
+
+    def _restore(clause: str) -> str:
+        for idx, original in enumerate(placeholders):
+            clause = clause.replace(f"\x00TBLFILE{idx}\x00", original)
+        return clause
+
+    return [_restore(clause) for clause in raw_clauses]
+
+
 def detect_table_delivery_claim(answer_text: str) -> bool:
     """Detect structural `.csv`/`.xlsx` affirmative delivery assertions in answer text.
 
@@ -435,7 +474,7 @@ def detect_table_delivery_claim(answer_text: str) -> bool:
             sentence = sentence.strip()
             if not sentence or _TABLE_FILENAME_RE.search(sentence) is None:
                 continue
-            clauses = [part.strip() for part in _CLAUSE_SPLIT_RE.split(sentence) if part.strip()]
+            clauses = _split_clauses(sentence)
             prior_clause_affirmative = False
             candidate_claims: list[int] = []
             for idx, clause in enumerate(clauses):

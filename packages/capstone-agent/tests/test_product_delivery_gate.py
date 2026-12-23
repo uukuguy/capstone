@@ -235,6 +235,7 @@ def test_verify_table_artifact_nonempty_csv_and_xlsx_edge_cases(tmp_path: Path):
         "已生成以下交付文件：\n- summary.md\n- station_ranking.csv",
         "未修改原始输入 raw_01.csv，已生成 station_ranking.csv。",
         "Read raw.csv. Generated ranking.csv.",
+        "已生成 合并.csv",
     ],
 )
 def test_detect_table_delivery_claim_positive_cases(text: str):
@@ -248,6 +249,8 @@ def test_detect_table_delivery_claim_positive_cases(text: str):
         "已按上一轮交付表 `station_ranking.csv` 核对，无需补列、未做任何修改。",
         "上一轮已生成的 station_ranking.csv 已包含设备列，无需补列。",
         "未生成 `station_ranking.csv`，继续沿用上一轮结果表。",
+        "未生成并导出了 report.csv",
+        "未修改且已保存的 old.csv",
         "沿用上一轮 `station_ranking.csv`，本轮未修改该文件。",
         "由于权限受限，未能生成 `station_ranking.csv`。",
         "已读取原始文件 raw_01.csv 并更新了文字说明。",
@@ -1407,4 +1410,288 @@ def test_harness_filters_invalid_reuse_refs_from_gate():
         "product_id": "prod_valid",
         "verified": True,
     }
+
+
+# ---------------------------------------------------------------------------
+# Final review regression tests (Important 1-4, Minor 2 & 4)
+# ---------------------------------------------------------------------------
+
+
+def test_runtime_pd2_demotion_in_local_terminal_artifact_tracking_avoids_pd6_misfire():
+    # Executor emits two distinct terminal primary artifacts in one attempt
+    # (valid primary CSV + second primary Markdown). The ledger demotes the
+    # second primary to support via PD2; local tracking must match so PD6 does
+    # NOT falsely see 2 primaries and downgrade a valid delivery to limited.
+    executor = _TableTestExecutor(
+        answer="已生成 `station_max_peak_valley_ranking.csv`。",
+        files={
+            "station_max_peak_valley_ranking.csv": (
+                b"rank,station,diff\n1,StationA,125.5\n",
+                "primary",
+            ),
+            "summary_notes.md": (
+                b"# Summary\nStationA is top.\n",
+                "primary",
+            ),
+        },
+    )
+    result, current, events = _run_pd6_attempt(
+        executor,
+        submission_extra={"requires_table_delivery": True},
+    )
+    assert result.status == "completed"
+    assert result.admission is not None
+    assert result.admission["mode"] != "limited"
+
+    published = [
+        ev["payload"]["artifact"]
+        for ev in events
+        if ev["event_type"] == "native_artifact_published"
+    ]
+    roles_by_name = {art["file_name"]: art.get("presentation_role") for art in published}
+    assert roles_by_name == {
+        "station_max_peak_valley_ranking.csv": "primary",
+        "summary_notes.md": "support",
+    }
+
+    completed_event = next(ev for ev in events if ev["event_type"] == "attempt_completed")
+    assert completed_event["payload"].get("delivery_status") != "limited"
+    assert "limitation_code" not in completed_event["payload"]
+    assert check_product_delivery_events(
+        events,
+        requires_table_attempts={current.attempt.attempt_id},
+    ) == []
+
+
+def test_has_prior_primary_table_lineage_does_not_truncate_beyond_32_items():
+    # Turn 1 publishes a valid primary CSV; Turn 2 publishes >35 distinct
+    # support/non-table items ahead of Turn 1's primary:table entry;
+    # Turn 3 (no explicit flag, no prose file claim) writes a header-only CSV
+    # and must STILL detect the Turn 1 primary:table lineage without truncation!
+    thread_id = "thr_pd6_lineage_gt35"
+    turn1_executor = _TableTestExecutor(
+        answer="已生成 `station_max_peak_valley_ranking.csv`。",
+        files={
+            "station_max_peak_valley_ranking.csv": (
+                b"rank,station,diff\n1,StationA,125.5\n",
+                "primary",
+            ),
+        },
+    )
+    service = _work_service(turn1_executor, thread_id)
+    claim1 = _claim_work_turn(service, thread_id, key="pd6_gt35_1", text="生成主交付表")
+    assert claim1.task_context is not None
+    work_id = claim1.task_context.binding.work_id
+    res1, claim1, _ = _run_pd6_attempt(
+        turn1_executor,
+        submission_extra={"requires_table_delivery": True},
+        service=service,
+        current=claim1,
+    )
+    assert res1.status == "completed"
+
+    # Turn 2 publishes 36 distinct support files (exceeding the old 32-item page cap).
+    support_files = {
+        f"aux_note_{idx:02d}.txt": (f"note {idx}\n".encode(), "support")
+        for idx in range(36)
+    }
+    claim2 = _claim_work_turn(
+        service,
+        thread_id,
+        key="pd6_gt35_2",
+        text="保存补充过程记录",
+        work_id=work_id,
+    )
+    turn2_executor = _configure_native_executor(
+        _TableTestExecutor(answer="已保存补充记录。", files=support_files)
+    )
+    res2, claim2, _ = _run_pd6_attempt(
+        turn2_executor,
+        service=service,
+        current=claim2,
+    )
+    assert res2.status == "completed"
+
+    # Turn 3: no explicit requires_table_delivery, no csv token in instruction,
+    # writes an invalid header-only CSV -> must still find Turn 1 primary:table lineage!
+    claim3 = _claim_work_turn(
+        service,
+        thread_id,
+        key="pd6_gt35_3",
+        text="重新计算并更新结果",
+        work_id=work_id,
+    )
+    observed_requests: list[object] = []
+
+    class _CapturingExecutor(_TableTestExecutor):
+        def execute(self, request, control, on_event):
+            observed_requests.append(request)
+            return super().execute(request, control, on_event)
+
+    turn3_executor = _configure_native_executor(
+        _CapturingExecutor(
+            answer="已完成本轮更新。",
+            files={"station_max_peak_valley_ranking.csv": (b"rank,station,diff\n", "primary")},
+        )
+    )
+    res3, claim3, events3 = _run_pd6_attempt(
+        turn3_executor,
+        service=service,
+        current=claim3,
+    )
+    assert len(observed_requests) == 1
+    assert observed_requests[0].requires_table_delivery is True
+    assert res3.admission is not None and res3.admission["mode"] == "limited"
+    assert "missing_required_primary_table" in res3.admission.get("diagnostic_codes", [])
+    completed_events = [ev for ev in events3 if ev["event_type"] == "attempt_completed"]
+    assert completed_events[-1]["payload"]["requires_table_delivery"] is True
+    assert check_product_delivery_events(
+        events3,
+        requires_table_attempts={claim1.attempt.attempt_id, claim3.attempt.attempt_id},
+    ) == []
+
+
+def test_delegated_runtime_sets_request_requires_table_delivery_from_structural_signals():
+    # Instruction mentioning .csv/.xlsx format token sets requires_table_delivery=True
+    # on PiTaskRequest without triggering PD6 failure on plain prose Q&A.
+    observed: list[object] = []
+
+    class _CapturingExecutor(_TableTestExecutor):
+        def execute(self, request, control, on_event):
+            observed.append(request)
+            return super().execute(request, control, on_event)
+
+    service1, claim1 = base_claim()
+    service1.set_material_store(MemoryObjectStore())
+    claim1 = replace(claim1, instruction="请导出 station_ranking.csv 结果表")
+    _run_pd6_attempt(
+        _CapturingExecutor(answer="已说明 CSV 口径。", files={}),
+        service=service1,
+        current=claim1,
+    )
+    assert len(observed) == 1
+    assert observed[0].requires_table_delivery is True
+
+    # Plain instruction without format token, explicit flag, or prior table lineage -> False.
+    observed.clear()
+    service2, claim2 = base_claim()
+    service2.set_material_store(MemoryObjectStore())
+    claim2 = replace(claim2, instruction="解释牛顿拉夫逊法潮流计算原理")
+    _run_pd6_attempt(
+        _CapturingExecutor(answer="牛顿拉夫逊法是一种迭代求解方法。", files={}),
+        service=service2,
+        current=claim2,
+    )
+    assert len(observed) == 1
+    assert observed[0].requires_table_delivery is False
+
+
+def test_explicit_reuse_ref_crosschecks_ledger_primary_table_when_service_bound():
+    # Turn 1 publishes a valid primary CSV and a support CSV.
+    turn1_executor = _TableTestExecutor(
+        answer="已生成 `station_max_peak_valley_ranking.csv`。",
+        files={
+            "station_max_peak_valley_ranking.csv": (
+                b"rank,station,diff\n1,StationA,125.5\n",
+                "primary",
+            ),
+            "aux_support.csv": (
+                b"col\n1\n",
+                "support",
+            ),
+        },
+    )
+    service, claim1 = base_claim()
+    service.set_material_store(MemoryObjectStore())
+    _, claim1, events1 = _run_pd6_attempt(
+        turn1_executor,
+        submission_extra={"requires_table_delivery": True},
+        service=service,
+        current=claim1,
+    )
+    published = [
+        ev["payload"]["artifact"]
+        for ev in events1
+        if ev["event_type"] == "native_artifact_published"
+    ]
+    primary_art = next(a for a in published if a["file_name"] == "station_max_peak_valley_ranking.csv")
+    support_art = next(a for a in published if a["file_name"] == "aux_support.csv")
+
+    # Turn 2a: Forged artifact_id in explicit reuse_verified_product must be rejected.
+    claim2a = _submit_followup_claim(
+        service,
+        claim1.thread_id,
+        claim1.run_id,
+        cmd_id="cmd_pd6_forged_reuse",
+        text="核对上一轮结果表",
+    )
+    res2a, _, events2a = _run_pd6_attempt(
+        _TableTestExecutor(answer="沿用上一轮结果表，未做修改。", files={}),
+        submission_extra={
+            "requires_table_delivery": True,
+            "reuse_verified_product": {
+                "artifact_id": "file-forged-nonexistent",
+                "verified": True,
+            },
+            "verified_prior_reuse_refs": [
+                {"artifact_id": support_art["artifact_id"], "verified": True},
+            ],
+        },
+        service=service,
+        current=claim2a,
+    )
+    assert res2a.admission is not None and res2a.admission["mode"] == "limited"
+    assert "missing_required_primary_table" in res2a.admission.get("diagnostic_codes", [])
+    turn2a_completed = [ev for ev in events2a if ev["event_type"] == "attempt_completed"][-1]
+    assert "reuse_verified_product" not in turn2a_completed["payload"]
+
+    # Turn 2b: Genuine prior completed primary table artifact_id is admitted and passes trace_check.
+    claim2b = _submit_followup_claim(
+        service,
+        claim1.thread_id,
+        claim1.run_id,
+        cmd_id="cmd_pd6_real_reuse",
+        text="核对上一轮结果表",
+    )
+    res2b, claim2b, events2b = _run_pd6_attempt(
+        _TableTestExecutor(answer="沿用上一轮结果表，未做修改。", files={}),
+        submission_extra={
+            "requires_table_delivery": True,
+            "reuse_verified_product": {
+                "artifact_id": primary_art["artifact_id"],
+                "verified": True,
+            },
+        },
+        service=service,
+        current=claim2b,
+    )
+    assert res2b.admission is not None and res2b.admission["mode"] != "limited"
+    turn2b_completed = [ev for ev in events2b if ev["event_type"] == "attempt_completed"][-1]
+    assert turn2b_completed["payload"]["reuse_verified_product"]["artifact_id"] == primary_art["artifact_id"]
+    assert check_product_delivery_events(
+        events2b,
+        requires_table_attempts={claim1.attempt.attempt_id, claim2a.attempt.attempt_id, claim2b.attempt.attempt_id},
+    ) == []
+
+
+def test_incomplete_capture_seals_strips_legacy_primary_role():
+    from capstone_agent.native_artifact_projection import incomplete_capture_seals
+
+    seals = incomplete_capture_seals([
+        {
+            "file_name": "ranking.csv",
+            "source_status": "running",
+            "presentation_role": "primary",
+        },
+        {
+            "file_name": "notes.md",
+            "source_status": "running",
+            "presentation_role": "support",
+        },
+    ])
+    by_name = {item["file_name"]: item for item in seals}
+    assert by_name["ranking.csv"]["source_status"] == "incomplete"
+    assert "presentation_role" not in by_name["ranking.csv"]
+    assert by_name["notes.md"]["source_status"] == "incomplete"
+    assert by_name["notes.md"]["presentation_role"] == "support"
 

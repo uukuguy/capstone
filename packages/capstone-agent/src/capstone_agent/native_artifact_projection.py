@@ -58,8 +58,15 @@ def incomplete_capture_seals(artifacts):
         name = artifact.get('file_name')
         if isinstance(name, str) and name:
             latest[name] = artifact
-    return [{**artifact, 'source_status': 'incomplete'}
-            for artifact in latest.values() if artifact.get('source_status') == 'running']
+    seals = []
+    for artifact in latest.values():
+        if artifact.get('source_status') != 'running':
+            continue
+        sealed = {**artifact, 'source_status': 'incomplete'}
+        if sealed.get('presentation_role') == 'primary':
+            sealed.pop('presentation_role', None)
+        seals.append(sealed)
+    return seals
 
 
 def project_native_artifact_capture(claim, request, event):

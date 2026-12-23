@@ -948,7 +948,7 @@ def synthesize_report_artifacts(
                 file_name=md_name,
                 media_type="text/markdown",
                 data=md_bytes,
-                presentation_role="primary",
+                presentation_role="support",
                 parent_attempt_id=parent_attempt_id,
             ),
             md_bytes,

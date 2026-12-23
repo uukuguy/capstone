@@ -2988,3 +2988,68 @@ def test_launch_adds_alignment_only_when_the_mode_was_chosen(tmp_path, monkeypat
     else:
         assert not names & set(tools) and 'workspace-alignment-policy' not in paths
         assert 'alignment' not in sdk_config
+
+
+def test_host_propagates_requires_table_delivery_for_compact_ranking_csv_scenario_a(tmp_path):
+    import json
+    from capstone_agent.general_pi_server import GeneralPiHost
+
+    def run(request, *_):
+        workspace = tmp_path / 'tasks' / request.task_id
+        workspace.mkdir(parents=True)
+        # Scenario A: 52 MB long CSV declared first vs compact 3 KB ranking CSV declared second.
+        long_csv = workspace / 'power_long.csv'
+        with long_csv.open('wb') as handle:
+            handle.write(b'station,ts,power\n')
+            handle.truncate(52 * 1024 * 1024)
+        ranking_csv = workspace / 'station_max_peak_valley_ranking.csv'
+        ranking_csv.write_bytes(b'station,peak_valley\n' + (b'S1,12.34\n' * 340))
+        (workspace / '.capstone-products.json').write_text(json.dumps({
+            'schema': 'capstone-workspace-products/1',
+            'products': [
+                {'path': 'power_long.csv', 'role': 'primary'},
+                {'path': 'station_max_peak_valley_ranking.csv', 'role': 'primary'},
+            ],
+        }))
+        return 'Done', {}
+
+    host = GeneralPiHost(
+        root=tmp_path,
+        identity={'engine': 'pi'},
+        run_task=run,
+        max_storage_bytes=128 * 1024**2,
+    )
+    # Default False stays omitted for full v1/v2 backward compatibility.
+    default_req = PiTaskRequest('t-default', 'a1', 'direct', 'Explain', (), (), host.identity, 2)
+    assert 'requires_table_delivery' not in default_req.to_document()
+    assert PiTaskRequest.from_document(default_req.to_document()).requires_table_delivery is False
+
+    # Non-boolean values are rejected by schema validation.
+    with pytest.raises(ValueError):
+        PiTaskRequest('t-bad', 'a1', 'direct', 'Explain', (), (), host.identity, 2, requires_table_delivery='yes')
+
+    # Propagating requires_table_delivery=True survives serialization and selects compact 3 KB CSV.
+    req = PiTaskRequest(
+        't-table-a', 'a1', 'direct', 'Generate ranking CSV', (), (), host.identity, 5,
+        requires_table_delivery=True,
+    )
+    doc = req.to_document()
+    assert doc['requires_table_delivery'] is True
+    roundtripped = PiTaskRequest.from_document(doc)
+    assert roundtripped.requires_table_delivery is True
+
+    host.submit(roundtripped)
+    deadline = time.monotonic() + 10
+    while host.read('t-table-a')['status'] == 'running' and time.monotonic() < deadline:
+        time.sleep(0.01)
+    result = host.read('t-table-a')['result']
+    assert result['status'] == 'completed'
+    by_path = {item['metadata']['path']: item['metadata'] for item in result['artifacts']}
+    assert by_path['station_max_peak_valley_ranking.csv']['presentation_role'] == 'primary'
+    assert by_path['power_long.csv']['presentation_role'] == 'support'
+    primaries = [
+        item['metadata']['path']
+        for item in result['artifacts']
+        if item['metadata'].get('presentation_role') == 'primary'
+    ]
+    assert primaries == ['station_max_peak_valley_ranking.csv']

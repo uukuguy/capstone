@@ -261,6 +261,7 @@ class PiTaskRequest:
     skill_scope: Mapping | None = field(default=None, kw_only=True)
     structural_context: Mapping | None = field(default=None, kw_only=True)
     answer_format: str | None = field(default=None, kw_only=True)
+    requires_table_delivery: bool = field(default=False, kw_only=True)
 
     def __post_init__(self):
         document = _json_document({name: getattr(self, name) for name in _TASK_V1_FIELDS})
@@ -346,6 +347,8 @@ class PiTaskRequest:
             self.answer_format != 'formal-and-core/1' or self.business_context is None
         ):
             raise ValueError('Pi answer format is invalid')
+        if type(self.requires_table_delivery) is not bool:
+            raise ValueError('Pi requires_table_delivery must be boolean')
         # Include the schema and every v2 field in the total transport budget.
         self.to_document()
 
@@ -356,10 +359,11 @@ class PiTaskRequest:
         schema = document.get('schema')
         if schema == 'capstone-pi-task/1':
             document = _json_document(document)
-            _fields(document, _TASK_V1_FIELDS, schema)
+            optional = ('requires_table_delivery',) if 'requires_table_delivery' in document else ()
+            _fields(document, _TASK_V1_FIELDS + optional, schema)
         elif schema == 'capstone-pi-task/2':
             optional = tuple(key for key in ('native_context', 'research_binding', 'managed_workspace', 'domain_tools',
-                'skill_scope', 'structural_context', 'answer_format') if key in document)
+                'skill_scope', 'structural_context', 'answer_format', 'requires_table_delivery') if key in document)
             _fields(document, _TASK_V1_FIELDS + _TASK_V2_FIELDS + optional, schema)
             base = _json_document({key: document[key] for key in _TASK_V1_FIELDS})
             document = {'schema': schema, **base, **{key: document[key] for key in _TASK_V2_FIELDS + optional}}
@@ -392,6 +396,8 @@ class PiTaskRequest:
             document['structural_context'] = checked_structural_context(self.structural_context)
         if self.answer_format is not None:
             document['answer_format'] = self.answer_format
+        if self.requires_table_delivery:
+            document['requires_table_delivery'] = True
         byte_limit = limits.native_task_bytes if self.native_context is not None else limits.control_document_bytes
         if len(json.dumps(document, ensure_ascii=False, allow_nan=False).encode('utf-8')) > byte_limit:
             raise ValueError('Pi JSON exceeds byte bounds')
