@@ -519,10 +519,27 @@ button.session-time-bucket-head:hover {
   color: #6e8792;
 }
 .thread-gateway-label {
-  max-width: min(16vw, 160px);
+  max-width: min(22vw, 220px);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: #38665e;
   font-size: 12px;
+}
+.thread-gateway-label--action {
+  appearance: none;
+  border: 1px solid #d4e3dc;
+  border-radius: 999px;
+  background: #edf5f1;
+  padding: 2px 9px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+.thread-gateway-label--action:hover {
+  background: #e1efe8;
+  border-color: #b7d2c6;
+}
+.thread-gateway-label--action:focus-visible {
+  outline: 2px solid #287a6d;
+  outline-offset: 2px;
 }

@@ -20,6 +20,15 @@ function matchesGateway(item:SessionNavItem,filter?:GatewayConnectionEntry,curre
   return Boolean(binding?.instanceId&&binding.instanceId===filter.identity?.instance_id)
 }
 
+function matchesGatewayScope(item:SessionNavItem,scope:'all'|'none'|string,gatewayFilter?:GatewayConnectionEntry,currentId?:string){
+  if(gatewayFilter)return matchesGateway(item,gatewayFilter,currentId)
+  if(scope==='all')return true
+  const binding=item.gatewaySummary
+  if(scope==='none')return !binding
+  if(!binding)return false
+  return binding.connectionId===scope||binding.instanceId===scope
+}
+
 export function SessionAdjacentControls({items,currentId,storageKey}: {items:readonly SessionNavItem[];currentId?:string;storageKey?:string}) {
   const {pins}=useSessionPins(storageKey),ordered=orderSessions(items,pins)
   const index=ordered.findIndex(item=>item.threadId===currentId),previous=index>0?ordered[index-1]:undefined,next=index>=0?ordered[index+1]:undefined
@@ -47,7 +56,7 @@ function classifySessionBucket(item: SessionNavItem, nowMs: number): TimeBucket 
 export default memo(SessionNavigation)
 function SessionNavigation({items,currentId,storageKey='workspace',actions,persistent=false,onOpenQuickPalette,activeThreadIds,knowledgeSlot,gatewayFilter,gatewayEntries,hasMore=false,onSessionOpened}: {items:readonly SessionNavItem[];currentId?:string;storageKey?:string;actions?:SessionManagementActions;persistent?:boolean;onOpenQuickPalette?:()=>void;activeThreadIds?:ReadonlySet<string>;knowledgeSlot?:ReactNode;gatewayFilter?:GatewayConnectionEntry;gatewayEntries?:readonly GatewayConnectionEntry[];hasMore?:boolean;onSessionOpened?:()=>void}) {
   const list=useRef<HTMLDivElement>(null),menuElement=useRef<HTMLDivElement>(null)
-  const [searchQuery,setSearchQuery]=useState(''),[navFilter,setNavFilter]=useState<'all'|'active'>('all')
+  const [searchQuery,setSearchQuery]=useState(''),[navFilter,setNavFilter]=useState<'all'|'active'>('all'),[gatewayScope,setGatewayScope]=useState<'all'|'none'|string>('all')
   const [topicsCollapsed,setTopicsCollapsed]=useState(false),[ephemeralCollapsed,setEphemeralCollapsed]=useState(false)
   const [bucketToggle,setBucketToggle]=useState<Partial<Record<TimeBucket,boolean>>>({})
   const {pins,toggle,error:pinError,ready:pinsReady,retry:retryPins}=useSessionPins(storageKey)
@@ -81,6 +90,19 @@ function SessionNavigation({items,currentId,storageKey='workspace',actions,persi
     return()=>controller.abort()
   },[missingPins,includeHistory,storageKey,Boolean(actions?.history),resolved.revision])
   const recent=[...olderPins.filter(item=>(includeHistory||pins.includes(item.threadId))&&!items.some(existing=>existing.threadId===item.threadId)),...items]
+  const boundGatewayOptions=(()=>{
+    const map=new Map<string,string>()
+    for(const item of recent){
+      const gw=item.gatewaySummary
+      if(!gw)continue
+      const key=gw.connectionId||gw.instanceId
+      if(!key||map.has(key))continue
+      const entry=gatewayEntries?.find(e=>e.id===gw.connectionId||e.identity?.instance_id===gw.instanceId)
+      map.set(key,entry?.label||gw.instanceName||key)
+    }
+    return [...map.entries()].map(([id,label])=>({id,label}))
+  })()
+  const activeGatewayScope=gatewayScope==='all'||gatewayScope==='none'||boundGatewayOptions.some(opt=>opt.id===gatewayScope)?gatewayScope:'all'
   const normalizedQuery=searchQuery.trim().toLowerCase()
   const displayed=orderSessions(recent,pins)
     .filter(item=>!removed.includes(item.threadId))
@@ -90,7 +112,7 @@ function SessionNavigation({items,currentId,storageKey='workspace',actions,persi
       return `${sessionName(item)} ${item.threadId} ${item.modelId??''}`.toLowerCase().includes(normalizedQuery)
     })
     .filter(item=>{
-      if(!matchesGateway(item,gatewayFilter,currentId))return false
+      if(!matchesGatewayScope(item,activeGatewayScope,gatewayFilter,currentId))return false
       if(navFilter==='active')return Boolean(activeThreadIds?.has(item.threadId))
       return true
     })
@@ -176,6 +198,11 @@ function SessionNavigation({items,currentId,storageKey='workspace',actions,persi
         <button type="button" className="nav-filter-pill" aria-pressed={navFilter==='all'} onClick={()=>setNavFilter('all')}>全部</button>
         <button type="button" className="nav-filter-pill" aria-pressed={navFilter==='active'} onClick={()=>setNavFilter('active')}>运行中 ({activeThreadIds!.size})</button>
       </div>}
+      {!gatewayFilter && boundGatewayOptions.length>0 && <div className="nav-filter-pills" role="group" aria-label="按数据网关筛选会话">
+        <button type="button" className="nav-filter-pill" aria-pressed={activeGatewayScope==='all'} onClick={()=>setGatewayScope('all')}>全部会话</button>
+        <button type="button" className="nav-filter-pill" aria-pressed={activeGatewayScope==='none'} onClick={()=>setGatewayScope('none')}>无数据网关</button>
+        {boundGatewayOptions.map(opt=><button type="button" key={opt.id} className="nav-filter-pill" aria-pressed={activeGatewayScope===opt.id} onClick={()=>setGatewayScope(opt.id)}>{opt.label}</button>)}
+      </div>}
     </div>
     <div className="session-navigation-scroll" ref={list}>
       {knowledgeSlot}
@@ -202,7 +229,7 @@ function SessionNavigation({items,currentId,storageKey='workspace',actions,persi
               <span className="rail-zone-chevron" aria-hidden="true">{ephemeralCollapsed?'▸':'▾'}</span>
             </button>
           </h2>
-          {actions && <SessionCleanup key={gatewayFilter?.id} compact items={displayed} currentId={currentId} storageKey={storageKey} scopeLabel="临时会话" remove={actions.cleanup??actions.remove} loadItems={actions.history?async signal=>(await actions.history!(false,signal)).filter(item=>matchesGateway(item,gatewayFilter)):undefined} onRemoved={ids=>setRemoved(previous=>[...new Set([...previous,...ids])])}/>}
+          {actions && <SessionCleanup key={gatewayFilter?.id??activeGatewayScope} compact items={displayed} currentId={currentId} storageKey={storageKey} scopeLabel="临时会话" remove={actions.cleanup??actions.remove} loadItems={actions.history?async signal=>(await actions.history!(false,signal)).filter(item=>matchesGatewayScope(item,activeGatewayScope,gatewayFilter)):undefined} onRemoved={ids=>setRemoved(previous=>[...new Set([...previous,...ids])])}/>}
         </div>
         {!ephemeralCollapsed && (ephemeralItems.length ? bucketDefs.map(({key,label})=>{
           const bucketRows=groupedEphemeral[key]

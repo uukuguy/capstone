@@ -119,7 +119,9 @@ export default function ThreadWorkspace({ preparation, sidebar, heading, childre
   }, [currentNavOpen, expanded, share])
   const headingBar=<div className={conversationOnly ? 'workspace-workhead' : 'thread-workspace-heading'}>{heading}
     <div className="workspace-session-tools" role="group" aria-label="会话工具">
-    {sharedNavigation?.threadGatewayLabel && <span className="thread-gateway-label" title={`当前会话网关：${sharedNavigation.threadGatewayLabel}`}>网关 · {sharedNavigation.threadGatewayLabel}</span>}
+    {sharedNavigation?.threadGatewayLabel && (sharedNavigation.openThreadGatewayDossier
+      ? <button type="button" className="thread-gateway-label thread-gateway-label--action" title={`当前会话网关：${sharedNavigation.threadGatewayLabel}（点击打开数据认知中心）`} onClick={sharedNavigation.openThreadGatewayDossier}>当前会话网关 · {sharedNavigation.threadGatewayLabel}</button>
+      : <span className="thread-gateway-label" title={`当前会话网关：${sharedNavigation.threadGatewayLabel}`}>当前会话网关 · {sharedNavigation.threadGatewayLabel}</span>)}
     {!expanded && workspaceActions}
     {sharedNavigation?.copilot?.available && (
       <button

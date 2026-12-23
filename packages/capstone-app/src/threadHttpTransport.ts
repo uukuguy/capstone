@@ -454,9 +454,9 @@ export class HttpThreadTransport implements ThreadTransport {
   async gatewayConnections(){return parseGatewayConnections(await this.gatewayRequest())}
   async refreshGatewayConnections(){return parseGatewayConnections(await this.gatewayRequest('refresh'))}
   async refreshGatewayContract(){return parseGatewayConnections(await this.gatewayRequest('reload'))}
-  async selectGatewayConnection(id:string){return parseGatewayConnections(await this.gatewayRequest('select',{id}))}
+  async selectGatewayConnection(id:string|null){return parseGatewayConnections(await this.gatewayRequest('select',{id}))}
   async threadGatewayConnections(threadId:string){return parseGatewayConnections(await this.gatewayOperation(`${this.resourcePath}/${encodeURIComponent(threadId)}/gateways`))}
-  async selectThreadGatewayConnection(threadId:string,id:string){return parseGatewayConnections(await this.gatewayOperation(`${this.resourcePath}/${encodeURIComponent(threadId)}/gateways/select`,{method:'POST',body:JSON.stringify({id})}))}
+  async selectThreadGatewayConnection(threadId:string,id:string|null){return parseGatewayConnections(await this.gatewayOperation(`${this.resourcePath}/${encodeURIComponent(threadId)}/gateways/select`,{method:'POST',body:JSON.stringify({id})}))}
   async refreshThreadGatewayConnections(threadId:string){return parseGatewayConnections(await this.gatewayOperation(`${this.resourcePath}/${encodeURIComponent(threadId)}/gateways/refresh`,{method:'POST',body:'{}'}))}
   async refreshThreadGatewayContract(threadId:string){return parseGatewayConnections(await this.gatewayOperation(`${this.resourcePath}/${encodeURIComponent(threadId)}/gateways/reload`,{method:'POST',body:'{}'}))}
   async probeGatewayConnection(input:GatewayConnectionInput){return parseGatewayProbe(await this.gatewayRequest('probe',input))}

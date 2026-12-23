@@ -356,6 +356,13 @@ class GatewayConnectionRegistry:
     def select(self, identifier, *, commit_guard=None):
         with self._mutation:
             self._ensure_open()
+            if identifier is None:
+                with commit_guard() if commit_guard is not None else nullcontext():
+                    with self._lock:
+                        if 'selected_id' in self._document:
+                            self._commit(lambda doc: doc.pop('selected_id', None))
+                        self._access = None
+                return self.snapshot()
             with self._lock:
                 item = next((item for item in self._document['entries'] if item['id'] == identifier), None)
                 if item is None:

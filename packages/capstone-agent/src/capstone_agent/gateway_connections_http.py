@@ -176,6 +176,8 @@ def register_gateway_connection_routes(app, *, executor_provider, authorize, can
             if not isinstance(value, dict) or set(value) - allowed or not required <= set(value):
                 raise ValueError()
             for key, item in value.items():
+                if action == 'select' and key == 'id' and item is None:
+                    continue
                 maximum = {'id': 128, 'url': 2048, 'token': 8192, 'name': 256}[key]
                 if not isinstance(item, str) or len(item) > maximum or (key != 'token' and not item):
                     raise ValueError()
@@ -238,7 +240,11 @@ def register_gateway_connection_routes(app, *, executor_provider, authorize, can
                 else:
                     publication = {'available': False, 'connection_id': saved.get('connection_id'),
                                    'identity': saved.get('identity', {'instance_id': saved.get('instance_id')})}
-        if publication is not None:
+        if saved is None:
+            # An unbound session does not inherit a current-session gateway;
+            # workspace default remains in `default_id` for on-demand activation.
+            value.pop('selected_id', None)
+        if publication is not None and saved is not None:
             selected = publication.get('connection_id')
             value.pop('selected_id', None)
             if selected is not None:
@@ -277,6 +283,13 @@ def register_gateway_connection_routes(app, *, executor_provider, authorize, can
             saved = thread_service.read_thread_gateway(thread_id)
             if saved is not None and saved.get('locked') is True:
                 raise _failure('gateway_session_locked')
+            if document['id'] is None:
+                try:
+                    thread_service.select_thread_gateway(thread_id, None)
+                except ThreadProtocolError as error:
+                    code = 'gateway_connection_busy' if str(error) == 'gateway_connection_busy' else 'gateway_session_locked'
+                    raise _failure(code) from None
+                return session_snapshot(thread_id)
             try:
                 publication = executor.thread_gateway_publication({'connection_id': document['id'], 'locked': False}, refresh=True)
             except PiHTTPFailure as error:

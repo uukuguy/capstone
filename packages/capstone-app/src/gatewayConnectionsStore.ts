@@ -3,7 +3,7 @@ import {useEffect,useSyncExternalStore} from 'react'
 import type {GatewayConnections,GatewayConnectionInput,GatewayProbe} from './gatewayConnectionTypes'
 
 type Transport={workspaceConnectionsScope?:object;gatewayConnections?:()=>Promise<GatewayConnections>;
-  refreshGatewayConnections?:()=>Promise<GatewayConnections>;refreshGatewayContract?:()=>Promise<GatewayConnections>;selectGatewayConnection?:(id:string)=>Promise<GatewayConnections>;
+  refreshGatewayConnections?:()=>Promise<GatewayConnections>;refreshGatewayContract?:()=>Promise<GatewayConnections>;selectGatewayConnection?:(id:string|null)=>Promise<GatewayConnections>;
   probeGatewayConnection?:(input:GatewayConnectionInput)=>Promise<GatewayProbe>;addGatewayConnection?:(input:GatewayConnectionInput)=>Promise<GatewayConnections>}
 type State={data?:GatewayConnections;loading:boolean;loaded:boolean;error?:string}
 const stores=new WeakMap<object,ReturnType<typeof createStore>>()
@@ -63,7 +63,7 @@ function createStore(transport:Transport){
     },
     refresh:()=>update(transport.refreshGatewayConnections?.bind(transport)),
     refreshContract:()=>update(transport.refreshGatewayContract?.bind(transport),true),
-    select:(id:string)=>update(transport.selectGatewayConnection?()=>transport.selectGatewayConnection!(id):undefined,true),
+    select:(id:string|null)=>update(transport.selectGatewayConnection?()=>transport.selectGatewayConnection!(id):undefined,true),
     add:(input:GatewayConnectionInput)=>update(transport.addGatewayConnection?()=>transport.addGatewayConnection!(input):undefined),
     probe:(input:GatewayConnectionInput)=>{
       if(!transport.probeGatewayConnection)throw new Error('当前服务尚不支持网关管理。')

@@ -181,3 +181,17 @@ it('disables session gateway switching when locked after gateway access',()=>{
  expect(useBtn).toBeDisabled();
  expect(select).not.toHaveBeenCalled();
 })
+
+it('configures workspace default gateway as an optional setting including none and dossier entry',async()=>{
+ const select=vi.fn().mockResolvedValue(undefined)
+ const openDossier=vi.fn()
+ const view=render(<GatewayStatus mode="default-config" connections={{...connections,default_id:'a'}} onSelect={select} onOpenDossier={openDossier}/>);
+ fireEvent.click(screen.getByRole('button',{name:/缺省网关：当前实例/}));
+ fireEvent.click(screen.getByRole('button',{name:/无（不设置缺省数据网关）/}));
+ await waitFor(()=>expect(select).toHaveBeenCalledWith(null));
+ fireEvent.click(screen.getByRole('button',{name:/另一个实例/}));
+ fireEvent.click(screen.getByRole('button',{name:'数据认知'}));
+ expect(openDossier).toHaveBeenCalledWith(connections.entries[1]);
+ view.rerender(<GatewayStatus mode="default-config" connections={{...connections,selected_id:undefined,default_id:undefined}} onSelect={select}/>);
+ expect(screen.getByRole('button',{name:/缺省网关：无/})).toBeTruthy();
+})

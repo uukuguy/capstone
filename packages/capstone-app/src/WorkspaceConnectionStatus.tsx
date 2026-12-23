@@ -2,6 +2,7 @@ import GatewayStatus from './GatewayStatus'
 import {useMemo} from 'react'
 import {useWorkspaceConnections} from './workspaceConnections'
 import {useGatewayConnections} from './gatewayConnectionsStore'
+import type {GatewayConnectionEntry} from './gatewayConnectionTypes'
 import type {HttpThreadTransport} from './threadHttpTransport'
 import type {GatewayConnectionStatus} from './threadInput'
 import {useEffect} from 'react'
@@ -12,7 +13,7 @@ export function WorkspaceGatewaySync({transport,threadId,onConnection}:{transpor
   const scoped=useMemo(()=>!threadId?transport:{
     workspaceConnectionsScope:{},
     gatewayConnections:()=>transport.threadGatewayConnections(threadId),
-    selectGatewayConnection:(id:string)=>transport.selectThreadGatewayConnection(threadId,id),
+    selectGatewayConnection:(id:string|null)=>transport.selectThreadGatewayConnection(threadId,id),
     refreshGatewayConnections:()=>transport.refreshThreadGatewayConnections(threadId),
     probeGatewayConnection:transport.probeGatewayConnection.bind(transport),addGatewayConnection:transport.addGatewayConnection.bind(transport),
   },[transport,threadId])
@@ -25,12 +26,22 @@ export function WorkspaceGatewaySync({transport,threadId,onConnection}:{transpor
   return null
 }
 
-export function WorkspaceGatewayStatus({transport,threadId,onConnection}:{transport:HttpThreadTransport;threadId?:string;onConnection?:(gateway:GatewayConnectionStatus|undefined)=>void}){
+export function WorkspaceDefaultGatewayConfig({transport,onOpenDossier}:{transport:HttpThreadTransport;onOpenDossier?:(entry:GatewayConnectionEntry)=>void}){
+  const instances=useGatewayConnections(transport)
+  if(!instances.data&&!instances.error)return null
+  return <div className="workspace-connections-slot" aria-label="缺省数据网关配置">
+    {instances.data?<GatewayStatus mode="default-config" connections={instances.data} notice={instances.error}
+      onSelect={instances.select} onRefreshAll={instances.refresh} onProbe={instances.probe} onAdd={instances.add}
+      onOpenDossier={onOpenDossier}/>:instances.error?<span role="status">{instances.error}</span>:null}
+  </div>
+}
+
+export function WorkspaceGatewayStatus({transport,threadId,onConnection,onOpenDossier}:{transport:HttpThreadTransport;threadId?:string;onConnection?:(gateway:GatewayConnectionStatus|undefined)=>void;onOpenDossier?:(entry:GatewayConnectionEntry)=>void}){
   const connection=useWorkspaceConnections(transport)
   const scoped=useMemo(()=>!threadId?transport:{
     workspaceConnectionsScope:{},
     gatewayConnections:()=>transport.threadGatewayConnections(threadId),
-    selectGatewayConnection:(id:string)=>transport.selectThreadGatewayConnection(threadId,id),
+    selectGatewayConnection:(id:string|null)=>transport.selectThreadGatewayConnection(threadId,id),
     refreshGatewayConnections:()=>transport.refreshThreadGatewayConnections(threadId),
     probeGatewayConnection:transport.probeGatewayConnection.bind(transport),addGatewayConnection:transport.addGatewayConnection.bind(transport),
   },[transport,threadId])
@@ -41,8 +52,9 @@ export function WorkspaceGatewayStatus({transport,threadId,onConnection}:{transp
     onConnection?.(selected?{...identity,instance_name:selected.label,endpoint:selected.url,available:selected.status==='connected'}:identity)
   },[instances.data,connection.data,threadId,onConnection])
   return <div className="workspace-connections-slot" aria-label="工作台数据网关">
-    {instances.data||(!threadId&&connection.data?.data_gateway)?<GatewayStatus gateway={threadId?undefined:connection.data?.data_gateway} connections={instances.data} notice={instances.error||(!threadId?connection.error:undefined)}
-      onSelect={instances.select} onSetDefault={threadId?async(id:string)=>{await transport.selectGatewayConnection(id);await instances.refresh()}:undefined} onRefreshAll={instances.refresh} onProbe={instances.probe} onAdd={instances.add}
+    {instances.data||(!threadId&&connection.data?.data_gateway)?<GatewayStatus mode={threadId?'session':'default-config'} gateway={threadId?undefined:connection.data?.data_gateway} connections={instances.data} notice={instances.error||(!threadId?connection.error:undefined)}
+      onSelect={instances.select} onSetDefault={threadId?async(id:string|null)=>{await transport.selectGatewayConnection(id);await instances.refresh()}:undefined} onRefreshAll={instances.refresh} onProbe={instances.probe} onAdd={instances.add}
+      onOpenDossier={onOpenDossier}
       onRefresh={instances.data?undefined:()=>void connection.refresh()}/>:instances.error?<span role="status">{instances.error}</span>:instances.loading?<span>读取会话网关信息…</span>:null}
   </div>
 }

@@ -2301,7 +2301,7 @@ class InMemoryThreadService(NativeExecutionOwner):
             current = self._snapshot.current_attempt
             if current is not None and current.phase in {'accepted', 'running'}:
                 raise ThreadProtocolError('gateway_connection_busy')
-            self._gateway_binding = {**deepcopy(binding), 'locked': False}
+            self._gateway_binding = None if binding is None else {**deepcopy(binding), 'locked': False}
             return deepcopy(self._gateway_binding)
 
     def lock_thread_gateway(self, thread_id, *, connection_id: str | None = None, instance_id: str | None = None):
@@ -4463,8 +4463,9 @@ class PostgresThreadService(NativeExecutionOwner):
             current = row.get('current_attempt')
             if isinstance(current, dict) and current.get('phase') in {'accepted', 'running'}:
                 raise ThreadProtocolError('gateway_connection_busy')
-            value = {**binding, 'locked': False}
-            connection.execute('UPDATE capstone_threads SET gateway_binding=%s WHERE thread_id=%s', (Jsonb(value), thread_id))
+            value = None if binding is None else {**binding, 'locked': False}
+            connection.execute('UPDATE capstone_threads SET gateway_binding=%s WHERE thread_id=%s',
+                               (None if value is None else Jsonb(value), thread_id))
             return value
 
     def lock_thread_gateway(self, thread_id, *, connection_id: str | None = None, instance_id: str | None = None):
@@ -4805,6 +4806,7 @@ class PostgresThreadService(NativeExecutionOwner):
                        'instance_id', a.submission_snapshot #> '{_native_execution,capability,data_gateway,identity,instance_id}',
                        'identity', a.submission_snapshot #> '{_native_execution,capability,data_gateway,identity}')
                      FROM capstone_thread_attempts a WHERE a.thread_id=t.thread_id
+                       AND COALESCE((a.submission_snapshot #>> '{_native_execution,capability,data_gateway,session_bound}')::boolean, true) = true
                      ORDER BY a.created_at,a.attempt_id LIMIT 1
                    )) AS gateway_binding,
                    CASE WHEN last_event_seq = 0 THEN created_at ELSE e.occurred_at END AS updated_at,

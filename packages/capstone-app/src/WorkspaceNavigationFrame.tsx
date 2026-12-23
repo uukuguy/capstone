@@ -7,7 +7,7 @@ import {CompanionLaneSwitcher,FamilySystemLinks,RailBrandHead,WorkspaceBuildStat
 import NetworkAccessLamp from './NetworkAccessLamp'
 import SessionNavigation,{navigateSession,sessionName} from './SessionNavigation'
 import SessionNewPopover from './SessionNewPopover'
-import GatewayKnowledgeSection,{useSessionGatewayScope} from './GatewayKnowledgeSection'
+import {useSessionGatewayScope} from './GatewayKnowledgeSection'
 import GatewayInstanceDossier from './GatewayInstanceDossier'
 import type {GatewayConnectionEntry} from './gatewayConnectionTypes'
 import {HttpThreadTransport,ThreadTransportError,type WorkspaceRecord} from './threadHttpTransport'
@@ -18,7 +18,7 @@ import {sessionManagement} from './sessionManagement'
 import {WorkspaceNavigationContext} from './workspaceNavigationContext'
 import './workspaceNavigation.css'
 import './enterpriseWorkspace.css'
-import {WorkspaceGatewaySync} from './WorkspaceConnectionStatus'
+import {WorkspaceDefaultGatewayConfig,WorkspaceGatewaySync} from './WorkspaceConnectionStatus'
 import WorkspaceQuickPalette from './WorkspaceQuickPalette'
 import {CopilotSceneContext,CopilotScenes} from './copilot/scenes'
 import WorkspaceSwitcher, {isAdminWorkspaceVisit} from './WorkspaceSwitcher'
@@ -84,8 +84,17 @@ export default function WorkspaceNavigationFrame({namespace,currentId,children,e
   const scope=useSessionGatewayScope(transport)
   const binding=sessions?.threads.find(item=>item.threadId===currentId)?.gatewaySummary
   const threadGateway=gateway?.threadId===currentId&&currentId!=='new'?gateway.value:undefined
-  const threadLabel=scope.entries.find(entry=>entry.id===binding?.connectionId)?.label||binding?.instanceName||
+  const boundGatewayEntry=useMemo(()=>{
+    if(!binding&&!gateway?.locked)return undefined
+    return scope.entries.find(entry=>
+      (binding?.connectionId&&entry.id===binding.connectionId)
+      ||(binding?.instanceId&&entry.identity?.instance_id===binding.instanceId)
+      ||(gateway?.locked&&threadGateway?.instance_id&&entry.identity?.instance_id===threadGateway.instance_id)
+    )
+  },[binding,gateway?.locked,scope.entries,threadGateway?.instance_id])
+  const threadLabel=boundGatewayEntry?.label||binding?.instanceName||
     binding?.connectionId||binding?.instanceId||(gateway?.locked?(threadGateway?.instance_name||threadGateway?.connection_name||threadGateway?.instance_id):undefined)
+  const openThreadGatewayDossier=useMemo(()=>boundGatewayEntry?()=>setDossierEntry(boundGatewayEntry):undefined,[boundGatewayEntry])
   const sessionTitleMap=useMemo(()=>{
     const map=new Map<string,string>()
     for(const item of sessions?.threads??[])map.set(item.threadId,sessionName(item))
@@ -282,7 +291,7 @@ export default function WorkspaceNavigationFrame({namespace,currentId,children,e
     triggerRef:copilotTriggerRef,
   }):undefined,[canReview,reviewOpen,toggleCopilot,summon])
   const accessMode=accessReady?auth.mode:undefined
-  const context=useMemo(()=>({enterprise,open,setOpen:changeOpen,panelId,toggleRef,gateway:gateway?.threadId===currentId?gateway.value:undefined,threadGatewayLabel:threadLabel,catalog:sessions,refreshCatalog,toggle:()=>changeOpen(!open),compact,toggleCompact,myRole:activeWorkspace?.my_role,roleReady,authUser:auth.user,accessMode,copilot:copilotControl}),[enterprise,open,panelId,gateway,threadLabel,currentId,sessions,refreshCatalog,compact,toggleCompact,activeWorkspace?.my_role,roleReady,auth.user,accessMode,copilotControl])
+  const context=useMemo(()=>({enterprise,open,setOpen:changeOpen,panelId,toggleRef,gateway:gateway?.threadId===currentId?gateway.value:undefined,threadGatewayLabel:threadLabel,openThreadGatewayDossier,catalog:sessions,refreshCatalog,toggle:()=>changeOpen(!open),compact,toggleCompact,myRole:activeWorkspace?.my_role,roleReady,authUser:auth.user,accessMode,copilot:copilotControl}),[enterprise,open,panelId,gateway,threadLabel,openThreadGatewayDossier,currentId,sessions,refreshCatalog,compact,toggleCompact,activeWorkspace?.my_role,roleReady,auth.user,accessMode,copilotControl])
   if(accessReady&&auth.mode==='account'&&!auth.authenticated){
     return <AuthGate apiOrigin={origin} bootstrapRequired={auth.bootstrapRequired} authProviders={auth.authProviders} onAuthenticated={handleAuthenticated}/>
   }
@@ -306,23 +315,15 @@ export default function WorkspaceNavigationFrame({namespace,currentId,children,e
             storageKey={namespace}
             actions={isAdminWorkspaceVisit(auth.user, activeWorkspace) ? undefined : actions}
             onOpenQuickPalette={()=>setPaletteOpen(true)}
-            gatewayFilter={scope.filter}
             gatewayEntries={scope.entries}
             hasMore={sessions?.hasMore}
             onSessionOpened={()=>setDossierEntry(null)}
-            knowledgeSlot={transport?<GatewayKnowledgeSection
-              transport={transport}
-              dossierOpen={Boolean(dossierEntry)}
-              scope={scope}
-              threadLabel={threadLabel}
-              threadLocked={binding?.locked||Boolean(gateway?.threadId===currentId&&gateway.locked)}
-              onOpenDossier={entry=>setDossierEntry(entry)}
-            />:undefined}
           />
         </nav>
         <footer className="workspace-navfoot">
           {auth.mode==='account'&&auth.authenticated&&auth.user&&<AccountMenu apiOrigin={origin} user={auth.user} onLoggedOut={handleLoggedOut}/>}
           {transport&&<WorkspaceGatewaySync transport={transport} threadId={currentId==='new'?undefined:currentId} onConnection={connectionChanged}/>}
+          {transport&&<WorkspaceDefaultGatewayConfig transport={transport} onOpenDossier={entry=>setDossierEntry(entry)}/>}
           <div className="workspace-navfoot-meta"><CompanionLaneSwitcher workspace={workspace} threadId={currentId==='new'?undefined:currentId}/><FamilySystemLinks/><WorkspaceBuildStatus/></div>
         </footer>
       </aside>

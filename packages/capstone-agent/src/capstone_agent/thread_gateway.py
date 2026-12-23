@@ -18,6 +18,8 @@ def publication_binding(publication, *, locked=False):
 
 def historical_binding(submission):
     publication = (submission or {}).get('_native_execution', {}).get('capability', {}).get('data_gateway', {})
+    if isinstance(publication, dict) and publication.get('session_bound') is False:
+        return None
     return publication_binding(publication, locked=True)
 
 
@@ -42,10 +44,17 @@ def execution_publication(executor, saved, registry_store=None):
 
 
 def prepare_admission(binding, saved, publication):
-    """Keep a locked identity or an already selected unlocked binding; update tool publication."""
+    """Keep a locked identity or an already selected unlocked binding; leave unbound sessions gateway-free until access."""
     publication = deepcopy(publication or {})
     already_locked = bool(saved and saved.get('locked') is True)
     selected = publication_binding(publication, locked=already_locked)
+    if saved is None:
+        value = deepcopy(binding)
+        if value is not None:
+            publication['session_bound'] = False
+            publication['session_binding'] = {key: selected[key] for key in ('connection_id', 'instance_id', 'locked')}
+            value['capability']['data_gateway'] = publication
+        return value, None, None
     if already_locked:
         assert saved is not None
         if saved.get('instance_id') != selected['instance_id']:
@@ -59,6 +68,7 @@ def prepare_admission(binding, saved, publication):
         selected = deepcopy(saved)
     value = deepcopy(binding)
     if value is not None:
+        publication['session_bound'] = True
         publication['session_binding'] = {key: selected[key] for key in ('connection_id', 'instance_id', 'locked')}
         value['capability']['data_gateway'] = publication
     return value, selected, None
