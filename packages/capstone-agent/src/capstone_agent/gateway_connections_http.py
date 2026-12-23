@@ -101,6 +101,11 @@ def _snapshot(value):
                 entry['contract']['reason'] = contract.get('reason') if contract.get('reason') in _ERRORS else 'gateway_connections_unavailable'
                 if contract.get('request_id') is not None:
                     entry['contract']['request_id'] = _text(contract['request_id'])
+        if 'bound_thread_count' in item:
+            count = item['bound_thread_count']
+            if type(count) is not int or count < 0:
+                raise ValueError()
+            entry['bound_thread_count'] = count
         entries.append(entry)
     result = {'schema': value['schema'], 'revision': value['revision'], 'checking': value['checking'], 'entries': entries}
     if 'selected_id' in value:
@@ -138,14 +143,30 @@ def sync_executor_gateway_registry(executor, registry_store, *, force: bool = Fa
 
 def register_gateway_connection_routes(app, *, executor_provider, authorize, can_manage_registry,
                                        thread_service=None, registry_store=None):
+    def _attach_thread_counts(snapshot: dict) -> dict:
+        counter = getattr(thread_service, 'gateway_bound_thread_counts', None) if thread_service is not None else None
+        if not callable(counter):
+            return snapshot
+        try:
+            counts = counter()
+        except Exception:
+            return snapshot
+        if not isinstance(counts, dict):
+            return snapshot
+        for item in snapshot.get('entries', ()):
+            n = counts.get(item['id'])
+            if isinstance(n, int) and n > 0:
+                item['bound_thread_count'] = n
+        return snapshot
+
     async def invoke(action=None, document=None):
         try:
             def native():
                 executor = executor_provider()
-                sync_executor_gateway_registry(executor, registry_store, force=action in {'add', 'select'})
+                sync_executor_gateway_registry(executor, registry_store, force=action in {'add', 'select', 'remove'})
                 result = (executor.gateway_connections() if action is None else
                           executor.control_gateway_connections(action, document))
-                if (action in {'add', 'select'} and registry_store is not None
+                if (action in {'add', 'select', 'remove'} and registry_store is not None
                         and callable(getattr(executor, 'export_gateway_registry', None))):
                     local_doc = executor.export_gateway_registry()
                     saved_doc = registry_store.save_document(local_doc)
@@ -157,7 +178,7 @@ def register_gateway_connection_routes(app, *, executor_provider, authorize, can
                 if not isinstance(value, dict):
                     raise ValueError()
                 return {'url': _public_url(value.get('url')), 'identity': _identity(value.get('identity'))}
-            return _snapshot(value)
+            return _attach_thread_counts(_snapshot(value))
         except PiHTTPFailure as error:
             raise _failure(error.diagnostic.get('protocol_code')) from None
         except Exception:
@@ -171,11 +192,13 @@ def register_gateway_connection_routes(app, *, executor_provider, authorize, can
             data.extend(part)
         try:
             value = json.loads(data)
-            allowed = set() if action in {'refresh', 'reload'} else {'id'} if action == 'select' else {'url', 'token', 'name'}
-            required = set() if action in {'refresh', 'reload'} else {'id'} if action == 'select' else {'url'}
+            allowed = set() if action in {'refresh', 'reload'} else {'id'} if action in {'select', 'remove'} else {'url', 'token', 'name'}
+            required = set() if action in {'refresh', 'reload'} else {'id'} if action in {'select', 'remove'} else {'url'}
             if not isinstance(value, dict) or set(value) - allowed or not required <= set(value):
                 raise ValueError()
             for key, item in value.items():
+                if action == 'select' and key == 'id' and item is None:
+                    continue
                 maximum = {'id': 128, 'url': 2048, 'token': 8192, 'name': 256}[key]
                 if not isinstance(item, str) or len(item) > maximum or (key != 'token' and not item):
                     raise ValueError()
@@ -198,7 +221,7 @@ def register_gateway_connection_routes(app, *, executor_provider, authorize, can
         app.add_api_route('/api/v1/workspace/gateways/' + action, control, methods=['POST'],
                           name='gateway_connections_' + action)
 
-    for action in ('refresh', 'reload', 'probe', 'add', 'select'):
+    for action in ('refresh', 'reload', 'probe', 'add', 'select', 'remove'):
         register(action)
 
     if thread_service is None:
@@ -238,7 +261,11 @@ def register_gateway_connection_routes(app, *, executor_provider, authorize, can
                 else:
                     publication = {'available': False, 'connection_id': saved.get('connection_id'),
                                    'identity': saved.get('identity', {'instance_id': saved.get('instance_id')})}
-        if publication is not None:
+        if saved is None:
+            # An unbound session does not inherit a current-session gateway;
+            # workspace default remains in `default_id` for on-demand activation.
+            value.pop('selected_id', None)
+        if publication is not None and saved is not None:
             selected = publication.get('connection_id')
             value.pop('selected_id', None)
             if selected is not None:
@@ -251,7 +278,7 @@ def register_gateway_connection_routes(app, *, executor_provider, authorize, can
         value['locked'] = bool(saved and saved.get('locked') is True)
         if saved and saved.get('identity'):
             value['bound_instance'] = _identity(saved['identity'])
-        return value
+        return _attach_thread_counts(value)
 
     @app.get('/api/v1/threads/{thread_id}/gateways')
     async def get_thread_gateways(thread_id: str, request: Request):
@@ -277,6 +304,13 @@ def register_gateway_connection_routes(app, *, executor_provider, authorize, can
             saved = thread_service.read_thread_gateway(thread_id)
             if saved is not None and saved.get('locked') is True:
                 raise _failure('gateway_session_locked')
+            if document['id'] is None:
+                try:
+                    thread_service.select_thread_gateway(thread_id, None)
+                except ThreadProtocolError as error:
+                    code = 'gateway_connection_busy' if str(error) == 'gateway_connection_busy' else 'gateway_session_locked'
+                    raise _failure(code) from None
+                return session_snapshot(thread_id)
             try:
                 publication = executor.thread_gateway_publication({'connection_id': document['id'], 'locked': False}, refresh=True)
             except PiHTTPFailure as error:

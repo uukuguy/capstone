@@ -8,13 +8,20 @@ def publication(connection='one', instance='instance-one', revision='new'):
 
 
 def test_lock_and_refresh_same_instance_without_rewriting_prior_binding():
+    from capstone_agent.thread_gateway import publication_binding
     original = {'capability': {'data_gateway': publication(revision='old')}}
+    # An unbound session (saved=None) keeps gateway_state=None until actual gateway access.
     bound, state, error = prepare_admission(original, None, publication())
-    assert error is None and state['locked'] is False
+    assert error is None and state is None
+    assert bound['capability']['data_gateway']['session_bound'] is False
     assert bound['capability']['data_gateway']['catalog']['revision'] == 'new'
     assert original['capability']['data_gateway']['catalog']['revision'] == 'old'
-    assert prepare_admission(bound, state, publication(revision='next'))[2] is None
-    locked_bound, locked_state, locked_error = prepare_admission(bound, {**state, 'locked': True}, publication(revision='later'))
+    # Explicit or locked binding refreshes publication without losing lock state.
+    explicit = publication_binding(publication(), locked=False)
+    refreshed, explicit_state, explicit_error = prepare_admission(bound, explicit, publication(revision='next'))
+    assert explicit_error is None and explicit_state['locked'] is False
+    assert refreshed['capability']['data_gateway']['session_bound'] is True
+    locked_bound, locked_state, locked_error = prepare_admission(bound, {**explicit_state, 'locked': True}, publication(revision='later'))
     assert locked_error is None and locked_state['locked'] is True
     assert locked_bound['capability']['data_gateway']['catalog']['revision'] == 'later'
 
@@ -32,9 +39,11 @@ def test_locked_thread_with_no_gateway_does_not_gain_default_gateway():
 
 def test_public_display_address_stays_in_ledger_not_native_execution_context():
     from capstone_agent.pi_delegation import _json_document
+    from capstone_agent.thread_gateway import publication_binding
     value = publication()
     value['identity']['display_address'] = 'registered.example:18001'
-    bound, state, error = prepare_admission({'capability': {}}, None, value)
+    saved = publication_binding(value, locked=False)
+    bound, state, error = prepare_admission({'capability': {}}, saved, value)
     assert error is None
     assert state['identity']['endpoint'] == 'registered.example:18001'
     _json_document(bound['capability'])

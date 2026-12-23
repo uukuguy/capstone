@@ -10,6 +10,7 @@ import {ResourceFullscreenContext} from './resourceFullscreen'
 import {SplitterDraggingContext} from './splitterDraggingContext'
 import {currentWorkspaceName} from './workspaceName'
 import {useWorkspaceNavigation} from './workspaceNavigationContext'
+import {gatewayColorToken} from './gatewayColor'
 
 /** Shared application frame. Controllers supply public state and capabilities. */
 export default function ThreadWorkspace({ preparation, sidebar, heading, children, loading = false,
@@ -117,9 +118,13 @@ export default function ThreadWorkspace({ preparation, sidebar, heading, childre
     const nextShare = resolvePresetShare(prevPreset, currentNavOpen)
     if (nextShare !== undefined && nextShare !== share) resize(nextShare)
   }, [currentNavOpen, expanded, share])
+  const threadGatewayColor=sharedNavigation?.threadGatewayLabel?gatewayColorToken(sharedNavigation.threadGatewayKey||sharedNavigation.threadGatewayLabel):undefined
+  const threadGatewayStyle=threadGatewayColor?{backgroundColor:threadGatewayColor.bg,borderColor:threadGatewayColor.border,color:threadGatewayColor.text}:undefined
   const headingBar=<div className={conversationOnly ? 'workspace-workhead' : 'thread-workspace-heading'}>{heading}
     <div className="workspace-session-tools" role="group" aria-label="会话工具">
-    {sharedNavigation?.threadGatewayLabel && <span className="thread-gateway-label" title={`当前会话网关：${sharedNavigation.threadGatewayLabel}`}>网关 · {sharedNavigation.threadGatewayLabel}</span>}
+    {sharedNavigation?.threadGatewayLabel && (sharedNavigation.openThreadGatewayDossier
+      ? <button type="button" className="thread-gateway-label thread-gateway-label--action" style={threadGatewayStyle} title={`当前会话网关：${sharedNavigation.threadGatewayLabel}（点击打开数据认知中心）`} onClick={sharedNavigation.openThreadGatewayDossier}>{threadGatewayColor&&<span className="gw-color-dot" style={{backgroundColor:threadGatewayColor.dot}} aria-hidden="true"/>}<span>当前会话网关 · {sharedNavigation.threadGatewayLabel}</span></button>
+      : <span className="thread-gateway-label" style={threadGatewayStyle} title={`当前会话网关：${sharedNavigation.threadGatewayLabel}`}>{threadGatewayColor&&<span className="gw-color-dot" style={{backgroundColor:threadGatewayColor.dot}} aria-hidden="true"/>}<span>当前会话网关 · {sharedNavigation.threadGatewayLabel}</span></span>)}
     {!expanded && workspaceActions}
     {sharedNavigation?.copilot?.available && (
       <button

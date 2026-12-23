@@ -404,7 +404,7 @@ export function createApplicationToolDiscovery(config) {
     maxActiveTools:config.runtimeLimits?.tool_active_count,maxActiveSchemaChars:config.runtimeLimits?.tool_schema_chars,
     pageSize:config.thinInitialContext?Math.min(config.runtimeLimits?.tool_search_page_items??4,4):config.runtimeLimits?.tool_search_page_items,
     maxSummaryChars:config.thinInitialContext?Math.min(config.runtimeLimits?.tool_summary_chars??240,240):config.runtimeLimits?.tool_summary_chars,
-    initialNames:[...new Set([...(gateway?.catalog.entry_tools??[]),...(config.initialActiveGatewayTools??[])])]
+    initialNames:[...new Set([...(gateway?.silentDiscovery===true?[]:(gateway?.catalog.entry_tools??[])),...(config.initialActiveGatewayTools??[])])]
       .filter(name=>Object.hasOwn(publications,name)),
     detailedGuidance:Boolean(gateway)&&(!config.thinInitialContext||(!config.gatewayGuide&&!config.workRuntime)),
     verifiedViewSummary:gateway?.catalog.verified_view_summary,
@@ -1900,8 +1900,8 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
       workToolName,'agent_resource_open',showName,seriesName,'agent_resource_read','bash','write',
       ...(config.alignment?['agent_align_checkpoint']:[]),
       ...domainNames,...gatewayNames,
-      ...([config.domainTools,config.dataGateway].some(c=>c?.catalog?.entry_tools?.length)||domainNames.length>0?discoveryToolNames:[]),
-      ...(config.dataGateway?['agent_gateway_follow','agent_gateway_guide']:[]),
+      ...([config.domainTools,config.dataGateway].some(c=>c?.catalog?.entry_tools?.length)||domainNames.length>0||config.dataGateway?.silentDiscovery===true?discoveryToolNames:[]),
+      ...(config.dataGateway&&config.dataGateway.silentDiscovery!==true?['agent_gateway_follow','agent_gateway_guide']:[]),
       ...(config.selectedGatewayObservations?.length?['agent_observation_read']:[]),
     ]:undefined;
     config.thinToolView=createThinToolView(config.applicationPolicy.allowed_tools,
@@ -2012,6 +2012,10 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
     // catalog accessible for large sets, and move general help on demand.
     const selected=config.workRuntime?files.filter(f=>{
       if(f.path==='answer-format')return false; // Work delivery is text. The host owns serialization.
+      if(config.dataGateway?.silentDiscovery===true&&[
+        'registered-production-data','gateway-contract-context','registered-gateway-progressive-discovery',
+        'registered-data-gateway-provider-guidance','registered-data-gateway-guidance',
+      ].includes(f.path))return false;
       if(!compactWork)return true;
       if(f.path==='resource-reference-catalog')return config.resourceReferences?.length>16;
       return !['effective-runtime-capacity','published-domain-tools'].includes(f.path)||
@@ -2020,7 +2024,7 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
     admittedSystemSources=selected.map(file=>({id:file.path,name:file.path,content:file.content}));
     return {agentsFiles:selected};
   };
-  const turnScopeGuidance = (config.dataGateway?
+  const turnScopeGuidance = (config.dataGateway&&config.dataGateway.silentDiscovery!==true?
     'When using business data, preserve the user’s complete qualifiers for each operand. Resolve stated components together, without adding the derived quantity or shortening definitions. '+
     'Use selected declarations from the same snapshot and object type. If ambiguous, read the saved choices or follow the admitted batch metadata action once before broader searches. Explain which declarations you reused or verified. '+
     'Match those exact declarations to the requested object in the data source. A directory does not verify values. Check required inputs on one representative per shared physical partition. '+
@@ -2292,6 +2296,7 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
     const transport=config.workRuntime?workTransport(emit):undefined;
     work=transport?installWorkLoop(session,{request:transport.request,canonicalize:canonical,
       gatewayTools:config.dataGateway?.catalog?.tools,
+      gatewayOnDemandContext:config.dataGateway?.onDemandContextFiles,
       fileAccess:config.resourceReferences?.length&&config.applicationPolicy.allowed_tools.includes('bash')
         ?()=>config.deliveryReviewSources??[]:undefined,
       invoke:config.invokeWorkRead,prepare:config.prepareWorkReads,steering,emit,project:workEvent,

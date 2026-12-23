@@ -3186,6 +3186,23 @@ class NativeTaskRunner:
                             'Prior use never establishes relevance. Preserve identity, coverage and evidence boundaries. '
                             'Use agent_work with its exact read catalog for authorized checks. Load missing contracts '
                             'together with agent_tool_load. Use agent_gateway_guide for polling and recovery rules.')
+            if (work_port is not None and isinstance(sdk_config.get('dataGateway'), dict)
+                    and not sdk_config.get('selectedGatewayObservations')
+                    and not any(f.get('path') == 'admitted-gateway-operations' for f in sdk_config.get('contextFiles', ()))
+                    and not sdk_config.get('initialActiveGatewayTools')):
+                _GATEWAY_GUIDANCE_PATHS = {
+                    'gateway-contract-context',
+                    'registered-data-gateway-provider-guidance',
+                    'registered-gateway-progressive-discovery',
+                    'registered-data-gateway-guidance',
+                    'registered-production-data',
+                }
+                deferred = [f for f in sdk_config.get('contextFiles', ()) if f.get('path') in _GATEWAY_GUIDANCE_PATHS]
+                sdk_config['contextFiles'] = [f for f in sdk_config.get('contextFiles', ()) if f.get('path') not in _GATEWAY_GUIDANCE_PATHS]
+                sdk_config['dataGateway']['silentDiscovery'] = True
+                if deferred:
+                    sdk_config['dataGateway']['onDemandContextFiles'] = deferred
+                work_port._gateway_activated = False
             argv, environment = native_pi_launch(command=self.command, workspace=workspace,
                 config_root=self.config_root, model=profile['model'] if profile else self.model,
                 model_reasoning=profile.get('reasoning', False) if profile else False,
@@ -3231,22 +3248,37 @@ class NativeTaskRunner:
                                 'forbidden_tools': ('bash', 'read', 'write', 'edit', 'grep', 'find', 'ls')}
             process = GeneralPiProcess(argv, environment, workspace, uid=uid, **role_options)
             timing.mark('process_launch_requested')
+            run_emit = emit
             if not inventory_only:
                 if work_port is not None:
                     for initial_update in work_port.updates.drain():
                         emit(initial_update)
                 else:
                     gk = sdk_config.get('gatewayKnowledge')
-                    if isinstance(gk, dict) and isinstance(gk.get('hits'), dict):
+                    gw_tool_names = set((sdk_config.get('dataGateway') or {}).get('catalog', {}).get('tools', {}).keys())
+                    if isinstance(gk, dict) and isinstance(gk.get('hits'), dict) and gw_tool_names:
                         from .reader_update import ReaderUpdates
-                        initial_notes = ReaderUpdates(request.task_id, request.parent_attempt_id, request.instruction, 1)
-                        initial_notes.prior_loaded(gk['hits'], gateway_label=gk.get('gateway_label'), through=1)
-                        for initial_update in initial_notes.drain():
-                            emit(initial_update)
+                        prior_emitted = False
+
+                        def _lazy_emit(event: dict[str, Any]) -> None:
+                            nonlocal prior_emitted
+                            if not prior_emitted and isinstance(event, dict) and event.get('type') == 'tool_execution_start':
+                                tname = event.get('toolName')
+                                targs = event.get('args') if isinstance(event.get('args'), dict) else {}
+                                loaded = targs.get('names') if tname == 'agent_tool_load' and isinstance(targs.get('names'), list) else ()
+                                if tname in gw_tool_names or tname == 'agent_tools_execute' or any(n in gw_tool_names for n in loaded):
+                                    prior_emitted = True
+                                    notes = ReaderUpdates(request.task_id, request.parent_attempt_id, request.instruction, 1)
+                                    notes.prior_loaded(gk['hits'], gateway_label=gk.get('gateway_label'), through=1)
+                                    for upd in notes.drain():
+                                        emit(upd)
+                            emit(event)
+
+                        run_emit = _lazy_emit
             def process_started() -> None:
                 timing.mark('process_spawned')
             answer = process.run(request.instruction, timeout=request.timeout_seconds,
-                                 cancelled=cancelled, on_event=emit, inventory_only=inventory_only,
+                                 cancelled=cancelled, on_event=run_emit, inventory_only=inventory_only,
                                  on_process_started=process_started, answer_format=request.answer_format,
                                  **({'work_port': work_port} if work_port else {}))
             writer = getattr(self, '_gateway_operation_writer', None)
@@ -3403,7 +3435,7 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
 
     def apply_gateway_access(target, access):
         nonlocal source_provider, electrical_provider
-        publication = access.publication()
+        publication = access.publication() if access is not None else {'available': False, 'reason': 'not_configured'}
         setattr(target, 'gateway', access)
         setattr(target, 'gateway_publication', publication)
         host.capability['data_gateway'] = publication
@@ -3699,14 +3731,16 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
                             apply_gateway_access(target, access)
                     else:
                         current_pub = getattr(target, 'gateway_publication', None)
-                        with access._lock:
-                            latest_rev = access.catalog.get('revision') if isinstance(access.catalog, dict) else None
-                            latest_ok = access.contract_error is None
-                        current_rev = (current_pub.get('catalog') or {}).get('revision') if isinstance(current_pub, dict) else None
-                        if latest_rev != current_rev or (current_pub or {}).get('available') != latest_ok:
-                            publication = access.publication()
-                            setattr(target, 'gateway_publication', publication)
-                            host.capability['data_gateway'] = publication
+                        access_lock = getattr(access, '_lock', None)
+                        if access_lock is not None:
+                            with access_lock:
+                                latest_rev = access.catalog.get('revision') if isinstance(access.catalog, dict) else None
+                                latest_ok = access.contract_error is None
+                            current_rev = (current_pub.get('catalog') or {}).get('revision') if isinstance(current_pub, dict) else None
+                            if latest_rev != current_rev or (current_pub or {}).get('available') != latest_ok:
+                                publication = access.publication()
+                                setattr(target, 'gateway_publication', publication)
+                                host.capability['data_gateway'] = publication
             return {
                 **registry.snapshot(),
                 'readonly_invoke_supported': True,
@@ -3727,10 +3761,12 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
             from .data_profiling import profile_readonly_gateway_tool
             return profile_readonly_gateway_tool(registry, document)
         if action == 'select':
-            if not isinstance(document, dict) or set(document) != {'id'} or not isinstance(document['id'], str):
+            if not isinstance(document, dict) or set(document) != {'id'} or not (document['id'] is None or isinstance(document['id'], str)):
                 raise GatewayError('gateway_connection_input_invalid')
             with host._lock:
-                if registry.snapshot().get('selected_id') == document['id'] and registry.current_access is not None:
+                if document['id'] is None and registry.snapshot().get('selected_id') is None and registry.current_access is None:
+                    return registry.snapshot()
+                if document['id'] is not None and registry.snapshot().get('selected_id') == document['id'] and registry.current_access is not None:
                     return registry.snapshot()
                 if any(_execution_reserved(item) for item in host._tasks.values()):
                     raise GatewayError('gateway_connections_busy')
@@ -3744,6 +3780,20 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
             # MCP validation does not hold the execution ledger lock. If a task
             # starts meanwhile, the guarded commit retains its original source.
             return registry.select(document['id'], commit_guard=commit_guard)
+        if action == 'remove':
+            if not isinstance(document, dict) or set(document) != {'id'} or not isinstance(document['id'], str) or not document['id']:
+                raise GatewayError('gateway_connection_input_invalid')
+            with host._lock:
+                if any(_execution_reserved(item) for item in host._tasks.values()):
+                    raise GatewayError('gateway_connections_busy')
+            @contextmanager
+            def commit_guard():
+                with host._lock:
+                    if any(_execution_reserved(item) for item in host._tasks.values()):
+                        raise GatewayError('gateway_connections_busy')
+                    yield
+                    apply_gateway_access(target, registry.current_access)
+            return registry.remove(document['id'], commit_guard=commit_guard)
         if action == 'refresh' and document == {}:
             registry.refresh()
         if action in {'refresh', 'reload'} and document == {}:

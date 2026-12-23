@@ -103,7 +103,8 @@ class GatewayConnectionRegistry:
             self.root.chmod(0o700)
             path = self.root / 'registry.json'
             self._document = {'schema': 'capstone-gateway-registry/1', 'revision': 0, 'entries': []}
-            if path.exists():
+            had_persisted = path.exists()
+            if had_persisted:
                 if path.is_symlink() or path.stat().st_mode & 0o077 or path.stat().st_size > 1024 * 1024:
                     raise ValueError()
                 self._document = validate_registry_document(json.loads(path.read_text()))
@@ -121,7 +122,7 @@ class GatewayConnectionRegistry:
                     urls.discard(entries[previous]['connection']['url'])
                     entries[previous] = item
                     urls.add(item['connection']['url'])
-                else:
+                elif not had_persisted:
                     self._document['entries'].append(item)
                     ids.add(item['id'])
                     urls.add(item['connection']['url'])
@@ -356,6 +357,13 @@ class GatewayConnectionRegistry:
     def select(self, identifier, *, commit_guard=None):
         with self._mutation:
             self._ensure_open()
+            if identifier is None:
+                with commit_guard() if commit_guard is not None else nullcontext():
+                    with self._lock:
+                        if 'selected_id' in self._document:
+                            self._commit(lambda doc: doc.pop('selected_id', None))
+                        self._access = None
+                return self.snapshot()
             with self._lock:
                 item = next((item for item in self._document['entries'] if item['id'] == identifier), None)
                 if item is None:
@@ -365,7 +373,8 @@ class GatewayConnectionRegistry:
             try:
                 with commit_guard() if commit_guard is not None else nullcontext():
                     with self._lock:
-                        self._commit(lambda doc: doc.update(selected_id=identifier))
+                        if self._document.get('selected_id') != identifier:
+                            self._commit(lambda doc: doc.update(selected_id=identifier))
                         previous = self._access
                         self._access = access
                         self._accesses[identifier] = access
@@ -374,6 +383,24 @@ class GatewayConnectionRegistry:
             except Exception:
                 self._release_client(access.client)
                 raise
+            return self.snapshot()
+
+    def remove(self, identifier, *, commit_guard=None):
+        with self._mutation:
+            self._ensure_open()
+            with self._lock:
+                if not any(item['id'] == identifier for item in self._document['entries']):
+                    raise GatewayError('gateway_connection_not_found')
+            with commit_guard() if commit_guard is not None else nullcontext():
+                with self._lock:
+                    self._commit(lambda doc: (
+                        doc.__setitem__('entries', [item for item in doc['entries'] if item['id'] != identifier]),
+                        doc.pop('selected_id', None) if doc.get('selected_id') == identifier else None,
+                    ))
+                    self._health.pop(identifier, None)
+                    removed_access = self._accesses.pop(identifier, None)
+                    if self._access is not None and (removed_access is self._access or self._document.get('selected_id') is None):
+                        self._access = None
             return self.snapshot()
 
     def prepare_selected(self):

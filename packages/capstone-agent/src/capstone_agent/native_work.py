@@ -1184,8 +1184,9 @@ class NativeWork:
         self.exit_owner = digest(self.work.journal.load()["binding"])
         self.updates = ReaderUpdates(self.task, self.attempt, self.input, revision)
         gk = config.get("gatewayKnowledge")
-        if isinstance(gk, dict) and isinstance(gk.get("hits"), dict):
-            self.updates.prior_loaded(gk["hits"], gateway_label=gk.get("gateway_label"), through=1)
+        self._pending_gateway_prior = gk if isinstance(gk, dict) and isinstance(gk.get("hits"), dict) else None
+        self._gateway_prior_emitted = False
+        self._gateway_activated = not bool((config.get("dataGateway") or {}).get("silentDiscovery"))
         self._shared_prefixes = _shared_catalog_prefixes(config)
         self._zh = bool(re.search(r"[\u3400-\u9fff]", self.input))
         self._wake_reason = "instruction"
@@ -1484,6 +1485,17 @@ class NativeWork:
                 call["revalidated"] = validated[call["request"]]
         return dispatched
 
+    def _activate_gateway(self) -> None:
+        """Unlock on-demand gateway capability directory and emit instance prior once."""
+        self._gateway_activated = True
+        if not self._gateway_prior_emitted and self._pending_gateway_prior is not None:
+            self._gateway_prior_emitted = True
+            self.updates.prior_loaded(
+                self._pending_gateway_prior["hits"],
+                gateway_label=self._pending_gateway_prior.get("gateway_label"),
+                through=max(1, self.through or 1),
+            )
+
     def _next(self):
         route = self.work.next(self.capacity)
         if route["action"] == "execute":
@@ -1493,7 +1505,8 @@ class NativeWork:
             previous = selected.historical if selected and selected.predecessor == self.predecessor else None
             options = None
             if (self.config.get("thinInitialContext") and self.gateway_names
-                    and self.config["dataGateway"].get("onDemandTools")):
+                    and self.config["dataGateway"].get("onDemandTools")
+                    and self._gateway_activated):
                 options = self.gateway.work_options(self.task, self.allowed & self.gateway_names)
             usable = selected if previous and selected and not self.supplements and not selected.guards else None
             products = self.products if usable and usable.products == self.products else []
@@ -2119,6 +2132,12 @@ class NativeWork:
             # Pi emits start before validation for the first call of a batch.
             # Match the display hints only after the host accepts that call.
             key = (event.get("toolCallId"), event.get("toolName"))
+            if key[1] in self.gateway_names or key[1] == "agent_tools_execute":
+                self._activate_gateway()
+            elif key[1] == "agent_tool_load" and isinstance(event.get("args"), dict):
+                loaded_names = event["args"].get("names")
+                if isinstance(loaded_names, list) and any(n in self.gateway_names for n in loaded_names):
+                    self._activate_gateway()
             selection = _inspection(key[1], event.get("args"))
             if selection is None and isinstance(event.get("args"), dict):
                 if key[1] in self.gateway_names:

@@ -274,39 +274,35 @@ it('double-clicks to rename without navigation and supports confirmed deletion',
   await waitFor(()=>expect(actions.remove).toHaveBeenCalledWith('c'))
 })
 
-it('follows the confirmed gateway across history pages without moving the open thread',async()=>{
-  const entries=['a','b'].map(id=>({id,label:'网关'+id,url:'',status:'connected',identity:{instance_id:'instance-'+id}}))
-  const select=vi.fn(async(selected_id:string)=>({entries,selected_id}))
-  const transport={gatewayConnections:async()=>({entries,selected_id:'a'}),selectGatewayConnection:select,
-    gatewayKnowledgeSummary:async()=>({counts:null})} as unknown as HttpThreadTransport
-  const a={...items[0],gatewaySummary:{connectionId:'a',instanceId:'instance-b',instanceName:'原网关',locked:true}}
-  const b={...items[1],gatewaySummary:{instanceId:'instance-b',locked:true}}
-  const history=vi.fn(async()=>[a,b,items[2]])
-  const actions={rename:vi.fn(),archive:vi.fn(),remove:vi.fn(),archived:vi.fn(),history}
-  function Rail(){
-    const scope=useSessionGatewayScope(transport)
-    return <SessionNavigation storageKey="gateway-history" items={[a,items[2]]} currentId="a" hasMore actions={actions}
-      gatewayFilter={scope.filter} gatewayEntries={scope.entries} knowledgeSlot={<GatewayKnowledgeSection transport={transport} scope={scope}
-        threadLocked threadLabel="原网关" onOpenDossier={vi.fn()}/>}/>
-  }
-  render(<Rail/>)
-  await screen.findByText('仅看当前网关')
-  expect(screen.queryByRole('link',{name:'会话c'})).toBeNull()
-  expect(screen.getByRole('link',{name:'会话a'}).textContent).toContain('网关a')
-  fireEvent.click(screen.getByText('查看全部'))
+it('shows all sessions by default and lets users filter gateway-free or specific gateway sessions',async()=>{
+  const entries=['a','b'].map(id=>({id,label:'网关'+id,url:'http://127.0.0.1:18001/mcp',status:'connected' as const,identity:{available:true,instance_id:'instance-'+id}}))
+  const a={...items[0],gatewaySummary:{connectionId:'a',instanceId:'instance-a',instanceName:'网关a',locked:true}}
+  const b={...items[1],gatewaySummary:{connectionId:'b',instanceId:'instance-b',instanceName:'网关b',locked:true}}
+  const unbound={...items[2]}
+  render(<SessionNavigation storageKey="gateway-filter-default-all" items={[a,b,unbound]} currentId="c" gatewayEntries={entries}/>)
+  // Default view shows both gateway-free and gateway-bound sessions.
+  expect(screen.getByRole('link',{name:'会话a'})).toBeTruthy()
+  expect(screen.getByRole('link',{name:'会话b'})).toBeTruthy()
   expect(screen.getByRole('link',{name:'会话c'})).toBeTruthy()
-  fireEvent.click(screen.getByText('切换'))
-  fireEvent.click(screen.getByText('网关b'))
-  await waitFor(()=>expect(screen.queryByRole('link',{name:'会话a'})).toBeNull())
-  expect(screen.getByRole('link',{name:'会话b'})).toBeTruthy()
+  // Session row shows compact color dot instead of noisy text gateway name.
+  expect(screen.getByRole('link',{name:'会话a'}).textContent).toBe('会话a')
+  expect(within(screen.getByRole('link',{name:'会话a'})).getByLabelText('数据网关：网关a')).toBeTruthy()
+  expect(within(screen.getByRole('link',{name:'会话c'})).queryByLabelText(/数据网关/)).toBeNull()
+  // Filter to gateway-free sessions only.
+  fireEvent.click(screen.getByRole('button',{name:'无数据网关'}))
+  expect(screen.getByRole('link',{name:'会话c'})).toBeTruthy()
+  expect(screen.queryByRole('link',{name:'会话a'})).toBeNull()
+  expect(screen.queryByRole('link',{name:'会话b'})).toBeNull()
+  // Filter to specific gateway a.
+  fireEvent.click(screen.getByRole('button',{name:'网关a'}))
+  expect(screen.getByRole('link',{name:'会话a'})).toBeTruthy()
+  expect(screen.queryByRole('link',{name:'会话b'})).toBeNull()
   expect(screen.queryByRole('link',{name:'会话c'})).toBeNull()
-  expect(screen.getByText(/当前会话网关 · 原网关/)).toBeTruthy()
-  expect(select).toHaveBeenCalledWith('b')
-  select.mockRejectedValueOnce(new Error('切换失败'))
-  fireEvent.click(screen.getByText('切换'))
-  fireEvent.click(screen.getByText('网关a'))
-  await screen.findByText('切换失败')
+  // Return to all sessions.
+  fireEvent.click(screen.getByRole('button',{name:'全部会话'}))
+  expect(screen.getByRole('link',{name:'会话a'})).toBeTruthy()
   expect(screen.getByRole('link',{name:'会话b'})).toBeTruthy()
+  expect(screen.getByRole('link',{name:'会话c'})).toBeTruthy()
 })
 
 it('keeps the newly created unbound current session visible under the active gateway filter',()=>{

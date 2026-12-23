@@ -10,10 +10,11 @@ export function useSessionGatewayScope(transport?: HttpThreadTransport) {
   const instances = useGatewayConnections(transport ?? noTransport)
   const entries = instances.data?.entries ?? []
   const target = instances.data?.selected_id ?? instances.data?.default_id
-  const activeEntry = entries.find(entry => entry.id === target) ?? entries[0]
-  const [allFor, setAllFor] = useState<string>()
-  useEffect(() => { setAllFor(undefined) }, [activeEntry?.id, transport])
-  const filter = allFor === activeEntry?.id ? undefined : activeEntry
+  const activeEntry = target ? entries.find(entry => entry.id === target) : undefined
+  const [scopedId, setScopedId] = useState<string>()
+  useEffect(() => { setScopedId(undefined) }, [transport])
+  const filter = scopedId ? entries.find(entry => entry.id === scopedId) : undefined
+  const setAllFor = (id?: string) => setScopedId(id ? undefined : activeEntry?.id)
   return { instances, entries, activeEntry, filter, setAllFor }
 }
 

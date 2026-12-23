@@ -3,8 +3,8 @@ import {useEffect,useSyncExternalStore} from 'react'
 import type {GatewayConnections,GatewayConnectionInput,GatewayProbe} from './gatewayConnectionTypes'
 
 type Transport={workspaceConnectionsScope?:object;gatewayConnections?:()=>Promise<GatewayConnections>;
-  refreshGatewayConnections?:()=>Promise<GatewayConnections>;refreshGatewayContract?:()=>Promise<GatewayConnections>;selectGatewayConnection?:(id:string)=>Promise<GatewayConnections>;
-  probeGatewayConnection?:(input:GatewayConnectionInput)=>Promise<GatewayProbe>;addGatewayConnection?:(input:GatewayConnectionInput)=>Promise<GatewayConnections>}
+  refreshGatewayConnections?:()=>Promise<GatewayConnections>;refreshGatewayContract?:()=>Promise<GatewayConnections>;selectGatewayConnection?:(id:string|null)=>Promise<GatewayConnections>;
+  probeGatewayConnection?:(input:GatewayConnectionInput)=>Promise<GatewayProbe>;addGatewayConnection?:(input:GatewayConnectionInput)=>Promise<GatewayConnections>;removeGatewayConnection?:(id:string)=>Promise<GatewayConnections>}
 type State={data?:GatewayConnections;loading:boolean;loaded:boolean;error?:string}
 const stores=new WeakMap<object,ReturnType<typeof createStore>>()
 const gatewayAlignmentChanged=(previous?:GatewayConnections,next?:GatewayConnections)=>{
@@ -63,8 +63,9 @@ function createStore(transport:Transport){
     },
     refresh:()=>update(transport.refreshGatewayConnections?.bind(transport)),
     refreshContract:()=>update(transport.refreshGatewayContract?.bind(transport),true),
-    select:(id:string)=>update(transport.selectGatewayConnection?()=>transport.selectGatewayConnection!(id):undefined,true),
+    select:(id:string|null)=>update(transport.selectGatewayConnection?()=>transport.selectGatewayConnection!(id):undefined,true),
     add:(input:GatewayConnectionInput)=>update(transport.addGatewayConnection?()=>transport.addGatewayConnection!(input):undefined),
+    remove:(id:string)=>update(transport.removeGatewayConnection?()=>transport.removeGatewayConnection!(id):undefined,true),
     probe:(input:GatewayConnectionInput)=>{
       if(!transport.probeGatewayConnection)throw new Error('当前服务尚不支持网关管理。')
       return transport.probeGatewayConnection(input)
@@ -82,5 +83,5 @@ export function useGatewayConnections(transport:Transport){
     window.addEventListener('focus',refresh);window.addEventListener('online',refresh)
     return()=>{window.removeEventListener('focus',refresh);window.removeEventListener('online',refresh)}
   },[current])
-  return {...state,refresh:current.refresh,refreshContract:current.refreshContract,select:current.select,add:current.add,probe:current.probe}
+  return {...state,refresh:current.refresh,refreshContract:current.refreshContract,select:current.select,add:current.add,remove:current.remove,probe:current.probe}
 }

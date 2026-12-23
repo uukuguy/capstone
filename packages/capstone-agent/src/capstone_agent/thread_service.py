@@ -2283,6 +2283,13 @@ class InMemoryThreadService(NativeExecutionOwner):
         self._command_ids.add(parsed['command_id'])
         return receipt
 
+    def gateway_bound_thread_counts(self) -> dict[str, int]:
+        with self._lock:
+            binding = self._gateway_binding
+            if isinstance(binding, dict) and binding.get('locked') is True and isinstance(binding.get('connection_id'), str) and binding['connection_id']:
+                return {binding['connection_id']: 1}
+            return {}
+
     def read_thread_gateway(self, thread_id):
         from copy import deepcopy
         with self._lock:
@@ -2301,7 +2308,7 @@ class InMemoryThreadService(NativeExecutionOwner):
             current = self._snapshot.current_attempt
             if current is not None and current.phase in {'accepted', 'running'}:
                 raise ThreadProtocolError('gateway_connection_busy')
-            self._gateway_binding = {**deepcopy(binding), 'locked': False}
+            self._gateway_binding = None if binding is None else {**deepcopy(binding), 'locked': False}
             return deepcopy(self._gateway_binding)
 
     def lock_thread_gateway(self, thread_id, *, connection_id: str | None = None, instance_id: str | None = None):
@@ -4444,6 +4451,18 @@ class PostgresThreadService(NativeExecutionOwner):
                                    (row['thread_id'],)).fetchone()
         return historical_binding(first['submission_snapshot']) if first else None
 
+    def gateway_bound_thread_counts(self) -> dict[str, int]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                """SELECT gateway_binding->>'connection_id' AS conn_id, COUNT(*)::int AS cnt
+                   FROM capstone_threads
+                   WHERE gateway_binding IS NOT NULL
+                     AND COALESCE((gateway_binding->>'locked')::boolean, false) = true
+                     AND gateway_binding->>'connection_id' IS NOT NULL
+                   GROUP BY 1"""
+            ).fetchall()
+        return {row['conn_id']: int(row['cnt']) for row in rows if row.get('conn_id')}
+
     def read_thread_gateway(self, thread_id):
         with self._connect() as connection:
             row = connection.execute('SELECT * FROM capstone_threads WHERE thread_id=%s', (thread_id,)).fetchone()
@@ -4463,8 +4482,9 @@ class PostgresThreadService(NativeExecutionOwner):
             current = row.get('current_attempt')
             if isinstance(current, dict) and current.get('phase') in {'accepted', 'running'}:
                 raise ThreadProtocolError('gateway_connection_busy')
-            value = {**binding, 'locked': False}
-            connection.execute('UPDATE capstone_threads SET gateway_binding=%s WHERE thread_id=%s', (Jsonb(value), thread_id))
+            value = None if binding is None else {**binding, 'locked': False}
+            connection.execute('UPDATE capstone_threads SET gateway_binding=%s WHERE thread_id=%s',
+                               (None if value is None else Jsonb(value), thread_id))
             return value
 
     def lock_thread_gateway(self, thread_id, *, connection_id: str | None = None, instance_id: str | None = None):
@@ -4805,6 +4825,7 @@ class PostgresThreadService(NativeExecutionOwner):
                        'instance_id', a.submission_snapshot #> '{_native_execution,capability,data_gateway,identity,instance_id}',
                        'identity', a.submission_snapshot #> '{_native_execution,capability,data_gateway,identity}')
                      FROM capstone_thread_attempts a WHERE a.thread_id=t.thread_id
+                       AND COALESCE((a.submission_snapshot #>> '{_native_execution,capability,data_gateway,session_bound}')::boolean, true) = true
                      ORDER BY a.created_at,a.attempt_id LIMIT 1
                    )) AS gateway_binding,
                    CASE WHEN last_event_seq = 0 THEN created_at ELSE e.occurred_at END AS updated_at,

@@ -6,6 +6,7 @@ export type GatewayConnectionEntry = {
   id:string;label:string;url:string
   status:'unknown'|'checking'|'connected'|'disconnected'
   checked_at?:string;identity?:GatewayConnectionStatus;error?:string
+  bound_thread_count?:number
   contract?:{available:boolean;revision:string;checked_at:string;reason?:string}
 }
 export type GatewayConnections = {
