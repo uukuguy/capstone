@@ -10,11 +10,13 @@ from contextlib import closing
 from dataclasses import replace
 from hashlib import sha256
 import json
+from pathlib import PurePosixPath
 import re
 import secrets
 
 from fastapi import HTTPException, Request, Response
 
+from .product_delivery_policy import TABLE_SUFFIXES
 from .thread_protocol import ThreadProtocolError
 from .thread_service import ThreadNotFound
 from .native_document_types import TEXT_DOCUMENT_TYPES
@@ -286,22 +288,181 @@ def _artifact_events(service, thread_id, source, connection=None):
         and event.attempt_id == source['attempt_id'] and event.payload['artifact']['artifact_id'] == source['artifact_id']][:1]
 
 
-def product_index(service, thread_id, *, cursor=None, limit=32, work_id=None):
+_VERSION_SUFFIX_RE = re.compile(r'(?:[_-]v\d+|[_-]final|\s*\(\d+\))$', re.IGNORECASE)
+
+
+def derive_logical_key(
+    work_id: str | None,
+    presentation_role: str | None,
+    file_name: str,
+    *,
+    supersedes_logical_key: str | None = None,
+) -> str:
+    """Derive a deterministic session-scoped logical product key (PD5)."""
+    if isinstance(supersedes_logical_key, str) and supersedes_logical_key.strip():
+        return supersedes_logical_key.strip()
+    owner = work_id.strip() if isinstance(work_id, str) and work_id.strip() else 'legacy'
+    role = presentation_role.strip().lower() if isinstance(presentation_role, str) and presentation_role.strip() else 'none'
+    base = PurePosixPath((file_name or '').replace('\\', '/')).name
+    posix = PurePosixPath(base)
+    suffix = posix.suffix.lower()
+    if role == 'primary' and suffix in TABLE_SUFFIXES:
+        return f'{owner}:primary:table'
+    stem = (posix.stem if suffix else base).lower()
+    while True:
+        candidate = _VERSION_SUFFIX_RE.sub('', stem).strip()
+        if not candidate or candidate == stem:
+            break
+        stem = candidate
+    normalized_name = f'{stem}{suffix}' if stem else (base.lower() or 'artifact')
+    return f'{owner}:{role}:{normalized_name}'
+
+
+def attach_product_lineage(entries: list[dict]) -> list[dict]:
+    """Attach immutable chronological version lineage to completed native_file entries (PD5)."""
+    result = [dict(entry) if isinstance(entry, dict) else entry for entry in entries]
+    eligible: list[tuple[int, int]] = []
+    for idx, entry in enumerate(result):
+        if not isinstance(entry, dict):
+            continue
+        ref = entry.get('ref') if isinstance(entry.get('ref'), dict) else {}
+        source = entry.get('source') if isinstance(entry.get('source'), dict) else {}
+        status = entry.get('source_status') if entry.get('source_status') is not None else source.get('source_status')
+        if ref.get('origin') != 'native_file' or status != 'completed':
+            continue
+        event_seq = ref.get('event_seq')
+        order_seq = event_seq if type(event_seq) is int else idx
+        eligible.append((order_seq, idx))
+
+    eligible.sort()
+    logical_key_by_product_id: dict[str, str] = {}
+    latest_by_logical_key: dict[str, tuple[str | None, dict]] = {}
+
+    for _, idx in eligible:
+        entry = result[idx]
+        ref = entry.get('ref') if isinstance(entry.get('ref'), dict) else {}
+        source = entry.get('source') if isinstance(entry.get('source'), dict) else {}
+        product_id = ref.get('product_id') if isinstance(ref.get('product_id'), str) and ref.get('product_id') else None
+        work_id = ref.get('work_id') if ref.get('work_id') is not None else source.get('work_id')
+        role = source.get('presentation_role')
+        file_name = source.get('file_name') or entry.get('title') or ''
+        explicit_supersedes = source.get('supersedes_product_id')
+        if not isinstance(explicit_supersedes, str) or not explicit_supersedes:
+            explicit_supersedes = entry.get('supersedes_product_id')
+        supersedes_logical_key = (
+            logical_key_by_product_id.get(explicit_supersedes)
+            if isinstance(explicit_supersedes, str) and explicit_supersedes
+            else None
+        )
+        logical_key = derive_logical_key(
+            work_id,
+            role,
+            file_name,
+            supersedes_logical_key=supersedes_logical_key,
+        )
+        previous = latest_by_logical_key.get(logical_key)
+        if previous is not None:
+            prev_product_id, prev_lineage = previous
+            prev_lineage['is_current'] = False
+            version_ordinal = prev_lineage['version_ordinal'] + 1
+            supersedes_product_id = prev_product_id
+        else:
+            version_ordinal = 1
+            supersedes_product_id = None
+        lineage = {
+            'logical_key': logical_key,
+            'version_ordinal': version_ordinal,
+            'supersedes_product_id': supersedes_product_id,
+            'is_current': True,
+        }
+        entry['lineage'] = lineage
+        if product_id is not None:
+            logical_key_by_product_id[product_id] = logical_key
+        latest_by_logical_key[logical_key] = (product_id, lineage)
+
+    return result
+
+
+def _native_artifact_events(service, thread_id, *, connection=None, upto=None):
+    if connection is None and not hasattr(service, '_lock'):
+        with service._connect() as opened:
+            return _native_artifact_events(service, thread_id, connection=opened, upto=upto)
+    if connection is not None:
+        rows = connection.execute('''SELECT * FROM capstone_thread_events
+            WHERE thread_id=%s AND visibility='public' AND event_type='native_artifact_published'
+            AND (%s::bigint IS NULL OR event_seq<=%s)
+            ORDER BY event_seq ASC''', (thread_id, upto, upto)).fetchall()
+        return [service._event_from_row(row) for row in rows]
+    service._check_thread(thread_id)
+    return [
+        event for event in service._events
+        if event.event_type == 'native_artifact_published' and event.visibility == 'public'
+        and (upto is None or event.event_seq <= upto)
+    ]
+
+
+def _native_lineage_state(service, snapshot, *, connection=None, presentation_cache=None):
+    events = _native_artifact_events(service, snapshot.thread_id, connection=connection, upto=snapshot.last_event_seq)
+    if not events:
+        return {}, set()
+    from .native_product_roles import presentation_for_artifact
+    cache = {} if presentation_cache is None else presentation_cache
+    material_objects = getattr(service, '_material_objects', None)
+    completed_entries = []
+    completed_keys: set[tuple[str | None, str | None]] = set()
+    for event in events:
+        item = event.payload['artifact']
+        if item.get('source_status') != 'completed':
+            continue
+        item = presentation_for_artifact(item, material_objects, cache)
+        if (item['thread_id'] != snapshot.thread_id or item['attempt_id'] != event.attempt_id
+                or item['scope'] != 'instruction'):
+            raise ValueError('native product ownership changed')
+        entry = _entry(
+            event, 'native_file', item['artifact_id'], item['sha256'],
+            title=item['file_name'], source=item, size=item['size_bytes'],
+            media=item['media_type'], status=item['source_status'],
+            work_id=item['work_id'], attempt_id=item['attempt_id'],
+            producer=item['producer_attempt_id'], download=item['download_url'],
+        )
+        completed_entries.append(entry)
+        completed_keys.add((item['attempt_id'], item['artifact_id']))
+    if not completed_entries:
+        return {}, set()
+    enriched = attach_product_lineage(completed_entries)
+    lineage_by_product_id = {
+        entry['ref']['product_id']: entry['lineage']
+        for entry in enriched
+        if 'lineage' in entry
+    }
+    return lineage_by_product_id, completed_keys
+
+
+def _encode_product_cursor(event_seq: int, offset: int, work_id: str | None, current_only: bool) -> str:
+    payload = [event_seq, offset, work_id, True] if current_only else [event_seq, offset, work_id]
+    return base64.urlsafe_b64encode(_json(payload)).decode()
+
+
+def product_index(service, thread_id, *, cursor=None, limit=32, work_id=None, current_only=False):
     if type(limit) is int:
         require_capacity('product_page_items', limit, phase='product_index')
     if type(limit) is not int or not 1 <= limit <= limits.product_page_items:
         raise ValueError('invalid product page limit')
     if work_id is not None and (not isinstance(work_id, str) or not re.fullmatch('[A-Za-z0-9][A-Za-z0-9_.-]{0,127}', work_id)):
         raise ValueError('invalid Work filter')
+    if not isinstance(current_only, bool):
+        raise ValueError('invalid current_only filter')
     snapshot = service.snapshot(thread_id)
     if not hasattr(service, '_lock'):
         with service._connect() as connection:
             connection.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
-            return _index_page(service, snapshot, cursor=cursor, limit=limit, work_id=work_id, connection=connection)
-    return _index_page(service, snapshot, cursor=cursor, limit=limit, work_id=work_id)
+            return _index_page(service, snapshot, cursor=cursor, limit=limit, work_id=work_id,
+                               current_only=current_only, connection=connection)
+    return _index_page(service, snapshot, cursor=cursor, limit=limit, work_id=work_id,
+                       current_only=current_only)
 
 
-def _index_page(service, snapshot, *, cursor, limit, work_id, connection=None):
+def _index_page(service, snapshot, *, cursor, limit, work_id, current_only=False, connection=None):
     thread_id = snapshot.thread_id
     seq, offset = snapshot.last_event_seq, 0
     if cursor is not None:
@@ -309,26 +470,49 @@ def _index_page(service, snapshot, *, cursor, limit, work_id, connection=None):
             if not isinstance(cursor, str) or len(cursor) > 256:
                 raise ValueError()
             value = json.loads(base64.urlsafe_b64decode(cursor.encode()))
-            seq, offset, owner = value
+            if not isinstance(value, list) or len(value) not in {3, 4}:
+                raise ValueError()
+            seq, offset, owner = value[:3]
+            cursor_current_only = value[3] if len(value) == 4 else False
             if (type(seq) is not int or not 0 < seq < 2**63 or type(offset) is not int
-                    or not 0 <= offset <= limits.ui_result_projection_count+1 or owner != work_id):
+                    or not 0 <= offset <= limits.ui_result_projection_count+1 or owner != work_id
+                    or type(cursor_current_only) is not bool or cursor_current_only != current_only):
                 raise ValueError()
         except (ValueError, TypeError, UnicodeError):
             raise ValueError('invalid product cursor') from None
     events = _events(service, thread_id, before=seq, work_id=work_id, connection=connection)
-    products = []
     presentation_cache = {}
+    if events:
+        lineage_by_product_id, completed_native_keys = _native_lineage_state(
+            service, snapshot, connection=connection, presentation_cache=presentation_cache
+        )
+    else:
+        lineage_by_product_id, completed_native_keys = {}, set()
+    products = []
     for event in events[:limits.product_index_scan_events]:
         entries = _event_entries(service, snapshot, event, connection, presentation_cache)
         start = offset if event.event_seq == seq else 0
         for index, entry in enumerate(entries[start:], start=start):
+            if entry['ref']['origin'] == 'native_file':
+                if (entry['source_status'] == 'running'
+                        and (entry['ref']['attempt_id'], entry['source']['artifact_id']) in completed_native_keys):
+                    continue
+                if entry['source_status'] == 'completed':
+                    lineage = lineage_by_product_id.get(entry['ref']['product_id'])
+                    if lineage is not None:
+                        entry = {**entry, 'lineage': dict(lineage)}
+            if current_only:
+                lineage = entry.get('lineage')
+                if not (isinstance(lineage, dict) and lineage.get('is_current') is True):
+                    continue
             if len(products) == limit:
-                next_cursor = base64.urlsafe_b64encode(_json([event.event_seq, index, work_id])).decode()
+                next_cursor = _encode_product_cursor(event.event_seq, index, work_id, current_only)
                 return {'schema': 'capstone-product-index/1', 'thread_id': thread_id, 'products': products,
                         'has_more': True, 'next_cursor': next_cursor}
             products.append(entry)
     more = len(events) > limits.product_index_scan_events
-    next_cursor = base64.urlsafe_b64encode(_json([events[limits.product_index_scan_events-1].event_seq - 1, 0, work_id])).decode() if more else None
+    next_cursor = (_encode_product_cursor(events[limits.product_index_scan_events-1].event_seq - 1, 0, work_id, current_only)
+                   if more else None)
     return {'schema': 'capstone-product-index/1', 'thread_id': thread_id, 'products': products,
             'has_more': more, 'next_cursor': next_cursor}
 
@@ -369,6 +553,11 @@ def _read_product(service, objects, thread_id, ref, *, executor=None, snapshot=N
                   if entry['ref'] == ref), None)
     if entry is None:
         raise ValueError('product version is unavailable')
+    if ref['origin'] == 'native_file' and entry.get('source_status') == 'completed':
+        lineage_by_product_id, _ = _native_lineage_state(service, snapshot, connection=connection)
+        lineage = lineage_by_product_id.get(entry['ref']['product_id'])
+        if lineage is not None:
+            entry = {**entry, 'lineage': dict(lineage)}
     if metadata_only:
         return {'schema': 'capstone-product-metadata/1', 'entry': entry}
     if selection is not None and 'row_selection' not in selection:
@@ -722,10 +911,11 @@ def register_product_routes(app, *, service, objects, executor_provider, authori
 
     @app.get('/api/v1/threads/{thread_id}/product-index')
     def list_products(thread_id: str, request: Request, cursor: str | None = None,
-                      limit: int = 32, work_id: str | None = None):
+                      limit: int = 32, work_id: str | None = None, current_only: bool = False):
         authorize(request)
         try:
-            return product_index(service, thread_id, cursor=cursor, limit=limit, work_id=work_id)
+            return product_index(service, thread_id, cursor=cursor, limit=limit,
+                                 work_id=work_id, current_only=current_only)
         except ThreadNotFound:
             raise HTTPException(404, 'thread not found') from None
         except CapacityExceeded:
