@@ -56,12 +56,18 @@ def validate_submission(payload: Mapping, *, mode: str, objects: list[dict],
         # Older clients may resend this field. It does not select execution.
         if 'deep_research' in payload and type(payload['deep_research']) is not bool:
             raise InputRejected('invalid_input')
-        # Collaborative alignment is an explicit opt-in. Standard input stays unchanged.
+        # Verified entry admission: Capstone text commands enter the aligned
+        # state machine by default unless the caller explicitly selects
+        # classic standard fallback. Non-capstone or non-text inputs never
+        # silently upgrade.
+        from .reader_policy import ENTRY_MODE
+        requested_mode = 'omitted'
         if 'work_mode' in payload:
             if payload['work_mode'] not in {'standard', 'aligned'}:
                 raise InputRejected('invalid_input')
-            if payload['work_mode'] == 'aligned':
-                result['work_mode'] = 'aligned'
+            requested_mode = payload['work_mode']
+        if ENTRY_MODE[mode == 'capstone', kind == 'text', requested_mode] == 'aligned':
+            result['work_mode'] = 'aligned'
         if 'work_selection' in payload:
             if (mode != 'capstone' or payload.get('work_mode') != 'aligned' or kind != 'text'
                     or 'resource_profile' in payload or 'alignment_response' in payload):

@@ -22,8 +22,22 @@ PROOFS = {"noObjectFallback", "failureHidden", "protocolSeparated", "fragmentHid
           "sameProducts", "nextStepRequired", "nextStepOffered", "progressCanShip", "currentEntryOnly",
           "completionOnly", "partialCanContinue", "clarificationVisible", "numberNeedsReview",
           "noticeCannotConfirm", "assessmentLinks", "unrelatedUnchanged", "qualitativeUnchanged", "boundPreserved",
-          "viewExact", "independentBody", "visibleView"}
+          "viewExact", "independentBody", "visibleView",
+          "commitImpliesAdmitted", "unadmittedAlwaysRejected", "validCommitAccepted",
+          "defaultEntersAligned", "explicitStandardFallback", "explicitAlignedPreserved",
+          "nonCapstoneNeverUpgrades", "nonTextNeverUpgrades"}
 FAULTS = [
+    ("commitImpliesAdmitted", "&& admitted && draftOk", "&& draftOk"),
+    ("unadmittedAlwaysRejected", "&& admitted && draftOk", "&& draftOk"),
+    ("commitImpliesAdmitted", "&& !hasTag && !isMeta", "&& !isMeta"),
+    ("commitImpliesAdmitted", "&& !hasTag && !isMeta", "&& !hasTag"),
+    ("commitImpliesAdmitted", "&& admitted && draftOk", "&& admitted"),
+    ("validCommitAccepted", "then .accept", "then .rejectRetry"),
+    ("defaultEntersAligned", "if isCapstone && isText then .aligned else .standard", "if isCapstone && isText then .standard else .standard"),
+    ("explicitStandardFallback", "| .standard => .standard", "| .standard => .aligned"),
+    ("explicitAlignedPreserved", "| .aligned => .aligned", "| .aligned => .standard"),
+    ("nonCapstoneNeverUpgrades", "if isCapstone && isText then .aligned", "if isText then .aligned"),
+    ("nonTextNeverUpgrades", "if isCapstone && isText then .aligned", "if isCapstone then .aligned"),
     ("viewExact", "readable && same && fields", "same && fields"),
     ("viewExact", "readable && same && fields", "readable && fields"),
     ("viewExact", "readable && same && fields", "readable && same"),
@@ -152,12 +166,24 @@ def routes(lean):
             raise AssertionError(f"Unexpected assessment decision {line}")
         assessments[tuple(value == "true" for value in flags)] = line == prefix + "true"
     views = {}
-    for flags, line in zip(product(("false", "true"), repeat=3), values[144:], strict=True):
+    for flags, line in zip(product(("false", "true"), repeat=3), values[144:152], strict=True):
         prefix = " ".join(flags) + " "
         if line not in (prefix + "true", prefix + "false"):
             raise AssertionError(f"Unexpected view decision {line}")
         views[tuple(value == "true" for value in flags)] = line == prefix + "true"
-    return table, materials, drafts, staging, literals, hints, deliverable, progress, assessments, views
+    commits = {}
+    for flags, line in zip(product(("false", "true"), repeat=5), values[152:184], strict=True):
+        tag = line.split(".")[-1]
+        if tag not in {"accept", "rejectRetry"} or line != f"{' '.join(flags)} Reader.CommitDecision.{tag}":
+            raise AssertionError(f"Unexpected commit gate decision {line}")
+        commits[tuple(value == "true" for value in flags)] = tag
+    entries = {}
+    for (c, t, req), line in zip(product(("false", "true"), ("false", "true"), ("omitted", "aligned", "standard")), values[184:], strict=True):
+        tag = line.split(".")[-1]
+        if tag not in {"aligned", "standard"} or line != f"{c} {t} Reader.RequestedMode.{req} Reader.AdmittedMode.{tag}":
+            raise AssertionError(f"Unexpected entry mode decision {line}")
+        entries[(c == "true", t == "true", req)] = tag
+    return table, materials, drafts, staging, literals, hints, deliverable, progress, assessments, views, commits, entries
 
 
 def main():
@@ -166,7 +192,7 @@ def main():
     args = parser.parse_args()
     lean = lean_binary()
     source = checked_source(SPEC)
-    table, materials, drafts, staging, literals, hints, deliverable, progress, assessments, views = routes(lean)
+    table, materials, drafts, staging, literals, hints, deliverable, progress, assessments, views, commits, entries = routes(lean)
     reject_mutations(lean, source, FAULTS, "Reader")
     data = json.dumps(table, indent=4) + "\n"
     py = '"""Generated from Reader.lean by reader_check.py --write."""\n\nROUTES = ' + data
@@ -186,6 +212,10 @@ def main():
     py += "".join(f"    {key!r}: {tag!r},\n" for key, tag in assessments.items()) + "}\n"
     py += "\n# Readable body, identical projection, every field admitted.\nADMIT_VIEW = {\n"
     py += "".join(f"    {key!r}: {tag!r},\n" for key, tag in views.items()) + "}\n"
+    py += "\n# Non-empty body, protocol tag present, metadata-only JSON, presentation admitted, draft check passed.\nCOMMIT_GATE = {\n"
+    py += "".join(f"    {key!r}: {tag!r},\n" for key, tag in commits.items()) + "}\n"
+    py += "\n# Capstone runtime, plain text input, requested work_mode (omitted/aligned/standard).\nENTRY_MODE = {\n"
+    py += "".join(f"    {key!r}: {tag!r},\n" for key, tag in entries.items()) + "}\n"
     for path, body in ((CLIENT, data), (PROGRESS, json.dumps(progress, indent=4) + "\n"), (SERVER, py)):
         if args.write:
             path.write_text(body)
@@ -194,8 +224,8 @@ def main():
     print(f"Lean verified {len(PROOFS)} publication theorems. Server and App match {len(table)} routes. "
           f"Server matches {len(materials)} material, {len(drafts)} draft, {len(staging)} staging, "
           f"{len(literals)} literal, {len(hints)} recovery and {len(deliverable)} handoff decisions. "
-          f"Server matches {len(assessments)} assessment and {len(views)} view decisions. "
-          f"App matches {len(progress)} progress decisions.")
+          f"Server matches {len(assessments)} assessment, {len(views)} view, {len(commits)} commit-gate "
+          f"and {len(entries)} entry-mode decisions. App matches {len(progress)} progress decisions.")
 
 
 if __name__ == "__main__":

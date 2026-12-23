@@ -412,6 +412,170 @@ def render_summary_markdown(view: dict[str, Any], *, max_chars: int = 480) -> st
     return rendered
 
 
+_CONCISE_MAX_CHARS = 360
+_CONCISE_MAX_LINES = 6
+_MIN_SUMMARY_SAVINGS_CHARS = 120
+_MAX_SUMMARY_RATIO = 0.85
+_MD_TABLE_SEP = re.compile(r"^\s*\|.+\|\s*\n\s*\|[\s:|-]+\|\s*$", re.MULTILINE)
+_MD_HEADING = re.compile(r"^\s*#{1,6}\s+(.*)$")
+_MD_BULLET = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(.*)$")
+_LIMIT_HEADING = re.compile(r"(?:边界|限制|局限|注意|口径|质量|适用|说明|caveat|limit|boundary|scope)", re.IGNORECASE)
+_LIMIT_SIGNAL = re.compile(r"(?:边界|限制|局限|未观察|未确认|不代表|不等于|未知|缺失|缺少|暂不支持|不可用|仅反映|unknown|not verified|false)", re.IGNORECASE)
+_HIGH_SIGNAL = re.compile(r"(?:\d+(?:\.\d+)?\s*(?:%|MW|kW|GW|kV|pu|p\.u\.|MVA|MVar|Hz|点|条|个|座|万|亿|h|min|分钟|小时|秒)|收敛|不收敛|未收敛|已保存|文件|报告|\.md\b|\.html\b|\.csv\b|\.xlsx\b)", re.IGNORECASE)
+
+
+def _clip_sentence(text: str, limit: int) -> str:
+    clean = re.sub(r"\s+", " ", text).strip()
+    if len(clean) <= limit:
+        return clean
+    window = clean[:limit]
+    for sep in ("。", "！", "？", ". ", "; ", "；"):
+        idx = window.rfind(sep)
+        if idx >= max(24, limit // 2):
+            return window[: idx + (1 if sep in ("。", "！", "？", "；") else 0)].strip()
+    return window[: max(1, limit - 1)].rstrip() + "…"
+
+
+def _strip_outer_bold(text: str) -> str:
+    stripped = text.strip()
+    if stripped.startswith("**") and stripped.endswith("**") and len(stripped) > 4:
+        return stripped[2:-2].strip()
+    return stripped
+
+
+def extract_core_summary(answer: str, *, max_chars: int = 480) -> str | None:
+    """Deterministically build an executive summary only when the full answer is genuinely long.
+
+    Never invokes a second LLM and never invents or alters facts: every line is
+    extracted verbatim from the admitted answer and validated by reader_text.
+    Concise answers return None so the UI displays the full answer directly.
+    """
+    if not isinstance(answer, str):
+        return None
+    raw = answer.strip()
+    if not raw or not reader_text(raw):
+        return None
+    non_empty = [line.strip() for line in raw.splitlines() if line.strip()]
+    has_table = bool(_MD_TABLE_SEP.search(raw))
+    heading_count = sum(1 for line in non_empty if _MD_HEADING.match(line))
+    has_code_fence = "```" in raw
+    if (len(raw) <= _CONCISE_MAX_CHARS and len(non_empty) <= _CONCISE_MAX_LINES
+            and not has_table and heading_count <= 1 and not has_code_fence):
+        return None
+
+    in_fence = False
+    current_section = ""
+    lead: str | None = None
+    signal_bullets: list[str] = []
+    other_bullets: list[str] = []
+    limit_bullets: list[str] = []
+    table_header: list[str] | None = None
+    table_rows: list[str] = []
+    seen_norm: set[str] = set()
+
+    def _remember(item: str) -> bool:
+        key = re.sub(r"[\s*`*_~：:，,。.;；]+", "", item)[:64].lower()
+        if not key or key in seen_norm:
+            return False
+        seen_norm.add(key)
+        return True
+
+    lines = raw.splitlines()
+    i = 0
+    while i < len(lines):
+        line = lines[i].strip()
+        i += 1
+        if line.startswith("```"):
+            in_fence = not in_fence
+            continue
+        if in_fence or not line or re.fullmatch(r"[-*_]{3,}", line):
+            continue
+        heading = _MD_HEADING.match(line)
+        if heading:
+            current_section = heading.group(1).strip()
+            table_header = None
+            continue
+        if line.startswith("|") and line.endswith("|"):
+            cells = [c.strip() for c in line.strip("|").split("|")]
+            if all(re.fullmatch(r"[:\-\s]+", c) for c in cells if c):
+                continue
+            if table_header is None:
+                table_header = cells
+            elif len(table_rows) < 2 and len(cells) >= 2:
+                pair = "：".join(c for c in cells[:2] if c)
+                extra = f"（{cells[2]}）" if len(cells) >= 3 and cells[2] and cells[2] != "—" else ""
+                candidate_row = _clip_sentence(pair + extra, 110)
+                if candidate_row and _remember(candidate_row):
+                    table_rows.append(candidate_row)
+            continue
+        table_header = None
+        bullet = _MD_BULLET.match(line)
+        if bullet:
+            item = _clip_sentence(bullet.group(1), 130)
+            if not item:
+                continue
+            if lead is None and len(item) >= 12 and not _LIMIT_HEADING.search(current_section):
+                lead = _strip_outer_bold(item)
+                _remember(lead)
+                continue
+            if not _remember(item):
+                continue
+            if _LIMIT_HEADING.search(current_section) or _LIMIT_HEADING.search(item[:24]):
+                limit_bullets.append(item)
+            elif _HIGH_SIGNAL.search(item):
+                signal_bullets.append(item)
+            else:
+                other_bullets.append(item)
+            continue
+        cleaned = _clip_sentence(line.lstrip("> ").strip(), 160)
+        if not cleaned:
+            continue
+        if lead is None:
+            lead = _strip_outer_bold(cleaned)
+            _remember(lead)
+        elif _LIMIT_HEADING.search(current_section) and len(limit_bullets) < 2 and _remember(cleaned):
+            limit_bullets.append(_clip_sentence(cleaned, 130))
+        elif _HIGH_SIGNAL.search(cleaned) and len(signal_bullets) < 3 and _remember(cleaned):
+            signal_bullets.append(_clip_sentence(cleaned, 130))
+
+    if not lead:
+        return None
+    clean_lead = lead.replace("**", "").strip()
+    if not clean_lead:
+        return None
+    out: list[str] = [f"**{clean_lead}**"]
+
+    def _try_add(bullet_text: str) -> bool:
+        entry = f"- {bullet_text}"
+        if len("\n".join(out + [entry])) <= max_chars:
+            out.append(entry)
+            return True
+        return False
+
+    reserved_limit = next((b for b in limit_bullets if _LIMIT_SIGNAL.search(b)), None) or (limit_bullets[0] if limit_bullets else None)
+    limit_budget = (len(f"\n- {reserved_limit}") if reserved_limit else 0)
+    picked = 0
+    for pool in (signal_bullets, table_rows, other_bullets):
+        for item in pool:
+            if picked >= 3:
+                break
+            entry = f"- {item}"
+            if len("\n".join(out + [entry])) + limit_budget <= max_chars:
+                out.append(entry)
+                picked += 1
+        if picked >= 3:
+            break
+    if reserved_limit:
+        _try_add(reserved_limit)
+
+    summary = "\n".join(out).strip()
+    if not summary or len(summary) > max_chars or not reader_text(summary):
+        return None
+    if len(summary) > len(raw) * _MAX_SUMMARY_RATIO or len(raw) - len(summary) < _MIN_SUMMARY_SAVINGS_CHARS:
+        return None
+    return summary
+
+
 def reader_bundle(raw: str):
     """Decode a single closed legacy envelope. Never pick a nested or adjacent answer."""
     from capability_agent.application.answer_format import AnswerBundle, parse_answer_bundle

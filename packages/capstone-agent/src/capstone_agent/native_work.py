@@ -117,6 +117,99 @@ def _is_metadata_delivery(value: str) -> bool:
     return False
 
 
+def _presentation_admitted(answer: str, answer_format: str | None) -> bool:
+    """Match the exact downstream delivery presentation gate before commit.
+
+    Runs inside both the host worker and the isolated general-pi container, so
+    it must not require ``capability_agent.application`` to be installed.
+    """
+    from .answer_layout import resolve_answer_layout
+    from .answer_presentation import unique_fields
+    from .reader_admission import allows_projection, candidate, reader_text
+
+    if reader_text(answer):
+        return True
+    if answer_format != "formal-and-core/1":
+        return False
+    cand = candidate(answer)
+    if cand.startswith("{"):
+        try:
+            fields, end = json.JSONDecoder(strict=False, object_pairs_hook=unique_fields).raw_decode(cand)
+        except (ValueError, RecursionError):
+            fields, end = None, 0
+        else:
+            if cand[end:].strip() and isinstance(fields, dict) and (
+                "answer" in fields or cand[end:].lstrip().startswith(("{", "["))
+            ):
+                return False
+        layout = resolve_answer_layout(cand)
+        if layout is not None and allows_projection(answer):
+            return True
+        if (isinstance(fields, dict) and not cand[end:].strip()
+                and "answer" in fields and not (fields.keys() - {"answer", "summary", "task_state_report"})
+                and isinstance(fields.get("answer"), str) and fields["answer"].strip()
+                and isinstance(fields.get("task_state_report", {}), dict)):
+            summary = fields.get("summary")
+            if summary is not None and not isinstance(summary, str):
+                return False
+            return (allows_projection(answer) and reader_text(fields["answer"])
+                    and (not summary or reader_text(summary)))
+    return False
+
+
+def _presentation_rejection_diagnostic(answer: str, answer_format: str | None) -> str:
+    from .reader_admission import shape
+    kind = shape(answer)
+    if kind == "internal":
+        return (
+            "Answer rejected by presentation gate: it contains reserved protocol markers or "
+            "JSON keys (such as metrics, summary, findings, verdict, answer, decision) inside "
+            "a Markdown code block or unwrapped JSON. Reformat as clean Markdown prose/tables "
+            "without reserved protocol JSON blocks, or return a valid capstone-answer-view/1 object."
+        )
+    if kind == "invalid":
+        return (
+            "Answer rejected by presentation gate: malformed JSON, unclosed fence, or invalid control "
+            "characters detected. Fix the formatting and resubmit a clean reader-facing answer."
+        )
+    if answer_format == "formal-and-core/1":
+        return (
+            "Answer rejected by presentation gate: output must be clean reader-facing Markdown or a "
+            "valid capstone-answer-view/1 JSON object."
+        )
+    return "Answer rejected by presentation gate: provide a clean reader-facing answer."
+
+
+def _enforce_commit_gate(state, answer: str, answer_format: str | None, *, check_metadata: bool = True) -> None:
+    """Enforce the Lean-verified COMMIT_GATE so no draft commits unless downstream admits it."""
+    from .reader_policy import COMMIT_GATE
+    has_body = bool(answer.strip())
+    has_tag = "<capstone-" in answer or "</capstone-" in answer
+    is_meta = _is_metadata_delivery(answer) if check_metadata else False
+    admitted = _presentation_admitted(answer, answer_format) if (has_body and not has_tag and not is_meta) else False
+    draft_error: str | None = None
+    draft_ok = True
+    try:
+        check_draft(state, answer)
+    except InvalidPlan as error:
+        draft_ok = False
+        draft_error = str(error)
+    if COMMIT_GATE[has_body, has_tag, is_meta, admitted, draft_ok] == "accept":
+        return
+    if not has_body:
+        raise InvalidPlan("Give one complete answer")
+    if has_tag:
+        raise InvalidPlan("Give the answer without control tags")
+    if is_meta:
+        raise InvalidPlan(
+            'deliver must contain the reader-facing answer text in the user language, '
+            'not JSON metadata such as {"basis": [...]}; put node ids in basis or findings.'
+        )
+    if not draft_ok and draft_error:
+        raise InvalidPlan(draft_error)
+    raise InvalidPlan(_presentation_rejection_diagnostic(answer, answer_format))
+
+
 def final_record(message):
     """Only a separate declaration before a unique, complete answer can add findings."""
     from .answer_presentation import AnswerPresentationError
@@ -1809,12 +1902,12 @@ class NativeWork:
                 answer = public_answer(answer.strip())
             except AnswerPresentationError as error:
                 raise InvalidPlan("Give one complete answer") from error
-        require("<capstone-" not in answer and "</capstone-" not in answer,
-                "Give the answer without control tags")
-        require(not _is_metadata_delivery(answer),
-                'deliver must contain the reader-facing answer text in the user language, '
-                'not JSON metadata such as {"basis": [...]}; put node ids in basis or findings.')
-        check_draft(self.work.journal.load(), answer)
+        _enforce_commit_gate(
+            self.work.journal.load(),
+            answer,
+            getattr(self.request, "answer_format", None),
+            check_metadata=True,
+        )
         links = self._links(choice.get("basis", []))
         require(not links.get("diagnostics"), "A failed read cannot support a delivery")
         findings = choice.get("findings", [])
@@ -2013,7 +2106,6 @@ class NativeWork:
 
     def exchange(self, frame):
         """Only the trusted SDK transport uses this port. Never expose these operations as tools."""
-        require(self.timeout_dispatch is None, "The model permit has timed out")
         require(set(frame) == {"type", "seq", "operation", "payload"} and frame["type"] == "work_request"
                 and type(frame["seq"]) is int and frame["seq"] > 0 and isinstance(frame["payload"], dict),
                 "Invalid work frame")
@@ -2023,6 +2115,14 @@ class NativeWork:
             return self.last_reply
         require(frame["seq"] == self.sequence + 1, "Unexpected work request")
         operation, payload = frame["operation"], frame["payload"]
+        if self.timeout_dispatch is not None:
+            if operation == "review_text":
+                # Permit already timed out; let the SDK stop cleanly so finish()
+                # enforces timeout recovery and discards late model text.
+                self.sequence, self.last_hash = frame["seq"], signature
+                self.last_reply = {"type": "work_reply", "seq": self.sequence, "result": {"accepted": True}}
+                return self.last_reply
+            require(False, "The model permit has timed out")
         if operation == "next" and not payload:
             result = self._next()
         elif operation == "continue_reads":
@@ -2052,12 +2152,18 @@ class NativeWork:
                     require(self.claim and payload.get("request") == self.claim and set(payload) == {"request", "text"}
                             and not self.terminal, "No matching text decision")
                     raw = text(payload["text"], 262144)
+                    answer_format = getattr(self.request, "answer_format", None)
                     try:
-                        body = public_answer(raw, answer_format=getattr(self.request, "answer_format", None),
+                        body = public_answer(raw, answer_format=answer_format,
                                              recover_unique=True)
                     except AnswerPresentationError:
                         raise InvalidPlan("Invalid answer envelope") from None
-                    check_draft(self.work.journal.load(), body)
+                    _enforce_commit_gate(
+                        self.work.journal.load(),
+                        body,
+                        answer_format,
+                        check_metadata=False,
+                    )
                     result = {"accepted": True}
                 else:
                     result = self._choose(payload)

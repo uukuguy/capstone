@@ -35,9 +35,12 @@ def submit(**payload):
 
 
 def test_standard_submission_has_no_alignment_keys():
-    for payload in ({}, {'work_mode': 'standard'}):
-        result = submit(**payload)
-        assert 'work_mode' not in result and 'alignment_response' not in result
+    # Omitting work_mode on capstone text enters the verified aligned chain by default.
+    default_result = submit()
+    assert default_result['work_mode'] == 'aligned' and 'alignment_response' not in default_result
+    # Explicit work_mode='standard' selects classic fallback without alignment keys.
+    explicit_standard = submit(work_mode='standard')
+    assert 'work_mode' not in explicit_standard and 'alignment_response' not in explicit_standard
 
 
 def test_aligned_submission_and_response_are_validated():

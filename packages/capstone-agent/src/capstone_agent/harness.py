@@ -156,9 +156,9 @@ def terminal_payload_for_admission(admission: AdmittedAttemptAnswer, *, answer: 
 
 
 def _core_summary_payload(runtime: object, answer: str, admitted_answer: str, recovery_attempted: bool) -> dict[str, object]:
-    from .answer_layout import reader_text
+    from .answer_layout import extract_core_summary, reader_text
 
-    if not reader_text(admitted_answer):
+    if getattr(runtime, '_presentation_blocked', False) or not reader_text(admitted_answer):
         return {}
     extra: dict[str, object] = {}
     view_bundle = getattr(runtime, 'answer_view_bundle', None)
@@ -168,12 +168,20 @@ def _core_summary_payload(runtime: object, answer: str, admitted_answer: str, re
     if bundle is not None and not recovery_attempted and bundle[0] == answer == admitted_answer:
         return {**extra, 'answer_core_summary': bundle[1]} if reader_text(bundle[1]) else extra
     if getattr(runtime, 'work_fulfillment', None) is not None:
+        # Verified work deliveries never invoke a second LLM summarizer, but long
+        # Markdown replies still receive a deterministic verbatim core summary.
+        extracted = extract_core_summary(admitted_answer)
+        if extracted is not None:
+            return {**extra, 'answer_core_summary': extracted}
         return extra
     summarize = getattr(runtime, 'summarize_answer', None)
     if callable(summarize):
         summary = summarize(admitted_answer)
         if isinstance(summary, str) and 0 < len(summary) <= 480 and reader_text(summary):
             return {**extra, 'answer_core_summary': summary}
+    extracted = extract_core_summary(admitted_answer)
+    if extracted is not None:
+        return {**extra, 'answer_core_summary': extracted}
     return extra
 
 

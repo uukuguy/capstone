@@ -253,3 +253,12 @@ python tools/harness_verification/trace_check.py --journal "$JOURNAL" --jar "$JA
 `make check-harness-lean` 运行 [version_check.py](version_check.py)，核对三条定理和十六个决策，拒绝绕过条件和替换长度的错误变体。修改规格后以 `uv run --project packages/capstone-agent python tools/harness_verification/version_check.py --write` 更新[应用决策表](../../packages/capstone-app/src/versionPolicy.generated.json)。[组件测试](../../packages/capstone-app/src/AppHeader.test.tsx)核对真实字段取值、相同短前缀下的不同提交与窗口重新激活。
 
 Lean 只证明决策与标签规则。部署时由[浏览器检查](../../deploy/verify_app_version.cjs)对照调用方给出的完整目标提交核对回执、可见文本、前端提交和裁切情况。检查失败时，本机不报告重建成功，内网发布进入原有的回退流程。
+
+## 状态机默认入口与提交前展示门禁
+
+[Reader.lean](Reader.lean) 新增两组在线判定表，通过 `reader_check.py --write` 生成至 `packages/capstone-agent/src/capstone_agent/reader_policy.py`：
+
+- **默认入口准入（`resolveEntryMode` / `ENTRY_MODE`，12 项决策）**：定理 `defaultEntersAligned`、`explicitStandardFallback`、`explicitAlignedPreserved`、`nonCapstoneNeverUpgrades`、`nonTextNeverUpgrades` 证明在 `capstone` 运行时处理普通文本指令时，省略 `work_mode` 默认进入已验证的 `aligned` 状态机主链；仅显式声明 `work_mode = "standard"` 时回退经典模式；非 `capstone` 或技能调用不会静默升级。实现映射为 `thread_input.py` 的 `validate_submission`。
+- **提交前展示门禁（`commitGate` / `COMMIT_GATE`，32 项决策）**：定理 `commitImpliesAdmitted`、`unadmittedAlwaysRejected`、`validCommitAccepted` 证明草稿只有在通过与下游 `delegated_runtime` 一致的展示准入检查后才能提交结束；未通过展示准入的草稿（例如在普通 Markdown 的 `json` 代码块中误用保留协议键 `metrics` 导致 `answer_presentation_invalid` 的反例）必须在模型仍存活时被 `_stage_delivery` / `review_text` 拒绝并返回修复诊断，避免执行结束后丢失已核验工作。
+
+证明的前提是宿主准确提供 `runtime_mode`、`input.kind`、展示准入结果与草稿核对结果；不证明模型修复后的业务语义正确性。脱敏反例回归测试位于 `packages/capstone-agent/tests/test_formal_entry_and_delivery_gate.py`。
