@@ -23,15 +23,12 @@ import httpx
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
+# Preset list keeps only multi-node network models (excluding 2-bus single-branch
+# local experiments SGAI-L01..L06, which remain queryable on demand via gateway tools).
 DEFAULT_CASES: tuple[tuple[str, str], ...] = (
     ("SGAI-AH4", "station_equivalent"),
-    ("SGAI-L01", "branch"),
-    ("SGAI-L02", "branch"),
-    ("SGAI-L03", "branch"),
-    ("SGAI-L04", "branch"),
-    ("SGAI-L05", "branch"),
-    ("SGAI-L06", "branch"),
 )
+DEFAULT_MIN_BUSES = 4
 
 MANIFEST_SCHEMA = "capstone-grid-model-library/1"
 
@@ -128,17 +125,57 @@ def _extract_pandapower_json(bundle_bytes: bytes) -> str:
     raise RuntimeError("bundle does not contain a pandapower network JSON")
 
 
+async def _discover_multi_bus_cases(
+    session: ClientSession,
+    *,
+    fallback: tuple[tuple[str, str], ...],
+) -> tuple[tuple[str, str], ...]:
+    """Discover all unique multi-station equivalent series published by the gateway."""
+    discovered: list[tuple[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    page: int | None = 1
+    while page is not None:
+        args: dict[str, Any] = {"case_kind": "station_equivalent", "page_size": 100}
+        if page > 1:
+            args["page_index"] = page
+        reply = await session.call_tool("list_national_grid_cases", args)
+        data = _extract_response_data(reply)
+        for item in data.get("cases") or []:
+            if not isinstance(item, dict):
+                continue
+            engines = item.get("engines") or []
+            if engines and "pandapower" not in engines:
+                continue
+            code = str(item.get("series_code") or item.get("grid") or "").strip()
+            if not code:
+                continue
+            pair = (code, "station_equivalent")
+            if pair not in seen:
+                seen.add(pair)
+                discovered.append(pair)
+        next_page = data.get("next_page")
+        page = next_page if isinstance(next_page, int) and next_page > page else None
+    return tuple(discovered) if discovered else fallback
+
+
 async def _fetch_cases(
     url: str,
     headers: dict[str, str],
     cases: tuple[tuple[str, str], ...],
+    *,
+    discover: bool = True,
 ) -> list[dict[str, Any]]:
     fetched: list[dict[str, Any]] = []
     async with httpx.AsyncClient(headers=headers, timeout=60.0) as client:
         async with streamable_http_client(url, http_client=client) as (read_stream, write_stream, _):
             async with ClientSession(read_stream, write_stream) as session:
                 await session.initialize()
-                for code, case_kind in cases:
+                target_cases = (
+                    await _discover_multi_bus_cases(session, fallback=cases)
+                    if discover
+                    else cases
+                )
+                for code, case_kind in target_cases:
                     reply = await session.call_tool(
                         "get_national_grid_case",
                         {
@@ -195,7 +232,13 @@ async def _fetch_cases(
     return fetched
 
 
-def _verify_in_grid_simulator(repo_root: Path, output_dir: Path, entries: list[dict[str, Any]]) -> None:
+def _verify_in_grid_simulator(
+    repo_root: Path,
+    output_dir: Path,
+    entries: list[dict[str, Any]],
+    *,
+    min_buses: int = DEFAULT_MIN_BUSES,
+) -> None:
     check_script = """
 import json, math, sys
 from pathlib import Path
@@ -205,11 +248,14 @@ from grid_simulator.operator_diagram import operator_geometry
 
 engine = Pandapower340Engine()
 root = Path(sys.argv[1])
+min_buses = int(sys.argv[2])
 manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
 for row in manifest["models"]:
     payload = (root / row["file"]).read_text(encoding="utf-8")
     net = engine.deserialize(payload)
     geom = operator_geometry(net)
+    if len(geom["buses"]) < min_buses:
+        raise RuntimeError(f"{row['model_id']} has only {len(geom['buses'])} buses (< min_buses={min_buses})")
     engine.run_ac(net)
     if not getattr(net, "converged", False):
         raise RuntimeError(f"{row['model_id']} AC powerflow did not converge")
@@ -226,6 +272,7 @@ for row in manifest["models"]:
             "-c",
             check_script,
             str(output_dir),
+            str(min_buses),
         ],
         check=True,
     )
@@ -251,10 +298,21 @@ def main() -> int:
         default=Path(os.environ.get("CAPSTONE_SGAI_MODEL_SOURCE_DIR") or (repo_root / ".grid-agent/runtime/sgai-models")),
         help="Destination directory for staged SGAI preset cases.",
     )
+    parser.add_argument(
+        "--min-buses",
+        type=int,
+        default=DEFAULT_MIN_BUSES,
+        help="Minimum bus count required for a preset case (default: 4, excluding 2-bus single-branch experiments).",
+    )
+    parser.add_argument(
+        "--no-discover",
+        action="store_true",
+        help="Stage only DEFAULT_CASES instead of discovering all multi-station equivalent series from the gateway.",
+    )
     args = parser.parse_args()
 
     url, headers = _load_connection(args.connection_file, args.gateway_url)
-    fetched = asyncio.run(_fetch_cases(url, headers, DEFAULT_CASES))
+    fetched = asyncio.run(_fetch_cases(url, headers, DEFAULT_CASES, discover=not args.no_discover))
 
     output_dir = args.output_dir.resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -293,7 +351,7 @@ def main() -> int:
         json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
     )
-    _verify_in_grid_simulator(repo_root, output_dir, manifest_models)
+    _verify_in_grid_simulator(repo_root, output_dir, manifest_models, min_buses=args.min_buses)
     print(f"Staged {len(manifest_models)} verified SGAI preset cases in {output_dir}")
     return 0
 
