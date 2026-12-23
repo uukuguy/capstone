@@ -1631,6 +1631,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 | dky3-users-1220 | f03f6990b | feature | 三区直接发送与执行进展 | 三端真实任务与接口读回通过 | 直接发送、独立停止和网关初始化。[上线核验](../reviews/2026-12-20-dky3-user.md) | shared-agent |
 | delivery-1221 | 6fd9564c1 | feature | 附件计算与答复交付 | 三区合成验证通过，原任务追问未通过 | 附件路径与授权工具、答复排版和恢复。[验证记录](../reviews/2026-12-21-attachment-delivery.md) | shared-agent |
 | chain-1222 | aab19b7de | main | 新版推理执行链 | #811 已合入，#812 修正测试类型 | 状态机按需唤醒模型，保留证据与可继续的结果。[验证记录](../reviews/2026-12-22-harness-verification.md) | shared-agent |
+| stable-delivery-1223 | e812f6d2f | feature | 三区稳定版文件交付 | 重启、版本、网关与历史回读通过 | 支持 GBK XML 预览，异常正文保留已保存文件入口。[记录](JOURNAL.md) | shared-agent |
 | admin-space-1222 | 5ec09ed5a | feature | 管理员访问个人空间 | 三区稳定版单项更新通过 | 保留管理员身份，按空间执行任务。[实测](../reviews/2026-12-22-dev-alignment.md) | shared-agent |
 | deployed-version-1222 | c29c0417e | feature | 开发环境统一版本 | 本机和三区开发已核对 | 新版推理执行链及九位 Git 版本。[实际记录](../reviews/2026-12-22-harness-verification.md) | shared-agent |
 | inline-bold-1221 | 8553dee82 | feature | 结构化答复加粗 | 八项测试、类型和实测回放通过 | 卡片和列表中识别成对加粗符号。[验证记录](../reviews/2026-12-21-attachment-delivery.md) | shared-agent |
@@ -2070,6 +2071,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 | dky3-users-1220 | 三区三端 | fix/work-wake-activation-limits-20261219 | 执行中直接发送；独立停止与紧凑上下文 | 三端开启自主执行。灰度与稳定版验证会话各 2 条步骤，两个接口读回通过。 |
 | delivery-1221 | 上一版来源 | fix/dky3-delivery-1221 | 读取附件原始数据；拦截未确认的答复协议 | 原附件本地首轮频谱复算一致，追问超时后仅交付计划。#807、#808 已合入 dev。 |
 | chain-1222 | 推理执行链 | dev | 控制指令和会话迁移；验证引用、拒绝恢复与结果发布 | #811 已合入。执行链回放通过，#812 修正测试类型。 |
+| stable-delivery-1223 | 三区稳定版文件交付 | hotfix/stable-xml-1223 | 支持 XML 预览；提供已保存文件回执 | 现场核对文件按钮和下载摘要。 |
 | admin-space-1222 | 三区稳定版单项更新 | feat/admin-workspace-stable-1222 | 管理员进入个人空间；发起和继续任务 | 登录隔离、重启与服务核验通过。 |
 | deployed-version-1222 | 三区开发环境来源 | integration/harness-dev-1222 | 按状态执行与复用引用；界面显示核实后的九位提交 | dky3-dev 浏览器显示 c29c0417e；local-dev 已更新至 18d074f45。 |
 | inline-bold-1221 | 结构化列表与卡片 | fix/dky3-inline-bold-1221 | 列表与表格显示加粗；保留代码和字面量 | 实测六个标题已加粗。计算和判级问题另记。 |
@@ -2980,6 +2982,9 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 | research/reasoning-execution-1221 | 已合入 dev | #811 将 `ce0fd7f2f` 合入 `aab19b7de`。[验证记录](../reviews/2026-12-22-harness-verification.md) | 隔离运行环境已停，保留原只读回放与恢复资料。 | shared-agent |
 | integration/harness-dev-1222 | 已归档 | 开发环境 c29c0417e，已通过 #816 回流，保留运行目录。 | [恢复记录](../reviews/2026-12-22-dev-alignment.md) | shared-agent |
 | fix/work-lifecycle-typing-1222 | 已合入 dev | #812 将 `62abedfc8` 合入 `03c175c88`。静态检查无错误。 | 内核测试与重放已验证。 | shared-agent |
+| hotfix/stable-xml-1223 | 已归档 | 三区稳定版 e812f6d2f，恢复标签 archive/20261223/stable-delivery-e812f6d2f。 | [验证](JOURNAL.md) | shared-agent |
+| fix/xml-resource-preview-1223 | 已合入 dev | #830 合入 802f1cc7c。 | [回流](https://github.com/uukuguy/capstone/pull/830) | shared-agent |
+| docs/stable-delivery-1223 | dev 状态同步 | 核对部署来源和图后合入 dev。 | [记录](JOURNAL.md) | shared-agent |
 | feat/admin-workspace-stable-1222 | 已归档 | 稳定版 5ec09ed5a，单项部署完成，通用实现见 #814。 | [恢复记录](../reviews/2026-12-22-dev-alignment.md) | shared-agent |
 | fix/deployed-revision-1222 | 已归档 | 版本显示已通过 #813 回流。 | [恢复记录](../reviews/2026-12-22-dev-alignment.md) | shared-agent |
 | fix/dky3-autonomous-work-1220 | 部署检查 | 内网配置与防回归检查 `43950ba27`。 | 已通过 #802 合入 dev 并关闭。 | shared-agent |
@@ -3291,7 +3296,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 | intranet-dev | 全角色源码 `4a638740` | API/worker同镜像1505ca2277ec；native0b6cf818b596；默认模型/网关与数据保留 | App http://192.168.72.63:5173/；健康、真实短任务和文件下载哈希通过；浏览器未验收。[验证](../reports/2026-11-09-intranet-development-update.md) |
 | dky3-dev | 全角色 `c29c0417e` | 浏览器显示 c29c0417e。重启、网关、历史和独立审计通过。 | 开发入口 http://192.168.72.66:5176/ [验证](../reviews/2026-12-22-harness-verification.md) |
 | dky3-canary | 全角色 `8553dee82` | 保留原已验证镜像，App `b77744e69cba`。 | 灰度入口 http://192.168.72.66:5175/ [验证](../reviews/2026-12-21-attachment-delivery.md) |
-| dky3-stable | 全角色 `5ec09ed5a` | 仅增加管理员进入个人空间，App `c2278e7472ab`。 | 稳定入口 http://192.168.72.66:5173/ [验证](../reviews/2026-12-22-dev-alignment.md) |
+| dky3-stable | 全角色 `e812f6d2f` | 文件预览、答复恢复和登录页版本标识。 | 稳定入口 http://192.168.72.66:5173/ [验证](JOURNAL.md) |
 | local-demo | 后端 `c6cff120`，App `7ea3f08b` | API 与三 Worker 同镜像 `b4e08f3cff7c`；App 已更新，后端仍用数据探索收口版本 | App http://127.0.0.1:15173/；代理就绪，原数据卷保留。cloud-demo 基线为 faa6af9。 |
 | cloud-dev | `24d9a32`，开发试用候选；已推送标签cloud-dev-20261013-1045-24d9a32 | 用户授权的基本功能检查通过：四角色SUCCESS、API就绪、前端来源与真实中文对话；非正式发布或科学解释验收 | App https://capstone-app-production-83ef.up.railway.app/；[部署记录](../reviews/2026-10-13-cloud-dev-autonomous-trial.md)；demo不变 |
 | cloud-demo | App/API/两worker `faa6af9` | 四角色SUCCESS；三后端身份与dev本地529文件验收一致，安装工件与受检候选一致；三用例九轮、报告证据回放通过；local-demo已同源验收；正式标签demo-20261014-2028-faa6af9已推送 | App https://capstone-app-production-975e.up.railway.app/；上一正式标签demo-20261014-0744-bd2a200；双平台完整发布38554987581通过；cloud-dev不动 |

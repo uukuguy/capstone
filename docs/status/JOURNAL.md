@@ -3071,3 +3071,6 @@ check passed. No CI, integration or remote deployment performed.
 - 23:54 PR #822 合入 dev（cab18ca81），GatewayConnectionRegistry 周期检查检测版本/契约漂移自动重载并通知前端；local-dev 重建通过（镜像 064156e4c845），Vite 运行于锁定工作树并核验 local-dev · cab18ca81 [cab18ca81]
 - 23:57 PR #823 合入 dev（4f8f3e8da），未重建 local-dev 实证主仓库 HEAD 前移后浏览器仍显示 Verified local-dev · cab18ca81，零版本漂移 [4f8f3e8da]
 - 2026-12-23 00:02 PR #824 合入 dev（14e419aed），修复 progressive 网关零误触发自动对齐并保留 server_info；local-dev 重建通过（镜像 6ffbac0912c5），实机核验 Verified local-dev · 14e419aed 且 18001 网关 contract.checked_at 无重复抖动 [14e419aed]
+
+- 2026-12-23 dky3-stable 从 5ec09ed5a 修复 GBK XML 预览。398f13bc5 因登录版本检查回退。补齐版本标识后，本机隔离重建与稳定版 e812f6d2f 部署通过。重启前后目录一致，探针 attempt_0d08e0ba4cb25b58 三次网关调用、历史和审计通过。稳定版 Python 29 项用时 1.39 秒，界面 28 项用时 1.04 秒。dev Python 31 项用时 1.57 秒，两版各通过 Node 5 项。经进程代理合入 #830（802f1cc7c）。
+  反例为两份主要文件已保存但答复封装无效。Agent 仅对本轮持久化的主要输出生成保存回执，保留受限状态和诊断，不推断业务正确性。输入引用不产生输出卡片。现场展开过程文件，确认两个按钮，下载内容摘要与原件一致。未标注用途的输出仍默认折叠。
