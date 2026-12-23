@@ -8,18 +8,19 @@ export type GatewayColorToken = {
 }
 
 const KNOWN_GATEWAY_COLORS: Record<string, GatewayColorToken> = {
-  'local-integration': { dot: '#0f766e', bg: '#e6f4f1', border: '#b2ddd4', text: '#0f5e58' },
-  'dky3-trial': { dot: '#2563eb', bg: '#eaf1ff', border: '#bfd5fe', text: '#1d4ed8' },
-  'remote-integration': { dot: '#d97706', bg: '#fef3e2', border: '#f7d6a1', text: '#a15407' },
+  // High perceptual separation at 7px on both dark rail and light panels:
+  // Emerald green vs vivid orange vs violet.
+  'local-integration': { dot: '#10b981', bg: '#e6f7f1', border: '#9fe2ca', text: '#047857' },
+  'dky3-trial': { dot: '#f97316', bg: '#fff1e6', border: '#fdba8c', text: '#c2410c' },
+  'remote-integration': { dot: '#a855f7', bg: '#f4ebff', border: '#d8b4fe', text: '#7e22ce' },
 }
 
 const FALLBACK_PALETTE: readonly GatewayColorToken[] = [
-  { dot: '#7c3aed', bg: '#f1ebfe', border: '#d6c4fb', text: '#5b21b6' },
-  { dot: '#db2777', bg: '#fce8f3', border: '#f7bddc', text: '#9d174d' },
-  { dot: '#0284c7', bg: '#e6f4fc', border: '#b3ddf5', text: '#075985' },
-  { dot: '#c2410c', bg: '#fdeee7', border: '#f6c7b2', text: '#9a3412' },
-  { dot: '#4f46e5', bg: '#ecebfe', border: '#c7c4fb', text: '#3730a3' },
-  { dot: '#059669', bg: '#e6f6ef', border: '#b0e3cd', text: '#065f46' },
+  { dot: '#3b82f6', bg: '#eaf2ff', border: '#b3d1fe', text: '#1d4ed8' },
+  { dot: '#ec4899', bg: '#fce8f3', border: '#f7b8da', text: '#be185d' },
+  { dot: '#eab308', bg: '#fef9e3', border: '#f9e18b', text: '#a16207' },
+  { dot: '#06b6d4', bg: '#e6f9fc', border: '#9ee8f5', text: '#0e7490' },
+  { dot: '#ef4444', bg: '#feeceb', border: '#fbb6b2', text: '#b91c1c' },
 ]
 
 function stableHash(key: string): number {
