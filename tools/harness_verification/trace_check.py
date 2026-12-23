@@ -10,7 +10,7 @@ from contextlib import closing
 from collections import Counter
 import hashlib
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import shutil
 import sqlite3
@@ -999,6 +999,185 @@ def validate(rows, jar, *, closed=True, managed=True):
         if (run.returncode or "No error has been found" not in run.stdout or not count
                 or int(count[1].replace(",", "")) != len(rows)):
             raise RuntimeError(f"TLC did not visit all {len(rows)} positions. {run.stdout[-1700:]}")
+
+
+PRODUCT_SCRATCH_SUFFIXES = frozenset({
+    ".py", ".sh", ".bash", ".zsh", ".js", ".mjs", ".ts", ".sql", ".log", ".tmp",
+})
+PRODUCT_SCRATCH_PREFIXES = ("_", "tmp_", "temp_")
+PRODUCT_SCRATCH_ROOTS = frozenset({"tmp", "scratch", "scripts"})
+PRODUCT_TABLE_SUFFIXES = frozenset({".csv", ".xlsx"})
+PRODUCT_ADMITTED_ROLES = frozenset({"primary", "support", "reproduction"})
+
+
+def _is_scratch_product_name(file_name: str) -> bool:
+    if not isinstance(file_name, str) or not file_name:
+        return False
+    posix = PurePosixPath(file_name.replace("\\", "/"))
+    parts = [part.lower() for part in posix.parts if part not in ("", ".")]
+    if any(part in PRODUCT_SCRATCH_ROOTS for part in parts[:-1]):
+        return True
+    name = posix.name
+    lower_name = name.lower()
+    if any(lower_name.startswith(prefix) for prefix in PRODUCT_SCRATCH_PREFIXES):
+        return True
+    return posix.suffix.lower() in PRODUCT_SCRATCH_SUFFIXES
+
+
+def _has_verified_prior_reuse(payload: dict) -> bool:
+    single = payload.get("reuse_verified_product")
+    if isinstance(single, dict):
+        if single.get("verified", True) is not False and bool(
+            single.get("product_id") or single.get("artifact_id") or single.get("ref")
+        ):
+            return True
+    refs = payload.get("verified_prior_reuse_refs")
+    if isinstance(refs, list):
+        for ref in refs:
+            if isinstance(ref, dict) and ref.get("verified", True) is not False and bool(
+                ref.get("product_id") or ref.get("artifact_id") or ref.get("ref")
+            ):
+                return True
+    return False
+
+
+def check_product_delivery_events(
+    events: list[dict],
+    *,
+    requires_table_attempts: set[str] | None = None,
+) -> list[dict]:
+    """Independently check public product-delivery events against PD1-PD6."""
+    violations: list[dict] = []
+    seen_terminal_seals: set[tuple[str, str, str, str]] = set()
+    terminal_primaries_by_attempt: dict[str, set[tuple[str, str]]] = {}
+    verified_primary_tables_by_attempt: set[str] = set()
+    current_by_logical_key: dict[str, set[str]] = {}
+    required_attempts = set(requires_table_attempts or ())
+
+    for idx, event in enumerate(events, 1):
+        if not isinstance(event, dict):
+            continue
+        seq = event.get("event_seq")
+        event_seq = seq if type(seq) is int else idx
+        event_type = event.get("event_type")
+        visibility = event.get("visibility", "public")
+        payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+
+        if event_type == "native_artifact_published":
+            if visibility != "public":
+                continue
+            artifact = payload.get("artifact") if isinstance(payload.get("artifact"), dict) else {}
+            attempt_id = str(event.get("attempt_id") or artifact.get("attempt_id") or "")
+            artifact_id = str(artifact.get("artifact_id") or "")
+            digest = str(artifact.get("sha256") or "")
+            file_name = str(artifact.get("file_name") or artifact.get("path") or "")
+            source_status = str(artifact.get("source_status") or "")
+            role = artifact.get("presentation_role")
+            size_bytes = artifact.get("size_bytes")
+
+            # PD1: WhitelistOnly — no scratch files (unless explicitly declared reproduction) and no invalid roles
+            is_scratch = _is_scratch_product_name(file_name)
+            if (is_scratch and role != "reproduction") or (
+                role is not None and role not in PRODUCT_ADMITTED_ROLES
+            ):
+                violations.append({
+                    "rule": "PD1",
+                    "event_seq": event_seq,
+                    "detail": f"scratch or unadmitted artifact published: {file_name or artifact_id} (role={role!r})",
+                })
+
+            # PD3: NoPrematurePrimary — running captures may never hold primary role
+            if source_status == "running" and role == "primary":
+                violations.append({
+                    "rule": "PD3",
+                    "event_seq": event_seq,
+                    "detail": f"running artifact {artifact_id or file_name} claimed primary role",
+                })
+
+            if source_status == "completed":
+                # PD4: IdempotentTerminalSeal — at most one terminal seal per (attempt, artifact, sha256, status)
+                seal_key = (attempt_id, artifact_id, digest, source_status)
+                if seal_key in seen_terminal_seals:
+                    violations.append({
+                        "rule": "PD4",
+                        "event_seq": event_seq,
+                        "detail": (
+                            f"duplicate terminal seal for attempt={attempt_id} "
+                            f"artifact={artifact_id} sha256={digest}"
+                        ),
+                    })
+                    continue
+                seen_terminal_seals.add(seal_key)
+
+                # PD2: UniquePrimaryPerAttempt — at most one distinct terminal primary per attempt
+                if role == "primary":
+                    primaries = terminal_primaries_by_attempt.setdefault(attempt_id, set())
+                    primaries.add((artifact_id, digest))
+                    if len(primaries) > 1:
+                        violations.append({
+                            "rule": "PD2",
+                            "event_seq": event_seq,
+                            "detail": (
+                                f"attempt {attempt_id} published multiple terminal primary "
+                                f"artifacts (count={len(primaries)})"
+                            ),
+                        })
+                    suffix = PurePosixPath(file_name.replace("\\", "/")).suffix.lower()
+                    non_empty = size_bytes is None or (type(size_bytes) is int and size_bytes > 0)
+                    if not is_scratch and suffix in PRODUCT_TABLE_SUFFIXES and bool(digest) and non_empty:
+                        verified_primary_tables_by_attempt.add(attempt_id)
+
+                # PD5: SingleCurrentVersion — at most one is_current=True per logical_key
+                lineage = artifact.get("lineage")
+                if not isinstance(lineage, dict):
+                    lineage = payload.get("lineage") if isinstance(payload.get("lineage"), dict) else None
+                is_current = lineage.get("is_current") if isinstance(lineage, dict) else artifact.get("is_current")
+                if is_current is True:
+                    logical_key = (
+                        lineage.get("logical_key")
+                        if isinstance(lineage, dict) and isinstance(lineage.get("logical_key"), str) and lineage.get("logical_key")
+                        else f"{artifact.get('work_id') or 'work'}:{role or 'none'}:{file_name}"
+                    )
+                    version_id = f"{attempt_id}:{artifact_id}:{digest}"
+                    currents = current_by_logical_key.setdefault(logical_key, set())
+                    currents.add(version_id)
+                    if len(currents) > 1:
+                        violations.append({
+                            "rule": "PD5",
+                            "event_seq": event_seq,
+                            "detail": (
+                                f"logical_key {logical_key} has multiple current versions "
+                                f"(count={len(currents)})"
+                            ),
+                        })
+
+        elif event_type == "attempt_completed":
+            attempt_id = str(event.get("attempt_id") or payload.get("attempt_id") or "")
+            delivery_status = (
+                payload.get("delivery_status")
+                or payload.get("outcome")
+                or (payload.get("admission") or {}).get("mode")
+            )
+            is_completed = delivery_status != "limited"
+            requires_table = (
+                attempt_id in required_attempts
+                or bool(payload.get("requires_table_delivery"))
+                or bool(payload.get("claims_file_delivery"))
+            )
+            if is_completed and requires_table:
+                has_table = attempt_id in verified_primary_tables_by_attempt
+                has_reuse = _has_verified_prior_reuse(payload)
+                if not has_table and not has_reuse:
+                    violations.append({
+                        "rule": "PD6",
+                        "event_seq": event_seq,
+                        "detail": (
+                            f"attempt {attempt_id} completed without verified primary table "
+                            "or verified prior reuse reference"
+                        ),
+                    })
+
+    return violations
 
 
 def private_input(path, limit):
