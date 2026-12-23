@@ -420,3 +420,76 @@ it('opens inspector drawer and returns focus to toggle button on Escape',async()
  expect(screen.queryByRole('complementary',{name:'制品检视与治理'})).toBeNull()
  expect(document.activeElement).toBe(toggle)
 })
+
+it('renders current primary lineage badge first and tucks historical versions into a collapsible section',async()=>{
+ const v1:ProductEntry={
+  ...entry,
+  ref:{...ref,origin:'native_file',product_id:'rank_v1',event_seq:10,digest:'1'.repeat(64)},
+  title:'station_ranking_v1.csv',
+  media_type:'text/csv',
+  byte_size:2048,
+  source_status:'completed',
+  created_at:'2026-12-23T10:00:00Z',
+  source:{file_name:'station_ranking_v1.csv',artifact_id:'art_rank_v1',presentation_role:'primary'},
+  lineage:{logical_key:'work_current:primary:table',version_ordinal:1,supersedes_product_id:null,is_current:false},
+ }
+ const v2:ProductEntry={
+  ...entry,
+  ref:{...ref,origin:'native_file',product_id:'rank_v2',attempt_id:'attempt_two',event_seq:20,digest:'2'.repeat(64)},
+  title:'station_ranking_v2.csv',
+  media_type:'text/csv',
+  byte_size:2560,
+  source_status:'completed',
+  created_at:'2026-12-23T10:05:00Z',
+  source:{file_name:'station_ranking_v2.csv',artifact_id:'art_rank_v2',presentation_role:'primary'},
+  lineage:{logical_key:'work_current:primary:table',version_ordinal:2,supersedes_product_id:'rank_v1',is_current:true},
+ }
+ const client={
+  productIndex:vi.fn().mockResolvedValue({products:[v1,v2],hasMore:false,nextCursor:null}),
+  resolveProduct:vi.fn(async r=>({entry:r.product_id==='rank_v1'?v1:v2,bytes:new TextEncoder().encode('rank,station\n1,S1\n'),projection:null,record:null})),
+ }
+ render(<ThreadProductsWorkspace client={client} threadId="thr_one" workId="work_current" revision={1}/>)
+ await screen.findByRole('heading',{name:'station_ranking_v2.csv'})
+ const primarySection=screen.getByRole('region',{name:'主要制品'})
+ expect(primarySection.textContent).toContain('station_ranking_v2.csv')
+ expect(primarySection.textContent).toContain('v2 · 当前')
+ expect(primarySection.textContent).not.toContain('v1 · 历史')
+ expect(screen.queryByText('v1 · 历史')).toBeNull()
+ const historyToggle=screen.getByText('历史版本 (1)')
+ fireEvent.click(historyToggle)
+ expect(await screen.findByText('v1 · 历史')).toBeTruthy()
+ expect(screen.getByRole('button',{name:'查看：station_ranking_v1.csv'})).toBeTruthy()
+})
+
+it('collapses superseded running entries sharing attempt_id and artifact_id with a completed entry',async()=>{
+ const runningEntry:ProductEntry={
+  ...entry,
+  ref:{...ref,origin:'native_file',product_id:'run_prod',event_seq:11,digest:'3'.repeat(64)},
+  title:'ranking.csv',
+  media_type:'text/csv',
+  byte_size:1024,
+  source_status:'running',
+  created_at:'2026-12-23T10:00:00Z',
+  source:{file_name:'ranking.csv',artifact_id:'art_shared_1'},
+ }
+ const completedEntry:ProductEntry={
+  ...entry,
+  ref:{...ref,origin:'native_file',product_id:'done_prod',event_seq:12,digest:'4'.repeat(64)},
+  title:'ranking.csv',
+  media_type:'text/csv',
+  byte_size:2048,
+  source_status:'completed',
+  created_at:'2026-12-23T10:01:00Z',
+  source:{file_name:'ranking.csv',artifact_id:'art_shared_1',presentation_role:'primary'},
+  lineage:{logical_key:'work_current:primary:table',version_ordinal:1,supersedes_product_id:null,is_current:true},
+ }
+ const client={
+  productIndex:vi.fn().mockResolvedValue({products:[completedEntry,runningEntry],hasMore:false,nextCursor:null}),
+  resolveProduct:vi.fn().mockResolvedValue({entry:completedEntry,bytes:new TextEncoder().encode('rank,station\n1,S1\n'),projection:null,record:null}),
+ }
+ render(<ThreadProductsWorkspace client={client} threadId="thr_one" workId="work_current" revision={1}/>)
+ await screen.findByRole('heading',{name:'ranking.csv'})
+ expect(screen.getAllByRole('button',{name:'查看：ranking.csv'})).toHaveLength(1)
+ expect(screen.getByText('v1 · 当前')).toBeTruthy()
+ expect(screen.queryByText('可用版本')).toBeNull()
+})
