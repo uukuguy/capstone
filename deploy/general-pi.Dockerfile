@@ -149,6 +149,7 @@ COPY packages/capstone-agent/src/capstone_agent/__init__.py \
      packages/capstone-agent/src/capstone_agent/resource_range_contract.py \
      packages/capstone-agent/src/capstone_agent/native_document_types.py \
      packages/capstone-agent/src/capstone_agent/native_product_roles.py \
+     packages/capstone-agent/src/capstone_agent/product_delivery_policy.py \
      packages/capstone-agent/src/capstone_agent/native_research_bridge.py \
      packages/capstone-agent/src/capstone_agent/native_graph_context.py \
      packages/capstone-agent/src/capstone_agent/native_graph_events.py \

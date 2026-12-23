@@ -43,6 +43,17 @@ GRID_CASE_FAULTS = {
 }
 
 
+PRODUCT_DELIVERY_FAULTS = {
+    "scratch_leak": "PD1_WhitelistOnly",
+    "multi_primary": "PD2_UniquePrimaryPerAttempt",
+    "premature_primary": "PD3_NoPrematurePrimary",
+    "duplicate_seal": "PD4_IdempotentTerminalSeal",
+    "dual_current": "PD5_SingleCurrentVersion",
+    "missing_table_complete": "PD6_RequiredTableGate",
+    "unverified_reuse_complete": "PD6_RequiredTableGate",
+}
+
+
 def check(jar, directory, fault, expected, *, model="Harness"):
     config = (HERE / f"{model}.cfg").read_text().replace('"none"', json.dumps(fault))
     (directory / f"{model}.cfg").write_text(config)
@@ -87,6 +98,8 @@ def main():
     compare_delivery(suite(jar, "Delivery", DELIVERY_FAULTS))
     from grid_case_replay import compare_grid_case
     compare_grid_case(suite(jar, "GridCase", GRID_CASE_FAULTS))
+    from product_delivery_replay import compare_product_delivery
+    compare_product_delivery(suite(jar, "ProductDelivery", PRODUCT_DELIVERY_FAULTS))
     from trace_replay import compare_observations
     compare_observations(jar)
 

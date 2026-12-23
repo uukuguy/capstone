@@ -5,8 +5,14 @@ from pathlib import Path, PurePosixPath
 import stat
 from hashlib import sha256
 
+from .product_delivery_policy import admit_publish_role, select_unique_primary_index
+
 ROLES = ('primary', 'support', 'reproduction')
 _PATH_POLICY = json.loads((Path(__file__).parent / 'resources/product-path-policy.json').read_text())
+_SCRATCH_SUFFIXES = frozenset(str(item).lower() for item in _PATH_POLICY.get('scratch_suffixes', ()))
+_SCRATCH_NAME_PREFIXES = tuple(str(item).lower() for item in _PATH_POLICY.get('scratch_name_prefixes', ()))
+_SCRATCH_ROOTS = frozenset(str(item).lower() for item in _PATH_POLICY.get('scratch_roots', ()))
+_UNDECLARED_INTERMEDIATE_TABLE_SUFFIXES = frozenset({'.csv', '.tsv', '.xlsx'})
 
 
 class PresentationDeliveries:
@@ -68,6 +74,122 @@ def publishable_product_path(path):
             or part in _PATH_POLICY['excluded_parts'] for part in parts)
         or PurePosixPath(path).suffix.lower() in _PATH_POLICY['excluded_suffixes']
         or parts[0] in _PATH_POLICY['excluded_roots'])
+
+
+def is_scratch_product_path(path: str | PurePosixPath) -> bool:
+    """Classify working scripts and temporary scratch paths mechanically."""
+    raw = path.as_posix() if hasattr(path, 'as_posix') else str(path)
+    posix = PurePosixPath(raw.replace('\\', '/'))
+    parts = [part.lower() for part in posix.parts if part not in ('', '.', '/')]
+    if not parts:
+        return False
+    if any(part in _SCRATCH_ROOTS for part in parts[:-1]):
+        return True
+    lower_name = posix.name.lower()
+    if any(lower_name.startswith(prefix) for prefix in _SCRATCH_NAME_PREFIXES):
+        return True
+    return posix.suffix.lower() in _SCRATCH_SUFFIXES
+
+
+def _normalize_product_path(raw_path: object) -> str | None:
+    """Validate and normalize a relative POSIX product path."""
+    if hasattr(raw_path, 'as_posix'):
+        raw = raw_path.as_posix()
+    elif isinstance(raw_path, str):
+        raw = raw_path
+    else:
+        return None
+    if not raw or raw.endswith('/') or '\\' in raw or any(ord(c) < 32 for c in raw):
+        return None
+    posix = PurePosixPath(raw)
+    if posix.is_absolute() or not posix.parts or '..' in posix.parts:
+        return None
+    return posix.as_posix()
+
+
+def resolve_workspace_product_roles(
+    files: list[dict],
+    declared_roles: dict[str, str],
+    *,
+    source_status: str,
+    requires_table_delivery: bool = False,
+    manifest_present: bool = False,
+) -> dict[str, str | None]:
+    """Resolve publishable workspace paths and roles via the verified Lean policy."""
+    valid_declared: dict[str, str] = {}
+    for raw_key, role in declared_roles.items():
+        if role not in ROLES:
+            continue
+        norm_key = _normalize_product_path(raw_key)
+        if norm_key is None or not publishable_product_path(norm_key):
+            continue
+        valid_declared[norm_key] = role
+    declared_order = {path: index for index, path in enumerate(valid_declared)}
+    has_declared = bool(valid_declared)
+    entries: list[tuple[str, bool, bool, str, dict]] = []
+    seen: set[str] = set()
+    for item in files:
+        if not isinstance(item, dict):
+            continue
+        path = _normalize_product_path(item.get('path'))
+        if path is None or path in seen or not publishable_product_path(path):
+            continue
+        seen.add(path)
+        raw_role = valid_declared.get(path)
+        is_declared = raw_role in ROLES
+        is_scratch = is_scratch_product_path(path) or (
+            not is_declared
+            and has_declared
+            and PurePosixPath(path).suffix.lower() in _UNDECLARED_INTERMEDIATE_TABLE_SUFFIXES
+        )
+        if is_declared:
+            requested_role = raw_role
+        elif not has_declared and not manifest_present and not is_scratch:
+            requested_role = 'primary'
+        else:
+            requested_role = 'none'
+        entries.append((path, is_declared, is_scratch, requested_role, item))
+
+    primary_candidates: list[dict] = []
+    for index, (path, is_declared, is_scratch, requested_role, item) in enumerate(entries):
+        if admit_publish_role(is_declared, is_scratch, source_status, requested_role, False) == 'primary':
+            raw_size = item.get('size_bytes')
+            size_bytes = raw_size if isinstance(raw_size, int) and not isinstance(raw_size, bool) else 0
+            if not has_declared and not manifest_present:
+                declared_index = 0
+            else:
+                raw_declared_idx = item.get('declared_index')
+                declared_index = (
+                    raw_declared_idx
+                    if isinstance(raw_declared_idx, int) and not isinstance(raw_declared_idx, bool)
+                    else declared_order.get(path, index)
+                )
+            primary_candidates.append({
+                'path': path,
+                'size_bytes': size_bytes,
+                'declared_index': declared_index,
+            })
+
+    winner_index = select_unique_primary_index(
+        primary_candidates,
+        requires_table_delivery=requires_table_delivery,
+    )
+    winner_path = primary_candidates[winner_index]['path'] if winner_index is not None else None
+
+    resolved: dict[str, str | None] = {}
+    for path, is_declared, is_scratch, requested_role, _ in entries:
+        has_primary_already = winner_path is not None and path != winner_path
+        admitted = admit_publish_role(
+            is_declared,
+            is_scratch,
+            source_status,
+            requested_role,
+            has_primary_already,
+        )
+        if admitted == 'reject':
+            continue
+        resolved[path] = None if admitted == 'none' else admitted
+    return resolved
 
 
 def read_product_roles(workspace):

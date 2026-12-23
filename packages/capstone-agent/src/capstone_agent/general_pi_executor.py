@@ -170,40 +170,78 @@ def file_stamp(info):
 
 
 def collect_artifacts(workspace: Path, task_id: str, parent_attempt_id: str, *, presentation=None,
-                      unchanged=None, fingerprints=None, check=lambda:None) -> list[dict]:
+                      unchanged=None, fingerprints=None, check=lambda:None,
+                      requires_table_delivery: bool = False) -> list[dict]:
     """Snapshot finite regular task files. Private runtime input is excluded."""
     artifacts = []
-    from .native_product_roles import read_product_roles, ROLES, publishable_product_path, file_artifact_id
-    roles = read_product_roles(workspace)
+    from .native_product_roles import (
+        ROLES,
+        file_artifact_id,
+        publishable_product_path,
+        read_product_roles,
+        resolve_workspace_product_roles,
+    )
+    manifest_path = workspace / '.capstone-products.json'
+    manifest_present = (presentation is not None) or manifest_path.exists() or manifest_path.is_symlink()
+    declared_roles = read_product_roles(workspace)
     selected = {}
     if presentation is not None:
         selected = {item['path']: item for item in presentation['products']}
-        roles = {path: ('primary' if item['presentation_role'] == 'primary'
-                        else 'reproduction' if item['presentation_role'] == 'reproduction'
-                        else 'reproduction' if roles.get(path) == 'reproduction' else 'support')
-                 for path, item in selected.items()}
-    def order(path):
-        check()
-        role = roles.get(path.relative_to(workspace).as_posix())
-        return (ROLES.index(role) if role in ROLES else len(ROLES), str(path))
-    for path in sorted(workspace.rglob('*'), key=order):
+        declared_roles = {
+            path: (
+                'primary' if item['presentation_role'] == 'primary'
+                else 'reproduction' if item['presentation_role'] == 'reproduction'
+                else 'reproduction' if declared_roles.get(path) == 'reproduction' else 'support'
+            )
+            for path, item in selected.items()
+        }
+    source_status = 'running' if unchanged is not None else 'completed'
+    workspace_resolved = workspace.resolve()
+    candidates = []
+    for path in workspace.rglob('*'):
         check()
         relative = path.relative_to(workspace)
         if (not publishable_product_path(relative)
                 or any(part.is_symlink() for part in [path, *path.parents] if part != workspace.parent)
-                or not path.resolve().is_relative_to(workspace.resolve())):
+                or not path.resolve().is_relative_to(workspace_resolved)):
             continue
-        # Live captures preserve explicitly published tables. Unregistered
-        # CSV/TSV files can be append targets until the final collection.
-        if unchanged is not None and relative.suffix.lower() in {'.csv', '.tsv'}:
-            name = relative.as_posix()
-            if name not in roles or name in unchanged:
-                continue
         mode = path.lstat()
         if not stat.S_ISREG(mode.st_mode):
             continue
-        signature = (file_stamp(mode), roles.get(str(relative)))
-        if presentation is None and unchanged is not None and unchanged.get(str(relative)) == signature:
+        candidates.append({
+            'path': relative.as_posix(),
+            'relative': relative,
+            'mode': mode,
+            'size_bytes': mode.st_size,
+        })
+
+    resolved_roles = resolve_workspace_product_roles(
+        candidates,
+        declared_roles,
+        source_status=source_status,
+        requires_table_delivery=requires_table_delivery,
+        manifest_present=manifest_present,
+    )
+
+    def order(entry):
+        check()
+        role = resolved_roles.get(entry['path'])
+        return (ROLES.index(role) if role in ROLES else len(ROLES), entry['path'])
+
+    kept = [entry for entry in candidates if entry['path'] in resolved_roles]
+    for entry in sorted(kept, key=order):
+        check()
+        relative = entry['relative']
+        rel_posix = entry['path']
+        mode = entry['mode']
+        resolved_role = resolved_roles[rel_posix]
+        # Live captures preserve explicitly published tables. Unregistered
+        # CSV/TSV files can be append targets until the final collection.
+        if unchanged is not None and relative.suffix.lower() in {'.csv', '.tsv'}:
+            if rel_posix not in declared_roles or rel_posix in unchanged:
+                continue
+        signature = (file_stamp(mode), resolved_role)
+        if presentation is None and unchanged is not None and unchanged.get(rel_posix) == signature:
             continue
         require_capacity('artifact_file_bytes', mode.st_size, 'collect_products')
         with open_workspace_file(workspace, relative) as source:
@@ -222,18 +260,21 @@ def collect_artifacts(workspace: Path, task_id: str, parent_attempt_id: str, *, 
                 raise OSError('General Pi work product changed during capture')
             digest = actual.hexdigest()
         if fingerprints is not None:
-            fingerprints[str(relative)] = (file_stamp(mode), roles.get(str(relative)))
+            fingerprints[rel_posix] = (file_stamp(mode), resolved_role)
         metadata = {}
         if presentation is not None:
-            declared = selected.get(str(relative))
+            declared = selected.get(rel_posix)
             if declared and declared['sha256'] == digest and declared['size_bytes'] == mode.st_size:
-                metadata = {'presentation_role': roles[str(relative)], 'delivery_status': presentation['delivery_status'],
-                            'delivery_limitations': presentation['delivery_limitations']}
-        elif str(relative) in roles:
-            metadata = {'presentation_role': roles[str(relative)]}
-        artifacts.append({'artifact_id': file_artifact_id(str(relative), digest), 'task_id': task_id,
+                metadata = {
+                    **({'presentation_role': resolved_role} if resolved_role is not None else {}),
+                    'delivery_status': presentation['delivery_status'],
+                    'delivery_limitations': presentation['delivery_limitations'],
+                }
+        elif resolved_role is not None:
+            metadata = {'presentation_role': resolved_role}
+        artifacts.append({'artifact_id': file_artifact_id(rel_posix, digest), 'task_id': task_id,
             'parent_attempt_id': parent_attempt_id, 'kind': 'workspace_file',
-            'metadata': {'path': str(relative), 'sha256': digest, 'size_bytes': mode.st_size,
+            'metadata': {'path': rel_posix, 'sha256': digest, 'size_bytes': mode.st_size,
                 **metadata}})
         require_capacity('artifact_count', len(artifacts), 'collect_products')
     return artifacts

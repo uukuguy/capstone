@@ -6,6 +6,7 @@ from dataclasses import replace
 from hashlib import sha256
 import json
 import re
+import threading
 import time
 from typing import Any, cast
 from .application_capacity import CapacityExceeded, limits, observe_capacity
@@ -24,6 +25,31 @@ from .thread_network import normalize_thread_network_projection
 BUSINESS_OPERATIONS = frozenset({'business_read', 'business_execute'})
 SHORTENED_NOTICE = '\n\n[Reply shortened. Complete task results are retained in the saved records.]'
 _INLINE_SHA_REF = re.compile(r'\b(?:result|evidence):sha256:[0-9a-f]{64}\b')
+_WRITE_OR_COMPUTE_TOOL_NAMES = frozenset({
+    'bash',
+    'shell',
+    'sh',
+    'exec',
+    'run_command',
+    'python',
+    'write',
+    'edit',
+    'write_file',
+    'edit_file',
+    'create_file',
+    'apply_patch',
+    'notebook',
+    'notebook_edit',
+})
+_READ_INSPECTION_TOOL_NAMES = frozenset({
+    'read',
+    'read_file',
+    'view_file',
+    'agent_resource_open',
+    'agent_resource_read',
+    'agent_resource_inspect',
+    'agent_show_saved_result',
+})
 
 
 def child_failure_code(error: BaseException) -> str:
@@ -98,6 +124,11 @@ class DelegatedRuntime:
         self._active: HarnessRuntime | None = None
         self._active_task: str | None = None
         self._artifact_store = None
+        self._published_artifact_keys: set[tuple[Any, ...]] = set()
+        self._published_artifact_lock = threading.Lock()
+        self._published_terminal_artifacts: list[dict[str, Any]] = []
+        self._verified_table_ids: set[str] = set()
+        self.product_delivery_gate: dict[str, Any] | None = None
         self._general_results: dict[str, PiTaskResult] = {}
         self._artifact_delivery_incomplete = False
         self._business_admissions: list[AdmittedAttemptAnswer] = []
@@ -291,6 +322,7 @@ class DelegatedRuntime:
             domain_tools=granted_tools,
             structural_context=structural,
             answer_format='formal-and-core/1' if core_reply else None,
+            requires_table_delivery=self._request_requires_table_delivery(goal, instruction),
             **task_fields)
         recoverable = (self._plan.source == 'native_conversation' and goal['goal_id'] == 'conversation'
                        and not getattr(self, '_goal_response_enabled', False))
@@ -326,11 +358,14 @@ class DelegatedRuntime:
         transfers = self._incremental_artifact_transfers(on_event, control)
         opening_text = ''
         pending_tools: dict[str, str] = {}
+        write_tools_used = False
+        read_tools_started: set[str] = set()
+        read_tools_failed: set[str] = set()
         collected_step_snapshots: list[dict] = []
         started_at_ms = int(time.time() * 1000)
 
         def native(event):
-            nonlocal opening_text
+            nonlocal opening_text, write_tools_used
             control.checkpoint()
             kind = event.get('type', event.get('event', 'unknown'))
             if kind in ('reader_update', 'reader_update_omitted'):
@@ -418,10 +453,22 @@ class DelegatedRuntime:
             tool_name = event.get('tool_name', event.get('toolName'))
             tool_call_id = event.get('tool_call_id', event.get('toolCallId'))
             if isinstance(tool_call_id, str) and isinstance(tool_name, str):
+                normalized_tool = tool_name.strip().lower()
                 if kind == 'tool_execution_start':
                     pending_tools[tool_call_id] = tool_name
+                    if normalized_tool in _WRITE_OR_COMPUTE_TOOL_NAMES:
+                        write_tools_used = True
+                    elif normalized_tool in _READ_INSPECTION_TOOL_NAMES:
+                        read_tools_started.add(tool_call_id)
                 elif kind == 'tool_execution_end':
                     pending_tools.pop(tool_call_id, None)
+                    if normalized_tool in _WRITE_OR_COMPUTE_TOOL_NAMES:
+                        write_tools_used = True
+                    elif normalized_tool in _READ_INSPECTION_TOOL_NAMES:
+                        if event.get('is_error') is True:
+                            read_tools_failed.add(tool_call_id)
+                        else:
+                            read_tools_started.add(tool_call_id)
             public_tool = kind in {'tool_execution_start', 'tool_execution_end'} and (
                 isinstance(tool_name, str) and bool(tool_name) and isinstance(tool_call_id, str) and bool(tool_call_id))
             from .tool_execution_receipt import checked_execution_receipt, checked_dispatch_receipt, checked_tool_batch, checked_investigation_checkpoint
@@ -722,11 +769,79 @@ class DelegatedRuntime:
                                       'reference': reference})
         if result.failure is not None and result.failure.get('code') == 'native_product_delivery_incomplete':
             raise GoalReceiptPersistenceError('required report delivery was not confirmed')
+
         def delivered(text):
+            final_text = text
+            fulfillment_doc = result.fulfillment() if (recoverable and result.work_receipt is not None) else None
+            if result.status == 'completed':
+                from .product_delivery_gate import detect_table_delivery_claim, evaluate_table_delivery_gate
+                claims_file = detect_table_delivery_claim(final_text)
+                published_artifacts = list(getattr(self, '_published_terminal_artifacts', ()))
+                verified_table_ids = set(getattr(self, '_verified_table_ids', ()))
+                performed_write = write_tools_used or bool(published_artifacts)
+                read_only_inspection = bool(read_tools_started - read_tools_failed) and not performed_write
+                requires_table = self._requires_table_delivery(goal, performed_write=performed_write)
+                reuse_refs = self._verified_prior_reuse_refs(
+                    claims_file=claims_file,
+                    performed_write=performed_write,
+                    read_only_inspection=read_only_inspection,
+                )
+                gate = evaluate_table_delivery_gate(
+                    requires_table_delivery=requires_table,
+                    answer_text=final_text,
+                    published_artifacts=published_artifacts,
+                    verified_table_ids=verified_table_ids,
+                    verified_prior_reuse_refs=reuse_refs,
+                )
+                existing_gate = getattr(self, 'product_delivery_gate', None)
+                if not (
+                    isinstance(existing_gate, Mapping)
+                    and existing_gate.get('status') == 'limited'
+                    and gate['status'] != 'limited'
+                ):
+                    self.product_delivery_gate = {
+                        'status': gate['status'],
+                        'limitation_code': gate['limitation_code'],
+                        'limitation_message': gate['limitation_message'],
+                        'requires_table_delivery': requires_table,
+                        'claims_file_delivery': claims_file,
+                        'verified_prior_reuse_refs': reuse_refs,
+                    }
+                if gate['status'] == 'limited':
+                    notice = gate['limitation_message'] or gate['limitation_code']
+                    if isinstance(notice, str) and notice and notice not in final_text:
+                        prefix = '交付受限说明：' if re.search(r'[\u3400-\u9fff]', notice) else 'Delivery Limitation: '
+                        final_text = f"{final_text.rstrip()}\n\n> **{prefix}**{notice}"
+                        self.answer_view_bundle = None
+                        self.answer_core_bundle = None
+                    if isinstance(fulfillment_doc, Mapping) and fulfillment_doc.get('outcome') in ('complete', 'reported'):
+                        fulfillment_doc = {
+                            **dict(fulfillment_doc),
+                            'outcome': 'limited',
+                            'gap_count': max(1, int(fulfillment_doc.get('gap_count') or 0)),
+                        }
+                    on_event({
+                        'event_type': 'validation_observation',
+                        'runtime_mode': self.runtime_mode,
+                        'visibility': 'diagnostic',
+                        'payload': {
+                            'stage': 'product_delivery_gate',
+                            'status': 'limited',
+                            'code': gate['limitation_code'],
+                            'message': gate['limitation_message'],
+                            'task_id': task_id,
+                            'goal_id': goal['goal_id'],
+                            'requires_table_delivery': requires_table,
+                            'claims_file_delivery': claims_file,
+                            'published_artifact_count': len(published_artifacts),
+                            'verified_table_count': len(verified_table_ids),
+                            'verified_prior_reuse_count': len(reuse_refs),
+                        },
+                    })
             if recoverable and result.work_receipt is not None:
-                self.work_fulfillment = (text, result.fulfillment())
+                self.work_fulfillment = (final_text, fulfillment_doc)
                 self.work_application = result.applied_instructions()
-            return result.status, text
+            return result.status, final_text
 
         if result.status == 'completed':
             from .answer_layout import resolve_answer_layout
@@ -845,7 +960,16 @@ class DelegatedRuntime:
                 parent_attempt_id=request.parent_attempt_id,
             )
             check = control.checkpoint if control is not None else (lambda: None)
+            from .product_delivery_policy import admit_seal_event
+            lock, published_keys = self._artifact_publish_state()
             for descriptor, data in generated:
+                key = self._artifact_publish_key(descriptor)
+                if key is not None:
+                    is_terminal = descriptor.get('source_status') != 'running'
+                    with lock:
+                        already_published = key in published_keys
+                    if admit_seal_event(is_terminal, already_published) == 'noop':
+                        continue
                 prefix = publish_host_generated_artifact(self._artifact_store, descriptor, data, check=check)
                 published = {**descriptor, 'verified_prefix': prefix} if prefix is not None else descriptor
                 on_event({
@@ -854,6 +978,9 @@ class DelegatedRuntime:
                     'visibility': 'public',
                     'payload': {'artifact': published},
                 })
+                if key is not None:
+                    with lock:
+                        published_keys.add(key)
         except Exception as error:
             import logging
             logging.getLogger(__name__).warning(
@@ -862,21 +989,66 @@ class DelegatedRuntime:
                 error,
             )
 
+    def _artifact_publish_state(self) -> tuple[threading.Lock, set[tuple[Any, ...]]]:
+        lock = getattr(self, '_published_artifact_lock', None)
+        if lock is None:
+            lock = threading.Lock()
+            self._published_artifact_lock = lock
+        keys = getattr(self, '_published_artifact_keys', None)
+        if keys is None:
+            keys = set()
+            self._published_artifact_keys = keys
+        return lock, keys
+
+    @staticmethod
+    def _artifact_publish_key(artifact: Any) -> tuple[Any, ...] | None:
+        if not isinstance(artifact, Mapping):
+            return None
+        source_status = artifact.get('source_status')
+        if source_status == 'running':
+            return (
+                artifact.get('artifact_id'),
+                artifact.get('sha256'),
+                source_status,
+                artifact.get('presentation_role'),
+            )
+        return (
+            artifact.get('artifact_id'),
+            artifact.get('sha256'),
+            source_status,
+        )
+
     def _incremental_artifact_transfers(self, on_event, control):
         from .incremental_artifact_transfers import IncrementalArtifactTransfers
         from .native_artifact_projection import publish_native_artifact
+        from .product_delivery_policy import admit_seal_event
+        lock, published_keys = self._artifact_publish_state()
         def transfer(artifact, check):
             def guard():
                 check()
                 control.checkpoint()
             guard()
+            key = self._artifact_publish_key(artifact)
+            is_terminal = isinstance(artifact, Mapping) and artifact.get('source_status') != 'running'
+            if key is not None:
+                with lock:
+                    already_published = key in published_keys
+                if admit_seal_event(is_terminal, already_published) == 'noop':
+                    return
             if self._artifact_store is not None:
                 prefix = publish_native_artifact(self._artifact_store, self._executor, artifact, check=guard)
                 if prefix is not None:
                     artifact = {**artifact, 'verified_prefix': prefix}
             guard()
+            if key is not None:
+                with lock:
+                    if admit_seal_event(is_terminal, key in published_keys) == 'noop':
+                        return
             on_event({'event_type':'native_artifact_published', 'runtime_mode':self.runtime_mode,
                 'visibility':'public', 'payload':{'artifact':artifact}})
+            if key is not None:
+                with lock:
+                    published_keys.add(key)
         return IncrementalArtifactTransfers(transfer, maximum=limits.artifact_count)
 
     def _publish_captured_artifact(self, event, request, transfers):
@@ -889,7 +1061,9 @@ class DelegatedRuntime:
         from .native_artifact_projection import publish_native_artifact
         from .pi_delegation import PiArtifactTransportUnavailable
         from .native_failure_origin import native_failure_origin
+        from .product_delivery_policy import admit_seal_event
 
+        lock, published_keys = self._artifact_publish_state()
         pending = list(artifacts)
         interrupted = False
         first_failure = None
@@ -897,9 +1071,18 @@ class DelegatedRuntime:
         delay = 0.1
         while pending:
             retry = []
+            seen_in_pass: set[tuple[Any, ...]] = set()
             for artifact in pending:
                 if control is not None:
                     control.checkpoint()
+                key = self._artifact_publish_key(artifact)
+                if key is not None:
+                    is_terminal = artifact.get('source_status') != 'running'
+                    with lock:
+                        already_published = key in published_keys or key in seen_in_pass
+                    if admit_seal_event(is_terminal, already_published) == 'noop':
+                        continue
+                    seen_in_pass.add(key)
                 if self._artifact_store is not None:
                     try:
                         prefix = publish_native_artifact(
@@ -925,6 +1108,10 @@ class DelegatedRuntime:
                         continue
                 on_event({'event_type': 'native_artifact_published', 'runtime_mode': self.runtime_mode,
                           'visibility': 'public', 'payload': {'artifact': artifact}})
+                self._record_published_terminal_artifact(artifact)
+                if key is not None:
+                    with lock:
+                        published_keys.add(key)
             pending = retry
             if pending and control is not None:
                 if not interrupted:
@@ -943,6 +1130,436 @@ class DelegatedRuntime:
                 'child_status': 'transport_restored'})
         if first_failure is not None:
             raise PartialArtifactDelivery(failed_count) from first_failure
+
+    def _record_published_terminal_artifact(self, artifact: Mapping[str, Any]) -> None:
+        if not isinstance(artifact, Mapping) or artifact.get('source_status') != 'completed':
+            return
+        from .product_delivery_policy import admit_publish_role
+        published = getattr(self, '_published_terminal_artifacts', None)
+        if published is None:
+            published = []
+            self._published_terminal_artifacts = published
+        verified_ids = getattr(self, '_verified_table_ids', None)
+        if verified_ids is None:
+            verified_ids = set()
+            self._verified_table_ids = verified_ids
+        artifact_id = artifact.get('artifact_id')
+        digest = artifact.get('sha256')
+        existing = next(
+            (
+                item
+                for item in published
+                if item.get('artifact_id') == artifact_id and item.get('sha256') == digest
+            ),
+            None,
+        )
+        if existing is not None:
+            recorded = existing
+        else:
+            recorded = dict(artifact)
+            if recorded.get('presentation_role') == 'primary':
+                has_primary_already = any(
+                    item.get('presentation_role') == 'primary' for item in published
+                )
+                admitted_role = admit_publish_role(
+                    declared=True,
+                    scratch_path=False,
+                    source_status='completed',
+                    requested_role='primary',
+                    has_primary_already=has_primary_already,
+                )
+                if admitted_role in {'none', 'reject'}:
+                    recorded.pop('presentation_role', None)
+                else:
+                    recorded['presentation_role'] = admitted_role
+            published.append(recorded)
+        if recorded.get('presentation_role') != 'primary' or not isinstance(artifact_id, str) or not artifact_id:
+            return
+        from pathlib import PurePosixPath
+        from .product_delivery_policy import TABLE_SUFFIXES
+        file_name = str(recorded.get('file_name') or recorded.get('path') or '')
+        if PurePosixPath(file_name.replace('\\', '/')).suffix.lower() not in TABLE_SUFFIXES:
+            return
+        if self._verify_published_table_artifact(recorded):
+            verified_ids.add(artifact_id)
+
+    def _verify_published_table_artifact(self, artifact: Mapping[str, Any]) -> bool:
+        from contextlib import closing
+        from .native_artifact_projection import _saved_artifact, artifact_object_key
+        from .product_delivery_gate import verify_table_bytes_nonempty, verify_table_stream_nonempty
+        file_name = str(artifact.get('file_name') or artifact.get('path') or '')
+        expected_sha256 = str(artifact.get('sha256') or '')
+        if self._artifact_store is not None:
+            iter_bytes = getattr(self._artifact_store, 'iter_bytes', None)
+            if callable(iter_bytes):
+                try:
+                    with closing(iter_bytes(artifact_object_key(artifact), chunk_size=64 * 1024)) as chunks:
+                        return verify_table_stream_nonempty(
+                            chunks,
+                            file_name=file_name,
+                            expected_sha256=expected_sha256,
+                        )
+                except Exception:
+                    pass
+            try:
+                saved = _saved_artifact(self._artifact_store, artifact)
+            except Exception:
+                saved = None
+            if isinstance(saved, (bytes, bytearray)):
+                try:
+                    return verify_table_bytes_nonempty(
+                        bytes(saved),
+                        file_name=file_name,
+                        expected_sha256=expected_sha256,
+                    )
+                except Exception:
+                    return False
+            return False
+        reader = getattr(self._executor, 'read_artifact', None) if self._executor is not None else None
+        if callable(reader):
+            try:
+                data = reader(
+                    artifact['task_id'],
+                    artifact['host_artifact_id'],
+                    expected_sha256=artifact['sha256'],
+                    expected_size=artifact['size_bytes'],
+                )
+            except Exception:
+                return False
+            if isinstance(data, (bytes, bytearray)):
+                try:
+                    return verify_table_bytes_nonempty(
+                        bytes(data),
+                        file_name=file_name,
+                        expected_sha256=expected_sha256,
+                    )
+                except Exception:
+                    return False
+        return False
+
+    def _has_prior_primary_table_lineage(self) -> bool:
+        service = getattr(self, '_instruction_service', None)
+        claim = getattr(self, '_claim', None)
+        if service is None or claim is None or getattr(claim, 'task_context', None) is None:
+            return False
+        work_id = claim.task_context.binding.work_id
+        current_attempt_id = claim.attempt.attempt_id
+        expected_logical_key = f'{work_id}:primary:table'
+        try:
+            from .thread_products import product_index
+            cursor = None
+            seen_cursors: set[str] = set()
+            for _ in range(128):
+                page = product_index(
+                    service,
+                    claim.thread_id,
+                    cursor=cursor,
+                    limit=32,
+                    work_id=work_id,
+                    current_only=True,
+                )
+                for entry in page.get('products', ()):
+                    if not isinstance(entry, Mapping):
+                        continue
+                    ref = entry.get('ref')
+                    lineage = entry.get('lineage')
+                    if (
+                        isinstance(ref, Mapping)
+                        and ref.get('origin') == 'native_file'
+                        and isinstance(lineage, Mapping)
+                        and lineage.get('logical_key') == expected_logical_key
+                        and (
+                            ref.get('attempt_id') != current_attempt_id
+                            or bool(lineage.get('supersedes_product_id'))
+                        )
+                    ):
+                        return True
+                next_cursor = page.get('next_cursor')
+                if not page.get('has_more') or not isinstance(next_cursor, str) or not next_cursor or next_cursor in seen_cursors:
+                    break
+                seen_cursors.add(next_cursor)
+                cursor = next_cursor
+        except Exception:
+            return False
+        return False
+
+    def _prior_completed_primary_table_artifact_ids(self) -> set[str] | None:
+        """Return prior-attempt completed primary table artifact_ids from the ledger, or None if unbound."""
+        service = getattr(self, '_instruction_service', None)
+        claim = getattr(self, '_claim', None)
+        if service is None or claim is None:
+            return None
+        from pathlib import PurePosixPath
+        from .product_delivery_gate import _normalize_sha256
+        from .product_delivery_policy import TABLE_SUFFIXES
+
+        current_attempt_id = claim.attempt.attempt_id
+        events: list[Any] = []
+        try:
+            from .thread_products import _native_artifact_events
+            events = list(_native_artifact_events(service, claim.thread_id))
+        except Exception:
+            read_events = getattr(service, 'read_events', None)
+            if not callable(read_events):
+                return set()
+            after = 0
+            try:
+                for _ in range(128):
+                    page = read_events(claim.thread_id, after)
+                    events.extend(page.events)
+                    if not page.has_more or page.last_event_seq <= after:
+                        break
+                    after = page.last_event_seq
+            except Exception:
+                return set()
+
+        prior_ids: set[str] = set()
+        for ev in events:
+            if getattr(ev, 'event_type', None) != 'native_artifact_published':
+                continue
+            if getattr(ev, 'visibility', 'public') != 'public':
+                continue
+            payload = getattr(ev, 'payload', None)
+            if not isinstance(payload, Mapping):
+                continue
+            artifact = payload.get('artifact')
+            if not isinstance(artifact, Mapping):
+                continue
+            attempt_id = getattr(ev, 'attempt_id', None) or artifact.get('attempt_id')
+            if not isinstance(attempt_id, str) or not attempt_id.strip() or attempt_id == current_attempt_id:
+                continue
+            if artifact.get('source_status') != 'completed':
+                continue
+            if artifact.get('presentation_role') != 'primary':
+                continue
+            art_id = artifact.get('artifact_id')
+            if not isinstance(art_id, str) or not art_id.strip():
+                continue
+            if _normalize_sha256(artifact.get('sha256')) is None:
+                continue
+            size_bytes = artifact.get('size_bytes')
+            if type(size_bytes) is not int or size_bytes <= 0:
+                continue
+            file_name = str(artifact.get('file_name') or artifact.get('path') or '')
+            if PurePosixPath(file_name.replace('\\', '/')).suffix.lower() not in TABLE_SUFFIXES:
+                continue
+            prior_ids.add(art_id.strip())
+        return prior_ids
+
+    def _host_read_receipt_artifacts(self) -> dict[str, str]:
+        """Return `{artifact_id: sha256}` from host `historical_input_delivered` receipts in this attempt."""
+        service = getattr(self, '_instruction_service', None)
+        claim = getattr(self, '_claim', None)
+        if service is None or claim is None:
+            return {}
+        read_events = getattr(service, 'read_events', None)
+        if not callable(read_events):
+            return {}
+        current_attempt_id = claim.attempt.attempt_id
+        delivered: dict[str, str] = {}
+        after = 0
+        try:
+            for _ in range(32):
+                page = read_events(claim.thread_id, after)
+                for ev in page.events:
+                    if ev.event_type != 'historical_input_delivered':
+                        continue
+                    if ev.attempt_id != current_attempt_id:
+                        continue
+                    payload = ev.payload if isinstance(ev.payload, Mapping) else {}
+                    source = payload.get('source') if isinstance(payload.get('source'), Mapping) else {}
+                    art_id = source.get('artifact_id')
+                    digest = source.get('sha256')
+                    if isinstance(art_id, str) and art_id.strip() and isinstance(digest, str):
+                        delivered[art_id.strip()] = digest.strip().lower()
+                if not page.has_more or page.last_event_seq <= after:
+                    break
+                after = page.last_event_seq
+        except Exception:
+            return {}
+        return delivered
+
+    def _explicit_table_delivery_requested(self, goal: Mapping[str, Any]) -> bool:
+        from pathlib import PurePosixPath
+        from .product_delivery_policy import TABLE_SUFFIXES
+
+        submission = self._resources.get('submission') if isinstance(self._resources, Mapping) else None
+        claim_submission = getattr(self._claim, 'submission', None)
+        native_context = self._resources.get('native_context') if isinstance(self._resources, Mapping) else None
+        sources = (
+            submission if isinstance(submission, Mapping) else {},
+            claim_submission if isinstance(claim_submission, Mapping) else {},
+            native_context if isinstance(native_context, Mapping) else {},
+            self._resources if isinstance(self._resources, Mapping) else {},
+            goal if isinstance(goal, Mapping) else {},
+        )
+        for source in sources:
+            if source.get('requires_table_delivery') is True:
+                return True
+            for key in ('expected_outputs', 'delivery_formats'):
+                raw = source.get(key)
+                if isinstance(raw, (list, tuple)):
+                    for item in raw:
+                        if not isinstance(item, str):
+                            continue
+                        cleaned = item.strip().lower()
+                        if cleaned in {'csv', 'xlsx', '.csv', '.xlsx'} or PurePosixPath(cleaned).suffix in TABLE_SUFFIXES:
+                            return True
+        return False
+
+    def _request_requires_table_delivery(self, goal: Mapping[str, Any], instruction: str) -> bool:
+        if self._explicit_table_delivery_requested(goal):
+            return True
+        if self._has_prior_primary_table_lineage():
+            return True
+        if isinstance(instruction, str) and re.search(r'(?i)(?<![A-Za-z0-9_])\.?(?:csv|xlsx)(?![A-Za-z0-9_])', instruction):
+            return True
+        return False
+
+    def _requires_table_delivery(self, goal: Mapping[str, Any], *, performed_write: bool) -> bool:
+        if self._explicit_table_delivery_requested(goal):
+            return True
+        return performed_write and self._has_prior_primary_table_lineage()
+
+    def _verified_prior_reuse_refs(
+        self,
+        *,
+        claims_file: bool,
+        performed_write: bool,
+        read_only_inspection: bool = False,
+    ) -> list[dict[str, Any]]:
+        from pathlib import PurePosixPath
+        from .product_delivery_gate import _is_valid_prior_reuse_ref, _normalize_sha256
+        from .product_delivery_policy import TABLE_SUFFIXES
+
+        refs: list[dict[str, Any]] = []
+        seen_keys: set[tuple[str | None, str | None]] = set()
+        current_attempt_id = self._claim.attempt.attempt_id if getattr(self, '_claim', None) is not None else None
+        host_read_receipts: dict[str, str] | None = None
+
+        def _append_ref(entry: dict[str, Any]) -> None:
+            if not _is_valid_prior_reuse_ref(entry):
+                return
+            key = (entry.get('product_id'), entry.get('artifact_id'))
+            if key not in seen_keys:
+                seen_keys.add(key)
+                refs.append(entry)
+
+        def _admit_prior_primary_table(
+            source_artifact: Mapping[str, Any],
+            *,
+            product_id: str | None,
+            attempt_id: str | None,
+            fallback_file_name: str = '',
+        ) -> None:
+            if not isinstance(source_artifact, Mapping):
+                return
+            if not isinstance(attempt_id, str) or not attempt_id.strip() or attempt_id == current_attempt_id:
+                return
+            if source_artifact.get('source_status') != 'completed':
+                return
+            if source_artifact.get('presentation_role') != 'primary':
+                return
+            artifact_id = source_artifact.get('artifact_id')
+            if not isinstance(artifact_id, str) or not artifact_id.strip():
+                return
+            normalized_sha256 = _normalize_sha256(source_artifact.get('sha256'))
+            if normalized_sha256 is None:
+                return
+            file_name = str(source_artifact.get('file_name') or source_artifact.get('path') or fallback_file_name or '')
+            if PurePosixPath(file_name.replace('\\', '/')).suffix.lower() not in TABLE_SUFFIXES:
+                return
+            size_bytes = source_artifact.get('size_bytes')
+            if type(size_bytes) is not int or size_bytes <= 0:
+                return
+            entry: dict[str, Any] = {
+                'artifact_id': artifact_id.strip(),
+                'attempt_id': attempt_id.strip(),
+                'file_name': file_name,
+                'sha256': normalized_sha256,
+                'verified': True,
+            }
+            if isinstance(product_id, str) and product_id.strip():
+                entry['product_id'] = product_id.strip()
+            _append_ref(entry)
+
+        prior_primary_table_ids: set[str] | None = None
+        prior_primary_table_ids_loaded = False
+
+        def _admit_explicit_reuse_ref(entry: dict[str, Any]) -> None:
+            nonlocal prior_primary_table_ids, prior_primary_table_ids_loaded
+            if not prior_primary_table_ids_loaded:
+                prior_primary_table_ids = self._prior_completed_primary_table_artifact_ids()
+                prior_primary_table_ids_loaded = True
+            if prior_primary_table_ids is not None:
+                if not prior_primary_table_ids:
+                    return
+                artifact_id_raw = entry.get('artifact_id')
+                if artifact_id_raw is not None:
+                    if not isinstance(artifact_id_raw, str) or artifact_id_raw.strip() not in prior_primary_table_ids:
+                        return
+            _append_ref(entry)
+
+        for container in (
+            self._resources.get('submission') if isinstance(self._resources, Mapping) else None,
+            getattr(self._claim, 'submission', None),
+        ):
+            if not isinstance(container, Mapping):
+                continue
+            explicit_single = container.get('reuse_verified_product')
+            if isinstance(explicit_single, Mapping) and explicit_single.get('verified') is True:
+                _admit_explicit_reuse_ref(dict(explicit_single))
+            explicit_list = container.get('verified_prior_reuse_refs')
+            if isinstance(explicit_list, list):
+                for item in explicit_list:
+                    if isinstance(item, Mapping) and item.get('verified', True) is True:
+                        _admit_explicit_reuse_ref({**dict(item), 'verified': True})
+            if not claims_file and not performed_write:
+                for material in container.get('_material_sources') or ():
+                    if not isinstance(material, Mapping):
+                        continue
+                    source_product = material.get('source_product')
+                    source_artifact = material.get('source_artifact')
+                    if not isinstance(source_product, Mapping) or not isinstance(source_artifact, Mapping):
+                        continue
+                    ref = source_product.get('ref')
+                    if not isinstance(ref, Mapping) or ref.get('origin') != 'native_file':
+                        continue
+                    _admit_prior_primary_table(
+                        source_artifact,
+                        product_id=ref.get('product_id') if isinstance(ref.get('product_id'), str) else None,
+                        attempt_id=ref.get('attempt_id') if isinstance(ref.get('attempt_id'), str) else None,
+                        fallback_file_name=str(material.get('file_name') or ''),
+                    )
+                continuation_items = container.get('_continuation_artifacts') or ()
+                if continuation_items:
+                    if host_read_receipts is None:
+                        host_read_receipts = self._host_read_receipt_artifacts()
+                    for source_artifact in continuation_items:
+                        if not isinstance(source_artifact, Mapping):
+                            continue
+                        art_id = source_artifact.get('artifact_id')
+                        if not isinstance(art_id, str) or not art_id.strip():
+                            continue
+                        clean_art_id = art_id.strip()
+                        normalized_sha = _normalize_sha256(source_artifact.get('sha256'))
+                        receipt_verified = (
+                            normalized_sha is not None
+                            and host_read_receipts.get(clean_art_id) == normalized_sha
+                        )
+                        inspection_verified = read_only_inspection and not host_read_receipts
+                        if not (receipt_verified or inspection_verified):
+                            continue
+                        _admit_prior_primary_table(
+                            source_artifact,
+                            product_id=source_artifact.get('product_id')
+                            if isinstance(source_artifact.get('product_id'), str)
+                            else None,
+                            attempt_id=source_artifact.get('attempt_id')
+                            if isinstance(source_artifact.get('attempt_id'), str)
+                            else None,
+                        )
+        return refs
 
     def _business_goal(self, goal, dependencies, control, on_event, heartbeat):
         plan = self._plan
@@ -1071,6 +1688,9 @@ class DelegatedRuntime:
         self.answer_core_bundle = None
         self.work_fulfillment = None
         self.work_application = None
+        self._published_terminal_artifacts = []
+        self._verified_table_ids = set()
+        self.product_delivery_gate = None
         if self._resources.get('assemble_domain_report'):
             from .domain_node_report import assemble_domain_report
             node = str(self._resources.get('node_text') or '')
@@ -1276,6 +1896,27 @@ class DelegatedRuntime:
                 diagnostic_codes=('native_artifact_persistence_failed',))
         if self._resources.get('assemble_domain_report'):
             return AdmittedAttemptAnswer(answer, 'limited', 'limited', diagnostic_codes=('domain_node_reported',))
+        gate = getattr(self, 'product_delivery_gate', None)
+        gate_limited_code = (
+            str(gate.get('limitation_code') or 'missing_required_primary_table')
+            if isinstance(gate, Mapping) and gate.get('status') == 'limited'
+            else None
+        )
+
+        def _apply_pd6_limit(admitted: AdmittedAttemptAnswer) -> AdmittedAttemptAnswer:
+            if gate_limited_code is None:
+                return admitted
+            codes = tuple(dict.fromkeys([*admitted.diagnostic_codes, gate_limited_code]))
+            return AdmittedAttemptAnswer(
+                admitted.answer,
+                'limited',
+                'limited',
+                admitted.result_refs,
+                admitted.evidence_refs,
+                codes,
+                admitted.result_projections,
+                admitted.authority_references,
+            )
         from .structural_context import AUTHORITY_REFERENCE_SOURCE, checked_authority_references
         native_receipts = [
             checked_authority_references(source['metadata'])
@@ -1321,8 +1962,8 @@ class DelegatedRuntime:
                         raise BusinessAdmissionError('admitted result projections conflict')
                     projections[identity] = item
             unique_receipts = {json.dumps(item, sort_keys=True): item for item in native_receipts}
-            return AdmittedAttemptAnswer(answer, mode, assurance, refs, evidence, codes,
-                tuple(projections.values()), tuple(unique_receipts.values()))
+            return _apply_pd6_limit(AdmittedAttemptAnswer(answer, mode, assurance, refs, evidence, codes,
+                tuple(projections.values()), tuple(unique_receipts.values())))
         if self._business_started or result_refs or evidence_refs:
             raise BusinessAdmissionError('professional execution has no admitted result')
         from .harness import AdmittedPartialGoalAnswer
@@ -1332,14 +1973,16 @@ class DelegatedRuntime:
             completed = tuple(identity for identity, result in self._general_results.items() if result.status == 'completed')
             pending = tuple(identity for identity in business if self._statuses.get(identity) != 'completed')
             if completed and pending:
+                codes = tuple(dict.fromkeys(['business_goals_not_executed', *([gate_limited_code] if gate_limited_code else [])]))
                 return AdmittedPartialGoalAnswer(answer, 'limited', 'limited',
-                    diagnostic_codes=('business_goals_not_executed',),
+                    diagnostic_codes=codes,
                     completed_general_goal_ids=completed, unexecuted_business_goal_ids=pending)
+            codes = tuple(dict.fromkeys(['business_goals_not_executed', *([gate_limited_code] if gate_limited_code else [])]))
             return AdmittedAttemptAnswer(answer, 'limited', 'limited',
-                diagnostic_codes=('business_goals_not_executed',))
+                diagnostic_codes=codes)
         if any(status != 'completed' for status in self._statuses.values()):
-            return AdmittedAttemptAnswer(answer, 'limited', 'limited')
-        return AdmittedAttemptAnswer(answer, 'offline_information', 'general_knowledge')
+            return _apply_pd6_limit(AdmittedAttemptAnswer(answer, 'limited', 'limited'))
+        return _apply_pd6_limit(AdmittedAttemptAnswer(answer, 'offline_information', 'general_knowledge'))
 
 
 class PartialArtifactDelivery(Exception):

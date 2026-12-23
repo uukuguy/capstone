@@ -7,7 +7,8 @@ export type ProductRef={schema:'capstone-product-ref/1';thread_id:string;product
 export type LocalProductSelection={schema:'capstone-local-product-selection/1';parent_ref:ProductRef;index_ref:string;block_id:string;content_digest:string;purpose:'historical-context'}
 export type ResultRowSelection={schema:'capstone-result-row-selection/1';parent_ref:ProductRef;table_id:string;table_version:string;row_ids:string[];column_ids:string[];digest:string}
 export type ContextProductRef={ref:ProductRef;purpose:'historical-context';excerpt?:{max_bytes:number};local_selection?:LocalProductSelection;row_selection?:ResultRowSelection}
-export type ProductEntry={ref:ProductRef;title:string;media_type:string|null;byte_size:number|null;source_status:string;created_at:string;download_url:string|null;source:Record<string,unknown>;dependencies:ProductRef[];presentation:Record<string,unknown>&{kind:ProductOrigin};capabilities:{read:true;select:boolean;select_excerpt?:boolean};selection_unavailable_reason:string|null;historical_only:true}
+export type ProductLineage={logical_key:string;version_ordinal:number;supersedes_product_id:string|null;is_current:boolean}
+export type ProductEntry={ref:ProductRef;title:string;media_type:string|null;byte_size:number|null;source_status:string;created_at:string;download_url:string|null;source:Record<string,unknown>;dependencies:ProductRef[];presentation:Record<string,unknown>&{kind:ProductOrigin};capabilities:{read:true;select:boolean;select_excerpt?:boolean};selection_unavailable_reason:string|null;historical_only:true;lineage?:ProductLineage}
 export type ProductIndex={products:ProductEntry[];hasMore:boolean;nextCursor:string|null}
 export type ProductResolution={entry:ProductEntry;bytes:Uint8Array|null;projection:ResultProjection|null;record:Record<string,unknown>|null}
 export type ProductQuery={cursor?:string;workId?:string|null}
@@ -23,16 +24,27 @@ export type ProductConvertResult=
   |{saved:false;blob:Blob;fileName:string;mediaType:string}
   |{saved:true;product:ProductEntry;fileName:string;mediaType:string;byteSize:number}
 export type ProductEditPayload={ref:ProductRef;content_text?:string;pptx_patch?:PptxPatch;edit_summary?:string;title?:string}
-/** Group only proven host file lineage, never titles or basenames. */
+/** Group proven host file lineage or host-attached version lineage, never titles or basenames. */
 export function latestProductVersions(items:ProductEntry[]){
   const newest=new Map<string,ProductEntry>()
   const key=(item:ProductEntry)=>{
+    if(item.lineage)return JSON.stringify(['lineage',item.ref.thread_id,item.lineage.logical_key])
     const host=item.source.host_artifact_id,digest=item.ref.digest
     return item.ref.origin==='native_file'&&typeof host==='string'&&host.endsWith('-'+digest)
       ?JSON.stringify([item.ref.thread_id,item.source.task_id,host.slice(0,-digest.length-1)])
       :productRefKey(item.ref)
   }
-  for(const item of items){const id=key(item),prior=newest.get(id);if(!prior||item.ref.event_seq>prior.ref.event_seq)newest.set(id,item)}
+  const newer=(candidate:ProductEntry,prior:ProductEntry)=>{
+    if(candidate.lineage&&prior.lineage){
+      if(candidate.lineage.version_ordinal!==prior.lineage.version_ordinal)return candidate.lineage.version_ordinal>prior.lineage.version_ordinal
+    }
+    return candidate.ref.event_seq>prior.ref.event_seq
+  }
+  for(const item of items){
+    if(item.lineage&&item.lineage.is_current===false)continue
+    const id=key(item),prior=newest.get(id)
+    if(!prior||newer(item,prior))newest.set(id,item)
+  }
   const selected=new Set([...newest.values()])
   return {latest:items.filter(item=>selected.has(item)),history:items.filter(item=>!selected.has(item))}
 }
@@ -79,6 +91,14 @@ export function productSelectionKey(selection:ContextProductRef):string {
   const local=selection.local_selection
   return local?JSON.stringify([productRefKey(selection.ref),local.index_ref,local.block_id,local.content_digest,local.purpose]):productRefKey(selection.ref)
 }
+function parseProductLineage(value:unknown):ProductLineage {
+  const lineage=object(value)
+  if(typeof lineage.logical_key!=='string'||!lineage.logical_key.trim()||lineage.logical_key.length>512
+    ||!Number.isSafeInteger(lineage.version_ordinal)||(lineage.version_ordinal as number)<1
+    ||!(lineage.supersedes_product_id===null||identity(lineage.supersedes_product_id))
+    ||typeof lineage.is_current!=='boolean')throw new Error('成果版本谱系无效')
+  return {logical_key:lineage.logical_key,version_ordinal:lineage.version_ordinal as number,supersedes_product_id:lineage.supersedes_product_id as string|null,is_current:lineage.is_current}
+}
 export function parseProductEntry(value:unknown,threadId:string):ProductEntry {
   const entry=object(value),ref=parseProductRef(entry.ref,threadId),capabilities=object(entry.capabilities),presentation=object(entry.presentation)
   if(typeof entry.title!=='string'||!entry.title.trim()||exceedsCapacity(entry.title.length,'ui_delivery_title_chars')||!(ref.origin==='process_record'&&entry.media_type===null||typeof entry.media_type==='string'&&entry.media_type.length<=256)
@@ -88,7 +108,11 @@ export function parseProductEntry(value:unknown,threadId:string):ProductEntry {
     ||!Array.isArray(entry.dependencies)||exceedsCapacity(entry.dependencies.length,'context_references')||presentation.kind!==ref.origin||capabilities.read!==true||typeof capabilities.select!=='boolean'||capabilities.select_excerpt!==undefined&&typeof capabilities.select_excerpt!=='boolean'
     ||(capabilities.select?entry.selection_unavailable_reason!==null:typeof entry.selection_unavailable_reason!=='string'||!entry.selection_unavailable_reason)
     ||entry.historical_only!==true)throw new Error('成果目录条目无效')
-  return {...entry,ref,source:object(entry.source),presentation,dependencies:entry.dependencies.map(item=>parseProductRef(item,threadId))} as ProductEntry
+  const lineage=entry.lineage!==undefined&&entry.lineage!==null?parseProductLineage(entry.lineage):undefined
+  const parsed:Record<string,unknown>={...entry,ref,source:object(entry.source),presentation,dependencies:entry.dependencies.map(item=>parseProductRef(item,threadId))}
+  if(lineage!==undefined)parsed.lineage=lineage
+  else delete parsed.lineage
+  return parsed as ProductEntry
 }
 export function parseProductIndex(value:unknown,threadId:string):ProductIndex {
   const page=object(value)

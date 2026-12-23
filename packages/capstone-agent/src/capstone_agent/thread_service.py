@@ -12,7 +12,7 @@ from .workspace_scope import DEFAULT_WORKSPACE, workspace_name as normalize_work
 
 from .thread_input import admission_submission, freeze_activated_submission
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from contextlib import AbstractContextManager
 import hashlib
 import json
@@ -353,6 +353,135 @@ def _terminal_result_projections(
 _WORKER_EXIT_EVENTS = {'attempt_settlement_diagnostic', 'attempt_worker_diagnostic'}
 def _owner_fingerprint(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _extract_native_artifact(entry: Any) -> tuple[str | None, Mapping[str, Any] | None]:
+    if isinstance(entry, EventEnvelope):
+        artifact = entry.payload.get('artifact') if isinstance(entry.payload, Mapping) else None
+        return entry.attempt_id, artifact if isinstance(artifact, Mapping) else None
+    if isinstance(entry, Mapping):
+        if isinstance(entry.get('artifact'), Mapping):
+            artifact = entry['artifact']
+            return entry.get('attempt_id') or artifact.get('attempt_id'), artifact
+        return entry.get('attempt_id'), entry
+    return None, None
+
+
+def _admit_or_dedupe_native_artifact(
+    existing_artifacts: Iterable[Any],
+    payload: Mapping[str, Any],
+    *,
+    attempt_id: str | None = None,
+) -> tuple[dict[str, Any] | None, Any | None]:
+    """Enforce PD2, PD3, and PD4 for ``native_artifact_published`` events.
+
+    Returns ``(admitted_payload, None)`` when a new event should be persisted,
+    or ``(None, existing_entry)`` when an identical artifact publication already
+    exists in the attempt ledger.
+    """
+    raw_artifact = payload.get('artifact')
+    if not isinstance(raw_artifact, Mapping):
+        return dict(payload), None
+
+    from .product_delivery_policy import admit_publish_role, admit_seal_event
+
+    artifact = dict(raw_artifact)
+    resolved_attempt_id = attempt_id if attempt_id is not None else artifact.get('attempt_id')
+    source_status = artifact.get('source_status')
+    is_running = source_status == 'running'
+    is_terminal = not is_running
+
+    # PD3: Running captures may never carry presentation_role='primary'.
+    requested_role = artifact.get('presentation_role')
+    if is_running and requested_role in {'primary', 'support', 'reproduction'}:
+        admitted_running_role = admit_publish_role(
+            declared=True,
+            scratch_path=False,
+            source_status='running',
+            requested_role=requested_role,
+            has_primary_already=False,
+        )
+        if admitted_running_role in {'none', 'reject'}:
+            artifact.pop('presentation_role', None)
+        else:
+            artifact['presentation_role'] = admitted_running_role
+
+    existing_by_key: dict[tuple[Any, ...], Any] = {}
+    has_terminal_primary = False
+    for entry in existing_artifacts:
+        entry_attempt_id, existing_art = _extract_native_artifact(entry)
+        if existing_art is None:
+            continue
+        effective_attempt_id = entry_attempt_id if entry_attempt_id is not None else resolved_attempt_id
+        if resolved_attempt_id is not None and effective_attempt_id != resolved_attempt_id:
+            continue
+        existing_status = existing_art.get('source_status')
+        if existing_status == 'running':
+            key: tuple[Any, ...] = (
+                effective_attempt_id,
+                existing_art.get('artifact_id'),
+                existing_art.get('sha256'),
+                existing_status,
+                existing_art.get('presentation_role'),
+            )
+        else:
+            key = (
+                effective_attempt_id,
+                existing_art.get('artifact_id'),
+                existing_art.get('sha256'),
+                existing_status,
+            )
+        existing_by_key.setdefault(key, entry)
+        if (
+            existing_status != 'running'
+            and existing_art.get('presentation_role') == 'primary'
+        ):
+            has_terminal_primary = True
+
+    def _lookup_existing(role: Any) -> Any | None:
+        if is_running:
+            key: tuple[Any, ...] = (
+                resolved_attempt_id,
+                artifact.get('artifact_id'),
+                artifact.get('sha256'),
+                source_status,
+                role,
+            )
+        else:
+            key = (
+                resolved_attempt_id,
+                artifact.get('artifact_id'),
+                artifact.get('sha256'),
+                source_status,
+            )
+        return existing_by_key.get(key)
+
+    # PD4: Replay of an already-published event returns the existing envelope
+    # without re-writing. Terminal seals dedupe strictly by the 4-tuple
+    # (attempt_id, artifact_id, sha256, source_status) regardless of role;
+    # running captures retain presentation_role in their 5-tuple key.
+    existing = _lookup_existing(artifact.get('presentation_role'))
+    if existing is not None and admit_seal_event(is_terminal, True) == 'noop':
+        return None, existing
+
+    # PD2: At most one terminal primary per attempt; demote any subsequent
+    # distinct terminal primary to support.
+    if is_terminal and artifact.get('presentation_role') == 'primary':
+        admitted_role = admit_publish_role(
+            declared=True,
+            scratch_path=False,
+            source_status='completed',
+            requested_role='primary',
+            has_primary_already=has_terminal_primary,
+        )
+        if admitted_role in {'none', 'reject'}:
+            artifact.pop('presentation_role', None)
+        else:
+            artifact['presentation_role'] = admitted_role
+
+    if admit_seal_event(is_terminal, False) != 'emit':
+        return None, None
+    return {**payload, 'artifact': artifact}, None
 
 
 def _owned_runtime_payload(event_type: str, payload, visibility: str, claim) -> dict:
@@ -3192,6 +3321,21 @@ class InMemoryThreadService(NativeExecutionOwner):
                     raise ThreadProtocolError('historical delivery must be public')
                 if previous is not None:
                     return previous
+            if event_type == 'native_artifact_published' and visibility == 'public':
+                existing_artifacts = [
+                    item for item in self._events
+                    if item.attempt_id == claim.attempt.attempt_id
+                    and item.event_type == 'native_artifact_published'
+                    and item.visibility == 'public'
+                ]
+                admitted_payload, previous = _admit_or_dedupe_native_artifact(
+                    existing_artifacts, payload, attempt_id=claim.attempt.attempt_id,
+                )
+                if previous is not None:
+                    return previous
+                if admitted_payload is None:
+                    raise ThreadProtocolError("native artifact event was not admitted")
+                payload = admitted_payload
             event = self._append_event(
                 event_type=event_type, attempt=record["attempt"],
                 payload=_owned_runtime_payload(event_type, payload, visibility, claim), visibility=visibility,
@@ -6112,16 +6256,25 @@ class PostgresThreadService(NativeExecutionOwner):
                     payload=document, visibility=visibility))
 
             if artifacts:
-                from .native_artifact_projection import _matches_frozen_descriptor
                 saved = connection.execute(
-                    """SELECT payload->'artifact' AS artifact FROM capstone_thread_events
+                    """SELECT * FROM capstone_thread_events
                        WHERE thread_id=%s AND attempt_id=%s AND event_type='native_artifact_published'
                          AND visibility='public' ORDER BY event_seq""", (thread_id, attempt_id)).fetchall()
-                latest = {row['artifact']['artifact_id']: row['artifact'] for row in saved}
+                existing_events = [self._event_from_row(row) for row in saved]
                 for artifact in artifacts:
-                    existing = latest.get(artifact['artifact_id'])
-                    if existing is None or not _matches_frozen_descriptor(existing, artifact):
-                        append('native_artifact_published', {'artifact': artifact})
+                    admitted_payload, existing = _admit_or_dedupe_native_artifact(
+                        existing_events, {'artifact': artifact}, attempt_id=attempt_id,
+                    )
+                    if existing is not None or admitted_payload is None:
+                        continue
+                    event_seq += 1
+                    created = self._make_attempt_event(
+                        thread, attempt, event_seq=event_seq,
+                        event_type='native_artifact_published', payload=admitted_payload,
+                        visibility='public',
+                    )
+                    self._insert_event(connection, created)
+                    existing_events.append(created)
             work_payload = {}
             if status == 'recovered':
                 from .answer_layout import checked_reader_payload
@@ -6382,6 +6535,23 @@ class PostgresThreadService(NativeExecutionOwner):
                     raise ThreadProtocolError('historical delivery must be public')
                 if previous is not None:
                     return previous
+            if event_type == 'native_artifact_published' and visibility == 'public':
+                rows = connection.execute(
+                    """SELECT * FROM capstone_thread_events
+                       WHERE thread_id = %s AND attempt_id = %s
+                         AND event_type = 'native_artifact_published' AND visibility = 'public'
+                       ORDER BY event_seq""",
+                    (claim.thread_id, claim.attempt.attempt_id),
+                ).fetchall()
+                existing_artifacts = [self._event_from_row(row) for row in rows]
+                admitted_payload, previous = _admit_or_dedupe_native_artifact(
+                    existing_artifacts, payload, attempt_id=claim.attempt.attempt_id,
+                )
+                if previous is not None:
+                    return previous
+                if admitted_payload is None:
+                    raise ThreadProtocolError("native artifact event was not admitted")
+                payload = admitted_payload
             event = self._make_attempt_event(
                 thread, running, event_seq=thread["last_event_seq"] + 1,
                 event_type=event_type, payload=_owned_runtime_payload(event_type, payload, visibility, claim), visibility=visibility,

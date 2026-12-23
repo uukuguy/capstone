@@ -1976,7 +1976,13 @@ class GeneralPiHost:
                     else:
                         presentation = delivery_presentation(view, task_id=request.task_id,
                             attempt_id=request.parent_attempt_id, owner=owner)
-            artifacts = collect_artifacts(workspace, request.task_id, request.parent_attempt_id, presentation=presentation)
+            artifacts = collect_artifacts(
+                workspace,
+                request.task_id,
+                request.parent_attempt_id,
+                presentation=presentation,
+                requires_table_delivery=bool(request.requires_table_delivery),
+            )
             self.storage.artifacts(request.task_id, workspace, artifacts)
             if record.get('graph_context') is not None:
                 artifacts.extend(record['graph_context'].artifacts(presentation))
@@ -4684,7 +4690,7 @@ def main():
                                  'native_resources.py', 'session_skill_preferences.py', 'tool_execution_receipt.py', 'runtime_resources.py', 'resource_installation.py', 'general_pi_resource_seed.py', 'bounded_mcp.py', 'native_environment.py', 'data_gateway_mcp.py', 'data_gateway_relay.py', 'data_gateway_views.py', 'gateway_connections.py', 'gateway_connections_runtime.py', 'gateway_diagnostics.py', 'grid_source_topology.py', 'grid_electrical_view.py', 'resources/gateway-electrical-view-v1.schema.json', 'resources/gateway-electrical-view-v2.schema.json', 'resources/general-data-gateway.mjs',
                                  'resources/investigation-skills.mjs', 'progress.py', 'answer_presentation.py', 'native_tool_diagnostics.py', 'native_timing.py', 'stream_progress.py', 'resource_manifest.py', 'native_resource_staging.py', 'native_resource_references.py', 'native_resource_ranges.py', 'resource_range_contract.py',
                                  'native_research_bridge.py', 'native_graph_context.py', 'native_graph_events.py',
-                                 'native_product_roles.py', 'continuation_resources.py', 'resources/general-research.mjs', 'resources/research-guidance.mjs',
+                                 'native_product_roles.py', 'product_delivery_policy.py', 'continuation_resources.py', 'resources/general-research.mjs', 'resources/research-guidance.mjs',
                                  'application_capacity.py', 'capacity_contract.py', 'resources/application-capacity.json', 'resources/runtime-limits.mjs',
                                  'resources/research-tools.mjs', 'resources/execution-guidance.mjs', 'resources/model-request-capture.mjs', 'resources/model-context-input.mjs',
                                  'resources/general-context.mjs', 'resources/general-sdk.mjs', 'resources/general-tool-discovery.mjs', 'resources/tool-result-context.mjs', 'resources/committed-delivery.mjs', 'resources/systematic-diagnosis.mjs', 'resources/general-mcp.mjs', 'resources/task-record-tools.mjs', 'resources/resource-reference-tools.mjs',

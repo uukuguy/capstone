@@ -35,8 +35,8 @@ def test_committed_limited_selection_classifies_only_current_declared_core_files
     files = collect_artifacts(tmp_path, 'task_one', 'attempt_one', presentation=receipt)
     by_path = {x['metadata']['path']: x['metadata'] for x in files}
     assert by_path['report.html']['presentation_role'] == 'primary'
-    assert by_path['metrics.csv']['presentation_role'] == 'primary'
-    assert by_path['process.py']['presentation_role'] == 'support'
+    assert by_path['metrics.csv']['presentation_role'] == 'support'
+    assert 'process.py' not in by_path
     assert 'presentation_role' not in by_path['unselected.txt']
     assert by_path['report.html']['delivery_status'] == 'limited'
     assert by_path['report.html']['delivery_limitations'] == ['Numerical check failed; draft retained for human review.']

@@ -1050,6 +1050,54 @@ class HarnessAttemptRunner:
                 for field in ('answer_core_summary', 'task_state_report', 'work_fulfillment', 'work_application'):
                     terminal_payload.pop(field, None)
             terminal_payload["answer"] = admitted_answer
+            gate = getattr(self._runtime, 'product_delivery_gate', None)
+            if isinstance(gate, Mapping):
+                gate_status = gate.get('status')
+                if gate_status == 'limited':
+                    code = str(gate.get('limitation_code') or 'missing_required_primary_table')
+                    message = gate.get('limitation_message')
+                    terminal_payload['delivery_status'] = 'limited'
+                    terminal_payload['limitation_code'] = code
+                    limitations = list(terminal_payload.get('delivery_limitations') or [])
+                    entry = message if isinstance(message, str) and message else code
+                    if entry not in limitations:
+                        limitations.append(entry)
+                    terminal_payload['delivery_limitations'] = limitations
+                    if admission is None:
+                        admission = {'mode': 'limited', 'assurance': 'limited', 'diagnostic_codes': [code]}
+                    else:
+                        admission = dict(admission)
+                        admission['mode'] = 'limited'
+                        admission['assurance'] = 'limited'
+                        codes = list(admission.get('diagnostic_codes') or [])
+                        if code not in codes:
+                            codes.append(code)
+                        admission['diagnostic_codes'] = codes
+                    fulfillment_doc = terminal_payload.get('work_fulfillment')
+                    if isinstance(fulfillment_doc, Mapping) and fulfillment_doc.get('outcome') in ('complete', 'reported'):
+                        terminal_payload['work_fulfillment'] = {
+                            **dict(fulfillment_doc),
+                            'outcome': 'limited',
+                            'gap_count': max(1, int(fulfillment_doc.get('gap_count') or 0)),
+                        }
+                elif gate_status == 'completed':
+                    reuse_refs = gate.get('verified_prior_reuse_refs')
+                    if isinstance(reuse_refs, list) and reuse_refs:
+                        from .product_delivery_gate import _is_valid_prior_reuse_ref
+                        valid_reuse_refs = [
+                            dict(item) for item in reuse_refs
+                            if _is_valid_prior_reuse_ref(item)
+                        ]
+                        if valid_reuse_refs:
+                            terminal_payload['verified_prior_reuse_refs'] = valid_reuse_refs
+                            terminal_payload['reuse_verified_product'] = {
+                                **valid_reuse_refs[0],
+                                'verified': True,
+                            }
+                if gate.get('requires_table_delivery'):
+                    terminal_payload['requires_table_delivery'] = True
+                if gate.get('claims_file_delivery'):
+                    terminal_payload['claims_file_delivery'] = True
             self._publish_shadow_decision(claim, plan)
             if admission is not None:
                 terminal_payload["admission"] = admission

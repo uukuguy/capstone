@@ -257,7 +257,7 @@ def test_synthesize_and_publish_host_generated_artifacts_match_frontend_contract
     assert outputs[0][0]["media_type"] == "text/html"
     assert outputs[0][0]["presentation_role"] == "primary"
     assert outputs[1][0]["media_type"] == "text/markdown"
-    assert outputs[1][0]["presentation_role"] == "primary"
+    assert outputs[1][0]["presentation_role"] == "support"
 
     objects = _MemoryObjects()
     for desc, data in outputs:

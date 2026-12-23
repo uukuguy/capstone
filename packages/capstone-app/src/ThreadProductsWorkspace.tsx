@@ -76,7 +76,33 @@ function newestFirst(a: ProductEntry, b: ProductEntry) {
 
 function defaultProduct(items: ProductEntry[], attemptId?: string) {
   const available = items.filter(item => item.ref.origin !== 'process_record' && (!attemptId || item.ref.attempt_id === attemptId)).sort(newestFirst)
-  return available.find(item => item.source.presentation_role === 'primary') ?? available.find(item => item.ref.scope === 'task') ?? available[0]
+  return available.find(item => item.source.presentation_role === 'primary' && item.lineage?.is_current !== false)
+    ?? available.find(item => item.source.presentation_role === 'primary')
+    ?? available.find(item => item.ref.scope === 'task')
+    ?? available[0]
+}
+
+/** Collapse superseded running previews when a completed entry shares (attempt_id, artifact_id). */
+function collapseSupersededRunningEntries(items: readonly ProductEntry[]): ProductEntry[] {
+  const completedKeys = new Set<string>()
+  for (const item of items) {
+    if (
+      item.ref.origin === 'native_file'
+      && item.source_status === 'completed'
+      && typeof item.ref.attempt_id === 'string' && item.ref.attempt_id.length > 0
+      && typeof item.source.artifact_id === 'string' && item.source.artifact_id.length > 0
+    ) {
+      completedKeys.add(`${item.ref.attempt_id}\0${item.source.artifact_id}`)
+    }
+  }
+  if (!completedKeys.size) return [...items]
+  return items.filter(item => !(
+    item.ref.origin === 'native_file'
+    && item.source_status === 'running'
+    && typeof item.ref.attempt_id === 'string' && item.ref.attempt_id.length > 0
+    && typeof item.source.artifact_id === 'string' && item.source.artifact_id.length > 0
+    && completedKeys.has(`${item.ref.attempt_id}\0${item.source.artifact_id}`)
+  ))
 }
 
 /** Host-bound available primary files from the exact instruction may open once. */
@@ -348,7 +374,9 @@ export default function ThreadProductsWorkspace({
       if (controller.signal.aborted || token !== generation.current) return
       if (query.cursor && page.hasMore && page.nextCursor === query.cursor) throw new Error('目录游标未前进，请重试。')
       const items = older ? [...(current?.items || []), ...loaded] : loaded
-      const unique = [...new Map(items.filter(item => item.ref.thread_id === threadId).map(item => [productRefKey(item.ref), item])).values()]
+      const unique = collapseSupersededRunningEntries([
+        ...new Map(items.filter(item => item.ref.thread_id === threadId).map(item => [productRefKey(item.ref), item])).values(),
+      ])
       setDirectory({ threadId, items: unique, more: page.hasMore, cursor: page.nextCursor })
       onIndexLoaded?.(unique)
       if (requested && consumedRequest.current !== requestedKey) {

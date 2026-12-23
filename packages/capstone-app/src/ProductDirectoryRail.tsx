@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Archive, BarChart3, Code, FileSpreadsheet, FileText, FileType2, FolderCheck, Globe, Image, Search, Table } from 'lucide-react'
 import { latestProductVersions, productRefKey, type ProductEntry } from './threadProducts'
 import { nativePreviewMedia } from './NativeArtifactsWorkspace'
@@ -179,7 +179,7 @@ export function ProductDirectoryList({
 
     for (const entry of items) {
       const key = productRefKey(entry.ref)
-      if (!latestKeys.has(key)) {
+      if (!latestKeys.has(key) || entry.lineage?.is_current === false) {
         history.push(entry)
       } else if (entry.ref.origin === 'process_record') {
         records.push(entry)
@@ -192,65 +192,114 @@ export function ProductDirectoryList({
       }
     }
 
+    primary.sort((a, b) => {
+      const currentDiff = Number(b.lineage?.is_current === true) - Number(a.lineage?.is_current === true)
+      if (currentDiff !== 0) return currentDiff
+      return (b.lineage?.version_ordinal ?? 0) - (a.lineage?.version_ordinal ?? 0)
+    })
+    history.sort((a, b) =>
+      (b.lineage?.version_ordinal ?? 0) - (a.lineage?.version_ordinal ?? 0)
+      || b.ref.event_seq - a.ref.event_seq,
+    )
+
     return [
-      { id: 'deliveries', title: '任务交付', items: deliveries },
       { id: 'primary', title: '主要制品', items: primary },
+      { id: 'deliveries', title: '任务交付', items: deliveries },
       { id: 'support', title: '支撑图表与数据', items: support },
       { id: 'records', title: '过程制品与记录', items: records },
       { id: 'history', title: '历史版本', items: history },
     ].filter(group => group.items.length > 0)
   }, [items])
 
+  const onlyHistory = groups.length === 1 && groups[0].id === 'history'
+  const selectedInHistory = Boolean(
+    selectedKey && groups.find(g => g.id === 'history')?.items.some(e => productRefKey(e.ref) === selectedKey),
+  )
+  const [historyOpen, setHistoryOpen] = useState(() => onlyHistory || selectedInHistory)
+
+  useEffect(() => {
+    if (onlyHistory || selectedInHistory) {
+      setHistoryOpen(true)
+    }
+  }, [onlyHistory, selectedInHistory])
+
   if (!items.length) {
     return <p className="wb-prod-empty" role="status">{emptyMessage}</p>
   }
 
+  const renderGroupList = (groupItems: readonly ProductEntry[], isHistory: boolean) => (
+    <ul className="wb-prod-list">
+      {groupItems.map(entry => {
+        const key = productRefKey(entry.ref)
+        const sizeText = formatProductBytes(entry.byte_size)
+        const badge = productBadgeLabel(entry)
+        const eligible = isBundleEligible(entry)
+        const showCurrent = Boolean(entry.lineage?.is_current) && !isHistory
+        const versionBadge = entry.lineage
+          ? `v${entry.lineage.version_ordinal} · ${showCurrent ? '当前' : '历史'}`
+          : null
+        return (
+          <li key={key} className="wb-prod-row">
+            {multiSelect && (
+              <input
+                type="checkbox"
+                className="wb-prod-check"
+                aria-label={`选择 ${entry.title}`}
+                disabled={!eligible}
+                checked={checkedKeys.has(key)}
+                onChange={() => onToggleCheck(entry)}
+              />
+            )}
+            <button
+              type="button"
+              className="wb-prod-item"
+              aria-label={`查看：${entry.title}`}
+              aria-current={key === selectedKey ? 'true' : undefined}
+              aria-pressed={key === selectedKey}
+              onClick={() => onSelect(entry)}
+            >
+              <span className="wb-prod-item-icon"><ProductFormatIcon entry={entry} size={14} /></span>
+              <span className="wb-prod-item-main">
+                <span className="wb-prod-item-title">{entry.title}</span>
+                <span className="wb-prod-item-meta">
+                  <span className="wb-badge is-slate">{badge}</span>
+                  {versionBadge ? (
+                    <span className={showCurrent ? 'wb-badge' : 'wb-badge is-slate'}>{versionBadge}</span>
+                  ) : entry.ref.revision ? (
+                    <span>v{entry.ref.revision}</span>
+                  ) : null}
+                  {sizeText ? <span>{sizeText}</span> : null}
+                </span>
+              </span>
+            </button>
+          </li>
+        )
+      })}
+    </ul>
+  )
+
   return (
     <div className="wb-prod-groups">
       {groups.map(group => (
-        <section key={group.id} className="wb-prod-group" aria-label={group.title}>
-          <h4 className="wb-prod-group-title">{group.title} ({group.items.length})</h4>
-          <ul className="wb-prod-list">
-            {group.items.map(entry => {
-              const key = productRefKey(entry.ref)
-              const sizeText = formatProductBytes(entry.byte_size)
-              const badge = productBadgeLabel(entry)
-              const eligible = isBundleEligible(entry)
-              return (
-                <li key={key} className="wb-prod-row">
-                  {multiSelect && (
-                    <input
-                      type="checkbox"
-                      className="wb-prod-check"
-                      aria-label={`选择 ${entry.title}`}
-                      disabled={!eligible}
-                      checked={checkedKeys.has(key)}
-                      onChange={() => onToggleCheck(entry)}
-                    />
-                  )}
-                  <button
-                    type="button"
-                    className="wb-prod-item"
-                    aria-label={`查看：${entry.title}`}
-                    aria-current={key === selectedKey ? 'true' : undefined}
-                    aria-pressed={key === selectedKey}
-                    onClick={() => onSelect(entry)}
-                  >
-                    <span className="wb-prod-item-icon"><ProductFormatIcon entry={entry} size={14} /></span>
-                    <span className="wb-prod-item-main">
-                      <span className="wb-prod-item-title">{entry.title}</span>
-                      <span className="wb-prod-item-meta">
-                        <span className="wb-badge is-slate">{badge}</span>
-                        {entry.ref.revision ? <span>v{entry.ref.revision}</span> : null}
-                        {sizeText ? <span>{sizeText}</span> : null}
-                      </span>
-                    </span>
-                  </button>
-                </li>
-              )
-            })}
-          </ul>
-        </section>
+        group.id === 'history' ? (
+          <details key={group.id} className="wb-prod-group wb-prod-history" open={historyOpen}>
+            <summary
+              className="wb-prod-group-title wb-prod-history-summary"
+              onClick={event => {
+                event.preventDefault()
+                setHistoryOpen(open => !open)
+              }}
+            >
+              {group.title} ({group.items.length})
+            </summary>
+            {historyOpen ? renderGroupList(group.items, group.id === 'history') : null}
+          </details>
+        ) : (
+          <section key={group.id} className="wb-prod-group" aria-label={group.title}>
+            <h4 className="wb-prod-group-title">{group.title} ({group.items.length})</h4>
+            {renderGroupList(group.items, group.id === 'history')}
+          </section>
+        )
       ))}
     </div>
   )

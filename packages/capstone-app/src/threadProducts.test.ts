@@ -45,3 +45,15 @@ it('shows latest proven host file version and preserves exact historic reference
  expect(result.history[0].ref).toBe(first.ref)
  expect(latestProductVersions([{...first,source:{}},second]).latest).toHaveLength(2)
 })
+
+it('parses optional lineage with zero-break fallback and groups historical versions by lineage',()=>{
+ const v1={...entry,ref:{...ref,product_id:'v1',event_seq:10},lineage:{logical_key:'work_one:primary:table',version_ordinal:1,supersedes_product_id:null,is_current:false}}
+ const v2={...entry,ref:{...ref,product_id:'v2',event_seq:20,digest:'b'.repeat(64)},lineage:{logical_key:'work_one:primary:table',version_ordinal:2,supersedes_product_id:'v1',is_current:true}}
+ const parsed=parseProductIndex({schema:'capstone-product-index/1',thread_id:'thr_one',products:[v1,v2],has_more:false,next_cursor:null},'thr_one')
+ expect(parsed.products[0].lineage).toEqual(v1.lineage)
+ expect(parsed.products[1].lineage).toEqual(v2.lineage)
+ const grouped=latestProductVersions(parsed.products)
+ expect(grouped.latest).toEqual([parsed.products[1]])
+ expect(grouped.history).toEqual([parsed.products[0]])
+ expect(()=>parseProductIndex({schema:'capstone-product-index/1',thread_id:'thr_one',products:[{...entry,lineage:{logical_key:'',version_ordinal:0,supersedes_product_id:null,is_current:true}}],has_more:false,next_cursor:null},'thr_one')).toThrow()
+})
