@@ -67,19 +67,21 @@ def recover_exited_native_deliveries(service, executor) -> int:
                             artifacts.append(artifact)
                     if len(artifacts) == len(projected):
                         answer, summary = result.answer, None
+                        limited = False
                         if binding['delivery_recovery_format'] == 'formal-and-core/1':
                             from .answer_layout import reader_bundle, resolve_answer_layout
-                            from .answer_presentation import UNCONFIRMED
+                            from .answer_presentation import saved_file_reply
                             layout = resolve_answer_layout(answer)
                             if layout:
                                 answer, summary = layout.formal_markdown, layout.summary_markdown
                             elif (bundle := reader_bundle(answer)) is not None:
                                 answer, summary = bundle.answer, bundle.summary
                             else:
-                                answer = UNCONFIRMED
+                                limited = True
+                                answer = saved_file_reply(artifacts)
                         payload = terminal_payload_for_admission(
                             AdmittedAttemptAnswer(answer, 'limited', 'limited')
-                            if binding['delivery_recovery_format'] == 'formal-and-core/1' and answer == UNCONFIRMED
+                            if limited
                             else AdmittedAttemptAnswer(answer, 'offline_information', 'general_knowledge'))
                         if summary:
                             payload['answer_core_summary'] = summary

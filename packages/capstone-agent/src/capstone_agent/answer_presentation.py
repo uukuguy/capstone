@@ -14,6 +14,24 @@ _FORMAT_NOTICE = '> 回答格式异常。已保留可确认的正式回答。'
 UNCONFIRMED = '答复格式异常，无法确认正式正文。如有已保存的制品，可继续查看和下载。可以在本会话继续下达指令。'
 
 
+def saved_file_reply(artifacts):
+    """Report storage only. The attempt stays limited and owns its file cards."""
+    saved = [item for item in artifacts if item.get('source_status') == 'completed'
+             and item.get('download_url') and item.get('size_bytes', 0) > 0]
+    if not saved:
+        return '本次未能生成可用的答复。请在本会话中重试。'
+    primary = [item for item in saved if item.get('presentation_role') == 'primary']
+    if not primary:
+        return '本次已保存过程文件。请打开本条回复下方的文件卡片查看。最终结果仍需确认。'
+    # Names come from untrusted inputs. Never interpret them as Markdown or links.
+    names = [item['file_name'] for item in primary[:4]]
+    if all(re.fullmatch(r'[\w. ()（）-]{1,96}', name) for name in names):
+        labels = '、'.join(f'《{name}》' for name in names)
+        suffix = '等文件' if len(primary) > len(names) else ''
+        return f'已保存{labels}{suffix}。请点击本条回复下方的文件卡片查看或下载。'
+    return '已保存主要输出。请点击本条回复下方的文件卡片查看或下载。'
+
+
 class AnswerPresentationError(ValueError):
     """The public answer cannot be isolated from its presentation envelope."""
 

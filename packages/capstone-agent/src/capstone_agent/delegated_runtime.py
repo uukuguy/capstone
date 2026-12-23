@@ -650,7 +650,7 @@ class DelegatedRuntime:
         self._general_results[goal['goal_id']] = result
         document = result.to_document()
         try:
-            self._publish_artifacts(result, request, on_event, control)
+            saved_files = self._publish_artifacts(result, request, on_event, control)
         except PartialArtifactDelivery as error:
             if (result.status != 'completed' or result.failure is not None
                     or getattr(self, '_goal_response_enabled', False)
@@ -741,11 +741,11 @@ class DelegatedRuntime:
                 return result.status, layout.formal_markdown
         if core_reply and result.status == 'completed':
             from .answer_layout import reader_bundle
-            from .answer_presentation import UNCONFIRMED
+            from .answer_presentation import saved_file_reply
             bundle = reader_bundle(result.answer)
             if bundle is None:
                 self._emit(on_event, {'native_type': 'answer_presentation_invalid'})
-                return 'blocked', UNCONFIRMED
+                return 'blocked', saved_file_reply(saved_files)
             if track_business_state:
                 from .thread_work import checked_business_report
                 try:
@@ -784,6 +784,7 @@ class DelegatedRuntime:
             control = NodeControl(control.check, time.monotonic() + request.timeout_seconds)
         artifacts = project_native_artifacts(self._claim, result, expected_parent_attempt_id=request.parent_attempt_id)
         self._publish_artifact_descriptors(artifacts, result.task_id, on_event, control)
+        return artifacts if self._artifact_store is not None else ()
 
     def _publish_report_artifacts(
         self,

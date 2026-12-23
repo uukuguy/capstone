@@ -2,6 +2,22 @@ import pytest
 from capstone_agent.answer_presentation import public_answer
 
 
+def test_saved_file_reply_uses_only_verified_current_outputs():
+    from capstone_agent.answer_presentation import saved_file_reply
+    primary = dict(source_status='completed', presentation_role='primary',
+                   download_url='/download', file_name='结果_校核版.json', size_bytes=400)
+    support = dict(primary, file_name='debug.py', presentation_role='support')
+    reply = saved_file_reply([support, primary, dict(primary, file_name='summary.csv')])
+    assert '结果_校核版.json' in reply and 'summary.csv' in reply and '文件卡片' in reply
+    assert 'debug.py' not in reply and '完成' not in reply
+    assert '过程文件' in saved_file_reply([support])
+    for change in [{'download_url': ''}, {'size_bytes': 0}, {'source_status': 'running'}]:
+        assert '已保存' not in saved_file_reply([{**primary, **change}])
+    assert '已保存' not in saved_file_reply([])
+    assert 'https' not in saved_file_reply([dict(primary, file_name='[x](https://example.org)')])
+
+
+
 def test_native_answer_recovers_only_one_explicit_body_from_duplicate_markers():
     text = 'Unpublished preamble <capstone-answer><capstone-answer>Saved report.</capstone-answer></capstone-answer>'
     assert public_answer(text, recover_unique=True).startswith('Saved report.\n\n')
