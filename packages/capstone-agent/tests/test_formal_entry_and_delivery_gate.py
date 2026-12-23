@@ -102,6 +102,21 @@ def test_g1_counterexample_rejected_before_commit_and_reformatted_admitted():
     assert resolve_answer_layout(view_json) is not None
 
 
+def test_presentation_admitted_works_inside_isolated_general_pi_without_kernel_application(monkeypatch):
+    """general-pi container ships only capability_agent.runtime, never capability_agent.application."""
+    import sys
+    monkeypatch.setitem(sys.modules, "capability_agent.application", None)
+    monkeypatch.setitem(sys.modules, "capability_agent.application.answer_format", None)
+
+    assert _presentation_admitted("潮流收敛指电力系统潮流方程迭代满足收敛精度要求。", "formal-and-core/1")
+    assert not _presentation_admitted(G1_COUNTEREXAMPLE_UNADMITTED, "formal-and-core/1")
+    assert _presentation_admitted(G1_REFORMATTED_MARKDOWN, "formal-and-core/1")
+    assert _presentation_admitted(json.dumps({"answer": "已完成计算。", "summary": "收敛。"}, ensure_ascii=False), "formal-and-core/1")
+    assert not _presentation_admitted('{"answer":"一","summary":"二"}{"extra":1}', "formal-and-core/1")
+    view_json = json.dumps({"schema": SCHEMA, "verdict": "收敛。"}, ensure_ascii=False)
+    assert _presentation_admitted(view_json, "formal-and-core/1")
+
+
 def test_entry_mode_table_and_validate_submission_default_aligned():
     assert len(ENTRY_MODE) == 12
     assert ENTRY_MODE[True, True, "omitted"] == "aligned"

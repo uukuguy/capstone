@@ -118,11 +118,43 @@ def _is_metadata_delivery(value: str) -> bool:
 
 
 def _presentation_admitted(answer: str, answer_format: str | None) -> bool:
-    """Match the exact downstream delivery presentation gate before commit."""
-    from .answer_layout import admit_native_answer, reader_text, resolve_answer_layout
-    if answer_format == "formal-and-core/1":
-        return resolve_answer_layout(answer) is not None or admit_native_answer(answer, core=True) is not None
-    return reader_text(answer)
+    """Match the exact downstream delivery presentation gate before commit.
+
+    Runs inside both the host worker and the isolated general-pi container, so
+    it must not require ``capability_agent.application`` to be installed.
+    """
+    from .answer_layout import resolve_answer_layout
+    from .answer_presentation import unique_fields
+    from .reader_admission import allows_projection, candidate, reader_text
+
+    if reader_text(answer):
+        return True
+    if answer_format != "formal-and-core/1":
+        return False
+    cand = candidate(answer)
+    if cand.startswith("{"):
+        try:
+            fields, end = json.JSONDecoder(strict=False, object_pairs_hook=unique_fields).raw_decode(cand)
+        except (ValueError, RecursionError):
+            fields, end = None, 0
+        else:
+            if cand[end:].strip() and isinstance(fields, dict) and (
+                "answer" in fields or cand[end:].lstrip().startswith(("{", "["))
+            ):
+                return False
+        layout = resolve_answer_layout(cand)
+        if layout is not None and allows_projection(answer):
+            return True
+        if (isinstance(fields, dict) and not cand[end:].strip()
+                and "answer" in fields and not (fields.keys() - {"answer", "summary", "task_state_report"})
+                and isinstance(fields.get("answer"), str) and fields["answer"].strip()
+                and isinstance(fields.get("task_state_report", {}), dict)):
+            summary = fields.get("summary")
+            if summary is not None and not isinstance(summary, str):
+                return False
+            return (allows_projection(answer) and reader_text(fields["answer"])
+                    and (not summary or reader_text(summary)))
+    return False
 
 
 def _presentation_rejection_diagnostic(answer: str, answer_format: str | None) -> str:
