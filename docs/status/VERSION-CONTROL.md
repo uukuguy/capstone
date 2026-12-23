@@ -1462,7 +1462,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 分支 | 职责 | 当前状态 | 下一步 |
 | --- | --- | --- | --- |
-| dev | 自主工作、执行控制与真实电网算例 | 已合入 #819（真实电网算例 P0 与 r39 多站等值）、#821（local-dev 锁定 App 工作树）与 #822/#824（网关版本与契约自动对齐），`local-dev` 同版运行 `14e419aed`。 | 对接本机 r39 网关验收 `SGAI-AH4` 并推进 P1 拓扑联动；继续推进 `shared-agent` 场站排序验收 |
+| dev | 自主工作、执行控制与真实电网算例 | 已合入 #829（SGAI 7 预置算例与状态机双引擎统一执行）、#830（XML 编码预览与异常正文保留主产物回执）与 #832（制品交付形式化闭环 PD1–PD7 及 16 站 `station-ranking-v1` 双重验收），`local-dev` 同版运行新基准 `4d9ee8d2c`（镜像 `9b6b8594f857`）。 | 基于 `dev` 新基准 `4d9ee8d2c` 开展实战级验证与校准 |
 
 ## 功能包前沿
 
@@ -1625,7 +1625,9 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 提交 | 通道 | 名称 | 状态 | 功能增量 | 功能包 |
 | --- | --- | --- | --- | --- | --- | --- |
-| local-dev-gateway-align-1222 | 14e419aed | main | local-dev 锁定 App 与网关自动对齐 | #821/#822/#824 已合入，local-dev 同版重建通过 | `deploy/rebuild_local.sh` 分离锁定工作树 `.capstone-agent/local-dev-app` 并替换旧 Vite；`GatewayConnectionRegistry` 周期检测漂移自动重载契约（progressive 零误触发）与前端事件广播 | shared-agent |
+| product-delivery-closure-1224 | 4d9ee8d2c | main | 制品交付形式化闭环（PD1–PD7）与新开发基准 | #832 已合入，local-dev 同版重建 `4d9ee8d2c` 通过 | Lean 4 `ProductDelivery.lean`（7 定理/7 变异/84 判定）、`ProductDelivery.tla`（358 状态/7 真实入口反例回放）、白名单草稿隔离、唯一 `primary` 收敛、4 元组幂等终态密封、跨轮不可变版本链与 PD6 答案-主表终态门禁；16 站 `station-ranking-v1` 7 轮 0 违规且 16/16 与 `reference.csv` 精确对齐。[设计](../superpowers/specs/2026-12-23-product-delivery-formal-closure-design.md) | shared-agent |
+| sgai-presets-unified-1223 | fb56cd953 | main | SGAI 7 预置算例与状态机双引擎统一执行 | #829 已合入，曾用于 local-dev 重建 | 全部 7 个 pandapower 可算 SGAI 预置算例（`SGAI-AH4`、`SGAI-L01`–`L06`）统一进入注册算例与输入区「电网算例」，普通/企业会话接入状态机执行链并实现两态上下文隔离与 `PypsaDomainToolService` | national-grid-cases |
+| local-dev-gateway-align-1222 | 14e419aed | main | local-dev 锁定 App 与网关自动对齐 | #821/#822/#824 已合入，曾用于 local-dev 重建 | `deploy/rebuild_local.sh` 分离锁定工作树 `.capstone-agent/local-dev-app` 并替换旧 Vite；`GatewayConnectionRegistry` 周期检测漂移自动重载契约（progressive 零误触发）与前端事件广播 | shared-agent |
 | national-grid-cases-1222 | 18d074f45 | main | 真实电网算例 P0 与 r39 多站等值 | #819 已合入，曾用于 local-dev 重建 | Lean 4 共享策略、GridCase.tla 回放、pandapower/PyPSA 制品闭环、r39 station_equivalent 与旧网关降级。[P0 设计](../superpowers/specs/2026-12-22-national-grid-cases-design.md) | national-grid-cases |
 | dky3-work-1220 | 333316b6c | feature | 网关自动初始化 | 两端就绪，业务部分通过 | 画像与目录摘要一致。工作区经验独立。[实测记录](../reviews/2026-12-20-dky3-dev.md) | shared-agent |
 | dky3-users-1220 | f03f6990b | feature | 三区直接发送与执行进展 | 三端真实任务与接口读回通过 | 直接发送、独立停止和网关初始化。[上线核验](../reviews/2026-12-20-dky3-user.md) | shared-agent |
@@ -2065,7 +2067,9 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 全览角色 | 所属分支 | 功能摘要 | 展示状态 |
 | --- | --- | --- | --- | --- |
-| local-dev-gateway-align-1222 | 本地开发来源 | dev | local-dev 锁定重建提交的独立 Vite 工作树并自动替换旧进程；已连接网关周期检测版本/契约漂移并自动对齐 | #821/#822/#824 已合入，local-dev 浏览器/API/执行器同版显示 14e419aed（镜像 6ffbac0912c5）。 |
+| product-delivery-closure-1224 | 本地开发来源 | dev | 制品交付 Lean/TLA+ 形式化闭环（PD1–PD7）与跨轮不可变版本链；白名单草稿隔离、唯一主表与终态门禁 | #832 已合入，local-dev 同版运行 `4d9ee8d2c`（镜像 `9b6b8594f857`）；16 站 `station-ranking-v1` 7 轮 0 违规且 16/16 精确匹配真值。 |
+| sgai-presets-unified-1223 | 历史本地开发来源 | dev | 7 个 SGAI 预置算例与 IEEE-39 统一入口；状态机统一双引擎执行与两态上下文隔离 | #829 已合入，已纳入 `4d9ee8d2c` 基线。 |
+| local-dev-gateway-align-1222 | 历史本地开发来源 | dev | local-dev 锁定重建提交的独立 Vite 工作树并自动替换旧进程；已连接网关周期检测版本/契约漂移并自动对齐 | #821/#822/#824 已合入，local-dev 已升级至 `4d9ee8d2c`。 |
 | national-grid-cases-1222 | 历史本地开发来源 | dev | 真实电网算例发现与双引擎闭环；Lean/TLA+ 策略与 r39 多站等值适配 | #819 已合入，local-dev 已升级至 14e419aed；待本机 r39 实测。 |
 | dky3-work-1220 | 开发候选 | fix/work-wake-activation-limits-20261219 | 自动预读网关画像和目录；分工作区合并 | 两端目录 47 项。多轮结果不一致，后续候选未切换。 |
 | dky3-users-1220 | 三区三端 | fix/work-wake-activation-limits-20261219 | 执行中直接发送；独立停止与紧凑上下文 | 三端开启自主执行。灰度与稳定版验证会话各 2 条步骤，两个接口读回通过。 |
@@ -2490,6 +2494,14 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 编号 | 工作包 | 来源 | 目标 | 状态 | 交付范围 |
 | --- | --- | --- | --- | --- | --- |
+| 832 | 制品交付状态机形式化验证闭环（PD1–PD7） | feat/product-delivery-formal-closure-1223 | dev | MERGED | `4d9ee8d2c` 新增 `ProductDelivery.lean`（7 定理/7 变异/84 判定）、`ProductDelivery.tla`（358 状态/7 真实运行入口反例回放）、白名单草稿隔离、唯一 `primary` 收敛、4 元组幂等密封、跨轮版本链与 PD6 答案-主表门禁；Lean 7/7、TLC 6/6、Vitest 129/129、16 站 `station-ranking-v1` 7 轮 0 违规且 16/16 精确对齐真值；Kernel 零改动。[设计](../superpowers/specs/2026-12-23-product-delivery-formal-closure-design.md) |
+| 831 | 三区稳定版文件交付台账同步 | docs/stable-delivery-1223 | dev | MERGED | `b2459ae4d` 同步 `dky3-stable` `e812f6d2f` 部署与 PR #830 回流记录。 |
+| 830 | XML 编码预览与异常正文保留主产物回执 | fix/xml-resource-preview-1223 | dev | MERGED | `802f1cc7c` 支持中文 XML 声明编码预览，并在答复封装异常时保留本轮已持久化主文件回执。 |
+| 829 | SGAI 7 预置算例与状态机双引擎统一执行 | feat/sgai-presets-unified-execution | dev | MERGED | `fb56cd953` 集成 7 个 pandapower 可算 SGAI 预置算例、新增 `PypsaDomainToolService`、统一状态机两态上下文隔离执行与输入区「电网算例」选择器。 |
+| 828 | 新建会话左栏保留与 v2 请求头修复 | fix/new-session-sidebar-and-v2-header-1223 | dev | MERGED | `6fccc94d7` 保持新建无模型会话显示于左栏并为 `grid-sources` 附带协议 v2 请求头。 |
+| 827 | r39 网关目录兼容适配 | fix/r39-catalog-compat-1223 | dev | MERGED | `a5134c3b6` 兼容 r39 整数型 `series_version`/`model_scope` 与模型库拓扑结构。 |
+| 826 | 新会话网关已连时开放电网图分页 | fix/new-session-grid-tab-1223 | dev | MERGED | `4a358f3d1` 网关已连接时在新会话展示电网图分页（后续在 #829 收敛为统一预置算例入口）。 |
+| 825 | local-dev 14e419aed 与 #824 控制台账 | docs/local-dev-14e419aed-control-1223 | dev | MERGED | `ae01e2d24` 同步 `local-dev` `14e419aed` 与 PR #824 控制台账。 |
 | 824 | progressive 网关零误触发对齐与保留 server_info | fix/progressive-gateway-align-noop-1222 | dev | MERGED | `14e419aed` 修复 progressive 目录不含 `server_info` 导致的周期重复重载并保留 `server_version`（151 pytest 与 Linux 门禁通过）。 |
 | 823 | local-dev 与网关自动对齐台账收口 | docs/local-dev-gateway-align-control-1222 | dev | MERGED | `4f8f3e8da` 同步 PR #821–#822 台账并实证主仓库 HEAD 前移后 `local-dev` 零版本漂移。 |
 | 822 | 已连接网关版本与契约自动对齐 | fix/gateway-auto-align-1222 | dev | MERGED | `cab18ca81` 周期健康检查检测 `source_sha256`/`server_info`/`progressive` 漂移自动重载契约并广播 `capstone-gateway-changed`（245 pytest、40 Vitest、`tsc` 与 Linux 门禁通过）。 |
@@ -3292,7 +3304,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 环境 | 最近记录的来源 | 状态 | 入口或证据 |
 | --- | --- | --- | --- |
-| local-dev | 全角色 `14e419aed` | 浏览器显示 `local-dev · 14e419aed`。API、三 Worker 与执行器同源重建通过（镜像 `6ffbac0912c5`）；Vite 运行于锁定工作树 `.capstone-agent/local-dev-app`，已连接网关支持周期自动版本/契约对齐（progressive 零误触发）。 | 本地入口 http://127.0.0.1:5174/ [P0 设计](../superpowers/specs/2026-12-22-national-grid-cases-design.md) |
+| local-dev | 全角色 `4d9ee8d2c` | 浏览器显示 `local-dev · 4d9ee8d2c`。API、三 Worker 与执行器同源重建通过（镜像 `9b6b8594f857`）；Vite 运行于锁定工作树 `.capstone-agent/local-dev-app`，已包含 PR #829–#832（制品交付 PD1–PD7 形式化闭环与 SGAI 7 预置算例）。 | 本地入口 http://127.0.0.1:5174/ [闭环设计](../superpowers/specs/2026-12-23-product-delivery-formal-closure-design.md) |
 | intranet-dev | 全角色源码 `4a638740` | API/worker同镜像1505ca2277ec；native0b6cf818b596；默认模型/网关与数据保留 | App http://192.168.72.63:5173/；健康、真实短任务和文件下载哈希通过；浏览器未验收。[验证](../reports/2026-11-09-intranet-development-update.md) |
 | dky3-dev | 全角色 `c29c0417e` | 浏览器显示 c29c0417e。重启、网关、历史和独立审计通过。 | 开发入口 http://192.168.72.66:5176/ [验证](../reviews/2026-12-22-harness-verification.md) |
 | dky3-canary | 全角色 `8553dee82` | 保留原已验证镜像，App `b77744e69cba`。 | 灰度入口 http://192.168.72.66:5175/ [验证](../reviews/2026-12-21-attachment-delivery.md) |
