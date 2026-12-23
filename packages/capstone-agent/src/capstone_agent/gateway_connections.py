@@ -383,6 +383,24 @@ class GatewayConnectionRegistry:
                 raise
             return self.snapshot()
 
+    def remove(self, identifier, *, commit_guard=None):
+        with self._mutation:
+            self._ensure_open()
+            with self._lock:
+                if not any(item['id'] == identifier for item in self._document['entries']):
+                    raise GatewayError('gateway_connection_not_found')
+            with commit_guard() if commit_guard is not None else nullcontext():
+                with self._lock:
+                    self._commit(lambda doc: (
+                        doc.__setitem__('entries', [item for item in doc['entries'] if item['id'] != identifier]),
+                        doc.pop('selected_id', None) if doc.get('selected_id') == identifier else None,
+                    ))
+                    self._health.pop(identifier, None)
+                    removed_access = self._accesses.pop(identifier, None)
+                    if self._access is not None and (removed_access is self._access or self._document.get('selected_id') is None):
+                        self._access = None
+            return self.snapshot()
+
     def prepare_selected(self):
         with self._lock:
             selected = self._document.get('selected_id')

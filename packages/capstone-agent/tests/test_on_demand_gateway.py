@@ -95,6 +95,13 @@ def test_default_gateway_can_be_cleared_to_none(tmp_path: Path):
         assert 'selected_id' not in cleared
         assert registry.current_access is None
         assert registry.export_document().get('selected_id') is None
+
+        # Removing a selected gateway removes it from entries and clears selected_id.
+        registry.select(conn_id)
+        after_remove = registry.remove(conn_id)
+        assert after_remove['entries'] == []
+        assert 'selected_id' not in after_remove
+        assert registry.current_access is None
     finally:
         registry.close()
 

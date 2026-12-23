@@ -15,7 +15,7 @@ export function WorkspaceGatewaySync({transport,threadId,onConnection}:{transpor
     gatewayConnections:()=>transport.threadGatewayConnections(threadId),
     selectGatewayConnection:(id:string|null)=>transport.selectThreadGatewayConnection(threadId,id),
     refreshGatewayConnections:()=>transport.refreshThreadGatewayConnections(threadId),
-    probeGatewayConnection:transport.probeGatewayConnection.bind(transport),addGatewayConnection:transport.addGatewayConnection.bind(transport),
+    probeGatewayConnection:transport.probeGatewayConnection?.bind(transport),addGatewayConnection:transport.addGatewayConnection?.bind(transport),removeGatewayConnection:transport.removeGatewayConnection?.bind(transport),
   },[transport,threadId])
   const instances=useGatewayConnections(scoped)
   useEffect(()=>{
@@ -31,7 +31,7 @@ export function WorkspaceDefaultGatewayConfig({transport,onOpenDossier}:{transpo
   if(!instances.data&&!instances.error)return null
   return <div className="workspace-connections-slot" aria-label="缺省数据网关配置">
     {instances.data?<GatewayStatus mode="default-config" connections={instances.data} notice={instances.error}
-      onSelect={instances.select} onRefreshAll={instances.refresh} onProbe={instances.probe} onAdd={instances.add}
+      onSelect={instances.select} onRefreshAll={instances.refresh} onProbe={instances.probe} onAdd={instances.add} onRemove={instances.remove}
       onOpenDossier={onOpenDossier}/>:instances.error?<span role="status">{instances.error}</span>:null}
   </div>
 }
@@ -43,7 +43,7 @@ export function WorkspaceGatewayStatus({transport,threadId,onConnection,onOpenDo
     gatewayConnections:()=>transport.threadGatewayConnections(threadId),
     selectGatewayConnection:(id:string|null)=>transport.selectThreadGatewayConnection(threadId,id),
     refreshGatewayConnections:()=>transport.refreshThreadGatewayConnections(threadId),
-    probeGatewayConnection:transport.probeGatewayConnection.bind(transport),addGatewayConnection:transport.addGatewayConnection.bind(transport),
+    probeGatewayConnection:transport.probeGatewayConnection?.bind(transport),addGatewayConnection:transport.addGatewayConnection?.bind(transport),removeGatewayConnection:transport.removeGatewayConnection?.bind(transport),
   },[transport,threadId])
   const instances=useGatewayConnections(scoped)
   useEffect(()=>{

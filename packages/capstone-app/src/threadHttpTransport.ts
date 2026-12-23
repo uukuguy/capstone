@@ -461,6 +461,7 @@ export class HttpThreadTransport implements ThreadTransport {
   async refreshThreadGatewayContract(threadId:string){return parseGatewayConnections(await this.gatewayOperation(`${this.resourcePath}/${encodeURIComponent(threadId)}/gateways/reload`,{method:'POST',body:'{}'}))}
   async probeGatewayConnection(input:GatewayConnectionInput){return parseGatewayProbe(await this.gatewayRequest('probe',input))}
   async addGatewayConnection(input:GatewayConnectionInput){return parseGatewayConnections(await this.gatewayRequest('add',input))}
+  async removeGatewayConnection(id:string){return parseGatewayConnections(await this.gatewayRequest('remove',{id}))}
   async listWorkspaces(includeArchived=false,signal?:AbortSignal):Promise<WorkspaceListResponse>{
     const query=includeArchived?'?include_archived=true':''
     const value=await this.gatewayOperation('/api/v1/workspaces'+query,signal?{signal}:{},false) as WorkspaceListResponse

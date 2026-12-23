@@ -3780,6 +3780,20 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
             # MCP validation does not hold the execution ledger lock. If a task
             # starts meanwhile, the guarded commit retains its original source.
             return registry.select(document['id'], commit_guard=commit_guard)
+        if action == 'remove':
+            if not isinstance(document, dict) or set(document) != {'id'} or not isinstance(document['id'], str) or not document['id']:
+                raise GatewayError('gateway_connection_input_invalid')
+            with host._lock:
+                if any(_execution_reserved(item) for item in host._tasks.values()):
+                    raise GatewayError('gateway_connections_busy')
+            @contextmanager
+            def commit_guard():
+                with host._lock:
+                    if any(_execution_reserved(item) for item in host._tasks.values()):
+                        raise GatewayError('gateway_connections_busy')
+                    yield
+                    apply_gateway_access(target, registry.current_access)
+            return registry.remove(document['id'], commit_guard=commit_guard)
         if action == 'refresh' and document == {}:
             registry.refresh()
         if action in {'refresh', 'reload'} and document == {}:

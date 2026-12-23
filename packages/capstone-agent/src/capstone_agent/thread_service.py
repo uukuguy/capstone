@@ -2283,6 +2283,13 @@ class InMemoryThreadService(NativeExecutionOwner):
         self._command_ids.add(parsed['command_id'])
         return receipt
 
+    def gateway_bound_thread_counts(self) -> dict[str, int]:
+        with self._lock:
+            binding = self._gateway_binding
+            if isinstance(binding, dict) and binding.get('locked') is True and isinstance(binding.get('connection_id'), str) and binding['connection_id']:
+                return {binding['connection_id']: 1}
+            return {}
+
     def read_thread_gateway(self, thread_id):
         from copy import deepcopy
         with self._lock:
@@ -4443,6 +4450,18 @@ class PostgresThreadService(NativeExecutionOwner):
         first = connection.execute('SELECT submission_snapshot FROM capstone_thread_attempts WHERE thread_id=%s ORDER BY created_at,attempt_id LIMIT 1',
                                    (row['thread_id'],)).fetchone()
         return historical_binding(first['submission_snapshot']) if first else None
+
+    def gateway_bound_thread_counts(self) -> dict[str, int]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                """SELECT gateway_binding->>'connection_id' AS conn_id, COUNT(*)::int AS cnt
+                   FROM capstone_threads
+                   WHERE gateway_binding IS NOT NULL
+                     AND COALESCE((gateway_binding->>'locked')::boolean, false) = true
+                     AND gateway_binding->>'connection_id' IS NOT NULL
+                   GROUP BY 1"""
+            ).fetchall()
+        return {row['conn_id']: int(row['cnt']) for row in rows if row.get('conn_id')}
 
     def read_thread_gateway(self, thread_id):
         with self._connect() as connection:

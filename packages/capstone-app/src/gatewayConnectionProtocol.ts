@@ -20,6 +20,7 @@ export function parseGatewayConnections(value:unknown):GatewayConnections{
       ...(contract?{contract:{available:contract.available as boolean,revision:text(contract.revision),checked_at:text(contract.checked_at),
         ...(contract.reason===undefined?{}:{reason:text(contract.reason)})}}:{}),
       ...(row.checked_at===undefined?{}:{checked_at:text(row.checked_at)}),...(row.error===undefined?{}:{error:text(row.error)}),
+      ...(typeof row.bound_thread_count==='number'&&Number.isSafeInteger(row.bound_thread_count)&&row.bound_thread_count>=0?{bound_thread_count:row.bound_thread_count}:{}),
       ...(row.identity===undefined?{}:{identity:parseGatewayConnectionStatus(row.identity)})}
   })
   if(new Set(entries.map(entry=>entry.id)).size!==entries.length)throw new Error('网关实例重复')

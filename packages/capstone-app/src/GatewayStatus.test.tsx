@@ -70,7 +70,7 @@ it('requires a fresh successful probe after editing and clears the token after s
   fireEvent.click(screen.getByRole('button',{name:/数据网关：/}))
   fireEvent.click(screen.getByRole('button',{name:'添加网关'}))
   fireEvent.change(screen.getByLabelText('网关 URL'),{target:{value:'https://new.test/mcp'}})
-  fireEvent.change(screen.getByLabelText('认证令牌（可选）'),{target:{value:'private-token'}})
+  fireEvent.change(screen.getByLabelText(/认证令牌/),{target:{value:'private-token'}})
   fireEvent.click(screen.getByRole('button',{name:'测试连接'}))
   await screen.findByText('连接成功 · 探测实例')
   expect(screen.getByRole('button',{name:'保存网关'})).not.toBeDisabled()
@@ -79,10 +79,10 @@ it('requires a fresh successful probe after editing and clears the token after s
   fireEvent.click(screen.getByRole('button',{name:'测试连接'}))
   await waitFor(()=>expect(screen.getByRole('button',{name:'保存网关'})).not.toBeDisabled())
   fireEvent.click(screen.getByRole('button',{name:'保存网关'}))
-  await waitFor(()=>expect(screen.queryByLabelText('认证令牌（可选）')).toBeNull())
+  await waitFor(()=>expect(screen.queryByLabelText(/认证令牌/)).toBeNull())
   expect(add).toHaveBeenCalledWith({url:'https://new.test/mcp',token:'private-token',name:'新名称'})
   fireEvent.click(screen.getByRole('button',{name:'添加网关'}))
-  expect(screen.getByLabelText('认证令牌（可选）')).toHaveValue('')
+  expect(screen.getByLabelText(/认证令牌/)).toHaveValue('')
 })
 
 it('ignores a late probe after editing and closes on outside press and Escape',async()=>{
@@ -185,13 +185,33 @@ it('disables session gateway switching when locked after gateway access',()=>{
 it('configures workspace default gateway as an optional setting including none and dossier entry',async()=>{
  const select=vi.fn().mockResolvedValue(undefined)
  const openDossier=vi.fn()
- const view=render(<GatewayStatus mode="default-config" connections={{...connections,default_id:'a'}} onSelect={select} onOpenDossier={openDossier}/>);
+ const remove=vi.fn().mockResolvedValue(undefined)
+ const probe=vi.fn().mockResolvedValue({url:'http://127.0.0.1:18001/mcp',identity:{available:true,instance_name:'新网关'}})
+ const add=vi.fn().mockResolvedValue(undefined)
+ const withCounts={...connections,default_id:'a',entries:[{...connections.entries[0],bound_thread_count:12},connections.entries[1]]}
+ const view=render(<GatewayStatus mode="default-config" connections={withCounts} onSelect={select} onOpenDossier={openDossier} onRemove={remove} onProbe={probe} onAdd={add}/>);
  fireEvent.click(screen.getByRole('button',{name:/缺省网关：当前实例/}));
  fireEvent.click(screen.getByRole('button',{name:/无（不设置缺省数据网关）/}));
  await waitFor(()=>expect(select).toHaveBeenCalledWith(null));
+ // Deleting a gateway referenced by historical threads warns clearly before confirming.
+ fireEvent.click(screen.getByRole('button',{name:/当前实例.*可连接/}));
+ fireEvent.click(screen.getByRole('button',{name:'删除'}));
+ expect(screen.getByText(/有 12 个历史会话使用过此网关/)).toBeTruthy();
+ expect(remove).not.toHaveBeenCalled();
+ fireEvent.click(screen.getByRole('button',{name:'确认删除'}));
+ await waitFor(()=>expect(remove).toHaveBeenCalledWith('a'));
+ // Adding a gateway strips empty optional name instead of sending empty string.
+ fireEvent.click(screen.getByRole('button',{name:'添加网关'}));
+ fireEvent.change(screen.getByLabelText('网关 URL'),{target:{value:'http://127.0.0.1:18001/mcp'}});
+ fireEvent.change(screen.getByLabelText(/认证令牌/),{target:{value:'token-12345678'}});
+ fireEvent.change(screen.getByLabelText('名称（可选）'),{target:{value:'   '}});
+ fireEvent.click(screen.getByRole('button',{name:'测试连接'}));
+ await waitFor(()=>expect(probe).toHaveBeenCalledWith({url:'http://127.0.0.1:18001/mcp',token:'token-12345678'}));
+ fireEvent.click(screen.getByRole('button',{name:'保存网关'}));
+ await waitFor(()=>expect(add).toHaveBeenCalledWith({url:'http://127.0.0.1:18001/mcp',token:'token-12345678'}));
  fireEvent.click(screen.getByRole('button',{name:/另一个实例/}));
  fireEvent.click(screen.getByRole('button',{name:'数据认知'}));
- expect(openDossier).toHaveBeenCalledWith(connections.entries[1]);
+ expect(openDossier).toHaveBeenCalledWith(withCounts.entries[1]);
  view.rerender(<GatewayStatus mode="default-config" connections={{...connections,selected_id:undefined,default_id:undefined}} onSelect={select}/>);
  expect(screen.getByRole('button',{name:/缺省网关：无/})).toBeTruthy();
 })
