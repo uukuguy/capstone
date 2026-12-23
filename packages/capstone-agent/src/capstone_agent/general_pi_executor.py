@@ -181,6 +181,8 @@ def collect_artifacts(workspace: Path, task_id: str, parent_attempt_id: str, *, 
         read_product_roles,
         resolve_workspace_product_roles,
     )
+    manifest_path = workspace / '.capstone-products.json'
+    manifest_present = (presentation is not None) or manifest_path.exists() or manifest_path.is_symlink()
     declared_roles = read_product_roles(workspace)
     selected = {}
     if presentation is not None:
@@ -218,6 +220,7 @@ def collect_artifacts(workspace: Path, task_id: str, parent_attempt_id: str, *, 
         declared_roles,
         source_status=source_status,
         requires_table_delivery=requires_table_delivery,
+        manifest_present=manifest_present,
     )
 
     def order(entry):

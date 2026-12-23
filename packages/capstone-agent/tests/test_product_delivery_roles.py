@@ -61,12 +61,11 @@ def test_pd1_collect_artifacts_excludes_undeclared_scratch_files(tmp_path):
     (tmp_path / "scripts" / "helper.sh").write_text("#!/bin/sh\n")
     (tmp_path / "station_max_peak_valley_ranking.csv").write_text("station,delta\nS1,12.5\n")
 
-    # Without manifest: non-scratch deliverable survives; all scratch files are excluded.
+    # Without manifest: non-scratch deliverable promotes to primary on completed; all scratch files are excluded.
     unmanifested = collect_artifacts(tmp_path, "task_pd1", "attempt_pd1")
-    assert [item["metadata"]["path"] for item in unmanifested] == [
-        "station_max_peak_valley_ranking.csv"
+    assert [(item["metadata"]["path"], item["metadata"].get("presentation_role")) for item in unmanifested] == [
+        ("station_max_peak_valley_ranking.csv", "primary"),
     ]
-    assert "presentation_role" not in unmanifested[0]["metadata"]
 
     # With manifest: declared primary survives; all undeclared scratch files remain excluded.
     (tmp_path / ".capstone-products.json").write_text(
@@ -317,3 +316,178 @@ def test_undeclared_intermediate_csvs_excluded_when_manifest_declares_products(t
         ("station_max_peak_valley_ranking.csv", "primary"),
         ("power_long.csv", "support"),
     ]
+
+
+def test_unmanifested_single_file_promotes_primary_on_completed_and_none_on_running(tmp_path):
+    files = [{"path": "report.html", "size_bytes": 128}]
+    assert resolve_workspace_product_roles(
+        files,
+        {},
+        source_status="completed",
+        manifest_present=False,
+    ) == {"report.html": "primary"}
+    assert resolve_workspace_product_roles(
+        files,
+        {},
+        source_status="running",
+        manifest_present=False,
+    ) == {"report.html": None}
+
+    (tmp_path / "report.html").write_text("<h1>Summary</h1>\n")
+    (tmp_path / "helper.py").write_text("print('scratch')\n")
+
+    live = collect_artifacts(tmp_path, "task_single", "attempt_single", unchanged={})
+    assert [(item["metadata"]["path"], item["metadata"].get("presentation_role")) for item in live] == [
+        ("report.html", None),
+    ]
+
+    completed = collect_artifacts(tmp_path, "task_single", "attempt_single")
+    assert [(item["metadata"]["path"], item["metadata"].get("presentation_role")) for item in completed] == [
+        ("report.html", "primary"),
+    ]
+
+
+def test_unmanifested_multiple_files_converge_deterministically_on_completed(tmp_path):
+    # Table delivery mode: picks smallest non-empty table regardless of input order, demotes others to support.
+    table_resolved = resolve_workspace_product_roles(
+        [
+            {"path": "z_notes.md", "size_bytes": 500},
+            {"path": "power_long.csv", "size_bytes": 52 * 1024 * 1024},
+            {"path": "station_max_peak_valley_ranking.csv", "size_bytes": 3 * 1024},
+            {"path": "analyze.py", "size_bytes": 100},
+        ],
+        {},
+        source_status="completed",
+        requires_table_delivery=True,
+        manifest_present=False,
+    )
+    assert table_resolved == {
+        "station_max_peak_valley_ranking.csv": "primary",
+        "power_long.csv": "support",
+        "z_notes.md": "support",
+    }
+
+    # Non-table delivery mode: picks lexicographically first POSIX path regardless of input order.
+    path_resolved = resolve_workspace_product_roles(
+        [
+            {"path": "z_notes.md", "size_bytes": 100},
+            {"path": "a_report.html", "size_bytes": 9_000},
+            {"path": "m_chart.svg", "size_bytes": 4_000},
+        ],
+        {},
+        source_status="completed",
+        requires_table_delivery=False,
+        manifest_present=False,
+    )
+    assert path_resolved == {
+        "a_report.html": "primary",
+        "m_chart.svg": "support",
+        "z_notes.md": "support",
+    }
+
+    # Running status never promotes any unmanifested file to primary.
+    running_resolved = resolve_workspace_product_roles(
+        [
+            {"path": "z_notes.md", "size_bytes": 100},
+            {"path": "a_report.html", "size_bytes": 9_000},
+        ],
+        {},
+        source_status="running",
+        requires_table_delivery=False,
+        manifest_present=False,
+    )
+    assert running_resolved == {
+        "z_notes.md": None,
+        "a_report.html": None,
+    }
+
+    # End-to-end collect_artifacts with multiple unmanifested files.
+    (tmp_path / "z_notes.md").write_text("# Notes\n")
+    (tmp_path / "a_report.html").write_text("<h1>Report</h1>\n")
+    (tmp_path / "scratch.py").write_text("x = 1\n")
+    collected = collect_artifacts(tmp_path, "task_multi", "attempt_multi")
+    assert [(item["metadata"]["path"], item["metadata"].get("presentation_role")) for item in collected] == [
+        ("a_report.html", "primary"),
+        ("z_notes.md", "support"),
+    ]
+
+
+def test_manifest_present_without_declared_entries_leaves_files_unclassified(tmp_path):
+    assert resolve_workspace_product_roles(
+        [
+            {"path": "report.html", "size_bytes": 128},
+            {"path": "analyze.py", "size_bytes": 64},
+        ],
+        {},
+        source_status="completed",
+        manifest_present=True,
+    ) == {"report.html": None}
+
+    (tmp_path / "report.html").write_text("<h1>Draft</h1>\n")
+    (tmp_path / "analyze.py").write_text("print('scratch')\n")
+
+    # Invalid JSON manifest -> unclassified, no claimed primary.
+    manifest = tmp_path / ".capstone-products.json"
+    manifest.write_text("{invalid")
+    invalid_artifacts = collect_artifacts(tmp_path, "task_inv", "attempt_inv")
+    assert [(item["metadata"]["path"], item["metadata"].get("presentation_role")) for item in invalid_artifacts] == [
+        ("report.html", None),
+    ]
+
+    # Empty products list -> unclassified, no claimed primary.
+    manifest.write_text(json.dumps({"schema": "capstone-workspace-products/1", "products": []}))
+    empty_artifacts = collect_artifacts(tmp_path, "task_empty", "attempt_empty")
+    assert [(item["metadata"]["path"], item["metadata"].get("presentation_role")) for item in empty_artifacts] == [
+        ("report.html", None),
+    ]
+
+    # Symlink manifest (broken target) -> unclassified, no claimed primary.
+    manifest.unlink()
+    manifest.symlink_to(tmp_path / "does_not_exist.json")
+    symlink_artifacts = collect_artifacts(tmp_path, "task_sym", "attempt_sym")
+    assert [(item["metadata"]["path"], item["metadata"].get("presentation_role")) for item in symlink_artifacts] == [
+        ("report.html", None),
+    ]
+
+
+def test_resolve_roles_filters_invalid_declared_roles_and_rejects_unsafe_paths():
+    # Invalid declared roles do not count toward has_declared or declared_order.
+    resolved_only_invalid = resolve_workspace_product_roles(
+        [
+            {"path": "ranking.csv", "size_bytes": 120},
+            {"path": "notes.md", "size_bytes": 80},
+        ],
+        {"ranking.csv": "invalid_role"},
+        source_status="completed",
+        requires_table_delivery=True,
+        manifest_present=False,
+    )
+    assert resolved_only_invalid == {
+        "ranking.csv": "primary",
+        "notes.md": "support",
+    }
+
+    # Unsafe paths are rejected; ./ prefixes are normalized consistently across files and declared_roles.
+    resolved_paths = resolve_workspace_product_roles(
+        [
+            {"path": "../escape.csv", "size_bytes": 10},
+            {"path": "sub/../escape.csv", "size_bytes": 10},
+            {"path": r"win\path.csv", "size_bytes": 10},
+            {"path": "/etc/passwd", "size_bytes": 10},
+            {"path": "./out/report.html", "size_bytes": 200},
+            {"path": "out/report.html", "size_bytes": 200},
+            {"path": "./summary.csv", "size_bytes": 50},
+        ],
+        {
+            "../escape.csv": "primary",
+            r"win\path.csv": "primary",
+            "/etc/passwd": "primary",
+            "out/report.html": "primary",
+            "./summary.csv": "support",
+        },
+        source_status="completed",
+    )
+    assert resolved_paths == {
+        "out/report.html": "primary",
+        "summary.csv": "support",
+    }

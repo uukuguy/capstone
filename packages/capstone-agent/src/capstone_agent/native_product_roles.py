@@ -91,39 +91,63 @@ def is_scratch_product_path(path: str | PurePosixPath) -> bool:
     return posix.suffix.lower() in _SCRATCH_SUFFIXES
 
 
+def _normalize_product_path(raw_path: object) -> str | None:
+    """Validate and normalize a relative POSIX product path."""
+    if hasattr(raw_path, 'as_posix'):
+        raw = raw_path.as_posix()
+    elif isinstance(raw_path, str):
+        raw = raw_path
+    else:
+        return None
+    if not raw or raw.endswith('/') or '\\' in raw or any(ord(c) < 32 for c in raw):
+        return None
+    posix = PurePosixPath(raw)
+    if posix.is_absolute() or not posix.parts or '..' in posix.parts:
+        return None
+    return posix.as_posix()
+
+
 def resolve_workspace_product_roles(
     files: list[dict],
     declared_roles: dict[str, str],
     *,
     source_status: str,
     requires_table_delivery: bool = False,
+    manifest_present: bool = False,
 ) -> dict[str, str | None]:
     """Resolve publishable workspace paths and roles via the verified Lean policy."""
-    declared_order = {path: index for index, path in enumerate(declared_roles)}
-    has_declared = bool(declared_roles)
+    valid_declared: dict[str, str] = {}
+    for raw_key, role in declared_roles.items():
+        if role not in ROLES:
+            continue
+        norm_key = _normalize_product_path(raw_key)
+        if norm_key is None or not publishable_product_path(norm_key):
+            continue
+        valid_declared[norm_key] = role
+    declared_order = {path: index for index, path in enumerate(valid_declared)}
+    has_declared = bool(valid_declared)
     entries: list[tuple[str, bool, bool, str, dict]] = []
     seen: set[str] = set()
     for item in files:
         if not isinstance(item, dict):
             continue
-        raw_path = item.get('path')
-        if hasattr(raw_path, 'as_posix'):
-            path = raw_path.as_posix()
-        elif isinstance(raw_path, str):
-            path = raw_path
-        else:
-            continue
-        if not path or path in seen or not publishable_product_path(path):
+        path = _normalize_product_path(item.get('path'))
+        if path is None or path in seen or not publishable_product_path(path):
             continue
         seen.add(path)
-        raw_role = declared_roles.get(path)
+        raw_role = valid_declared.get(path)
         is_declared = raw_role in ROLES
-        requested_role = raw_role if is_declared else 'none'
         is_scratch = is_scratch_product_path(path) or (
             not is_declared
             and has_declared
             and PurePosixPath(path).suffix.lower() in _UNDECLARED_INTERMEDIATE_TABLE_SUFFIXES
         )
+        if is_declared:
+            requested_role = raw_role
+        elif not has_declared and not manifest_present and not is_scratch:
+            requested_role = 'primary'
+        else:
+            requested_role = 'none'
         entries.append((path, is_declared, is_scratch, requested_role, item))
 
     primary_candidates: list[dict] = []
@@ -131,12 +155,15 @@ def resolve_workspace_product_roles(
         if admit_publish_role(is_declared, is_scratch, source_status, requested_role, False) == 'primary':
             raw_size = item.get('size_bytes')
             size_bytes = raw_size if isinstance(raw_size, int) and not isinstance(raw_size, bool) else 0
-            raw_declared_idx = item.get('declared_index')
-            declared_index = (
-                raw_declared_idx
-                if isinstance(raw_declared_idx, int) and not isinstance(raw_declared_idx, bool)
-                else declared_order.get(path, index)
-            )
+            if not has_declared and not manifest_present:
+                declared_index = 0
+            else:
+                raw_declared_idx = item.get('declared_index')
+                declared_index = (
+                    raw_declared_idx
+                    if isinstance(raw_declared_idx, int) and not isinstance(raw_declared_idx, bool)
+                    else declared_order.get(path, index)
+                )
             primary_candidates.append({
                 'path': path,
                 'size_bytes': size_bytes,
