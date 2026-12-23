@@ -23,6 +23,14 @@ inductive Settlement where
   | completed | limited
   deriving Repr, DecidableEq
 
+inductive OutputQuota where
+  | zero | one | two
+  deriving Repr, DecidableEq
+
+inductive InputDecision where
+  | allow | reject
+  deriving Repr, DecidableEq
+
 def admitPublishRole
     (declared scratchPath : Bool)
     (sourceStatus : SourceStatus)
@@ -57,6 +65,25 @@ def settleTableDelivery
     .limited
   else
     .completed
+
+def settleMultiSlotDelivery
+    (required verified : OutputQuota)
+    (distinctDigests : Bool) : Settlement :=
+  match required with
+  | .zero => .completed
+  | .one =>
+      match verified with
+      | .zero => .limited
+      | .one => .completed
+      | .two => .completed
+  | .two =>
+      match verified with
+      | .two => if distinctDigests then .completed else .limited
+      | _ => .limited
+
+def admitInputBinding
+    (expectedRevMatches actualDigestMatches : Bool) : InputDecision :=
+  if expectedRevMatches && actualDigestMatches then .allow else .reject
 
 theorem scratchNeverAdmitted
     (declared : Bool) (st : SourceStatus) (req : RequestedRole) (hasPrim : Bool)
@@ -102,6 +129,22 @@ theorem verifiedTableOrReuseCompletes
   · cases requiresTable <;> cases claimsFile <;> cases hasReuse <;> rfl
   · cases requiresTable <;> cases claimsFile <;> cases hasPrim <;> rfl
 
+theorem missingSlotOutputLimited (distinctDigests : Bool) :
+    settleMultiSlotDelivery .two .zero distinctDigests = .limited ∧
+    settleMultiSlotDelivery .two .one distinctDigests = .limited := by
+  cases distinctDigests <;> exact ⟨rfl, rfl⟩
+
+theorem duplicateDigestCannotSatisfyTwoSlots (verified : OutputQuota) :
+    settleMultiSlotDelivery .two verified false = .limited := by
+  cases verified <;> rfl
+
+theorem staleInputBlocksAdvance (expectedRevMatches actualDigestMatches : Bool)
+    (h : expectedRevMatches = false ∨ actualDigestMatches = false) :
+    admitInputBinding expectedRevMatches actualDigestMatches = .reject := by
+  rcases h with rfl | rfl
+  · cases actualDigestMatches <;> rfl
+  · cases expectedRevMatches <;> rfl
+
 end ProductDelivery
 
 #print axioms ProductDelivery.scratchNeverAdmitted
@@ -111,6 +154,9 @@ end ProductDelivery
 #print axioms ProductDelivery.missingRequiredTableLimited
 #print axioms ProductDelivery.claimedFileWithoutTableLimited
 #print axioms ProductDelivery.verifiedTableOrReuseCompletes
+#print axioms ProductDelivery.missingSlotOutputLimited
+#print axioms ProductDelivery.duplicateDigestCannotSatisfyTwoSlots
+#print axioms ProductDelivery.staleInputBlocksAdvance
 
 def statusName : ProductDelivery.SourceStatus → String
   | .running => "running"
@@ -137,9 +183,19 @@ def settlementName : ProductDelivery.Settlement → String
   | .completed => "completed"
   | .limited => "limited"
 
+def quotaName : ProductDelivery.OutputQuota → String
+  | .zero => "zero"
+  | .one => "one"
+  | .two => "two"
+
+def inputDecisionName : ProductDelivery.InputDecision → String
+  | .allow => "allow"
+  | .reject => "reject"
+
 def main : IO Unit := do
   let statuses : List ProductDelivery.SourceStatus := [.running, .completed]
   let roles : List ProductDelivery.RequestedRole := [.primary, .support, .reproduction, .none]
+  let quotas : List ProductDelivery.OutputQuota := [.zero, .one, .two]
   for declared in [false, true] do
     for scratchPath in [false, true] do
       for st in statuses do
@@ -157,3 +213,12 @@ def main : IO Unit := do
         for hasReuse in [false, true] do
           let out := ProductDelivery.settleTableDelivery reqTable claimsFile hasPrim hasReuse
           IO.println s!"SETTLE|{reqTable}|{claimsFile}|{hasPrim}|{hasReuse}={settlementName out}"
+  for reqQ in quotas do
+    for verQ in quotas do
+      for distinctDigests in [false, true] do
+        let out := ProductDelivery.settleMultiSlotDelivery reqQ verQ distinctDigests
+        IO.println s!"MULTI_SETTLE|{quotaName reqQ}|{quotaName verQ}|{distinctDigests}={settlementName out}"
+  for revOk in [false, true] do
+    for digOk in [false, true] do
+      let out := ProductDelivery.admitInputBinding revOk digOk
+      IO.println s!"INPUT_BIND|{revOk}|{digOk}={inputDecisionName out}"

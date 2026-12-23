@@ -51,6 +51,8 @@ PRODUCT_DELIVERY_FAULTS = {
     "dual_current": "PD5_SingleCurrentVersion",
     "missing_table_complete": "PD6_RequiredTableGate",
     "unverified_reuse_complete": "PD6_RequiredTableGate",
+    "stale_input_revision": "PD7_VerifiedInputBinding",
+    "duplicate_receipt_padding": "PD8_DistinctMultiSlotDelivery",
 }
 
 

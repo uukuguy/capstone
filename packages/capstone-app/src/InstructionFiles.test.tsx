@@ -36,3 +36,16 @@ it('selects the newest saved version even when restored pages arrive after live 
 it('does not guess version identity for legacy files without host path identity',()=>{
   expect(nativeArtifactVersions([file('b'),file('c')].map(({host_artifact_id,...item})=>item))).toHaveLength(2)
 })
+it('renders multiple distinct primary JSON deliverables side-by-side by default without collapsing into details',()=>{
+  const voltage={...file('b','v'),file_name:'场站电压幅值.json',media_type:'application/json',deliverable_slot:'voltage_ranking'}
+  const power={...file('c','p'),file_name:'线路有功峰谷差.json',media_type:'application/json',deliverable_slot:'power_ranking'}
+  const onOpen=vi.fn()
+  const {container}=render(<InstructionFiles files={[voltage,power]} onOpen={onOpen}/>)
+  expect(container.querySelectorAll('details')).toHaveLength(0)
+  const buttons=container.querySelectorAll('.capstone-result-products button')
+  expect(buttons).toHaveLength(2)
+  fireEvent.click(screen.getByRole('button',{name:'打开指令文件：场站电压幅值.json'}))
+  expect(onOpen).toHaveBeenLastCalledWith(voltage)
+  fireEvent.click(screen.getByRole('button',{name:'打开指令文件：线路有功峰谷差.json'}))
+  expect(onOpen).toHaveBeenLastCalledWith(power)
+})

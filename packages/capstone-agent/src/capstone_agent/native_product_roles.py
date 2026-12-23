@@ -2,12 +2,20 @@
 import json
 import os
 from pathlib import Path, PurePosixPath
+import re
 import stat
 from hashlib import sha256
 
-from .product_delivery_policy import admit_publish_role, select_unique_primary_index
+from .product_delivery_policy import (
+    admit_input_binding,
+    admit_publish_role,
+    select_unique_primary_index,
+    settle_multi_slot_delivery,
+)
 
 ROLES = ('primary', 'support', 'reproduction')
+MAX_PRIMARY_SLOTS = 4
+_DELIVERABLE_SLOT_RE = re.compile(r'^[A-Za-z0-9_\-\u4e00-\u9fff]{1,64}$')
 _PATH_POLICY = json.loads((Path(__file__).parent / 'resources/product-path-policy.json').read_text())
 _SCRATCH_SUFFIXES = frozenset(str(item).lower() for item in _PATH_POLICY.get('scratch_suffixes', ()))
 _SCRATCH_NAME_PREFIXES = tuple(str(item).lower() for item in _PATH_POLICY.get('scratch_name_prefixes', ()))
@@ -107,6 +115,75 @@ def _normalize_product_path(raw_path: object) -> str | None:
     return posix.as_posix()
 
 
+def normalize_deliverable_slot(raw: object) -> str | None:
+    """Validate an optional logical deliverable slot identifier."""
+    if not isinstance(raw, str):
+        return None
+    cleaned = raw.strip()
+    if not cleaned or not _DELIVERABLE_SLOT_RE.fullmatch(cleaned):
+        return None
+    return cleaned
+
+
+def verify_input_binding(
+    *,
+    expected_version: int | str | None,
+    actual_version: int | str | None,
+    expected_sha256: str | None,
+    actual_sha256: str | None,
+) -> bool:
+    """Enforce verified Lean input-binding policy before advancing calculation/delivery."""
+    rev_ok = (
+        expected_version is not None
+        and actual_version is not None
+        and str(expected_version) == str(actual_version)
+    )
+    dig_ok = (
+        isinstance(expected_sha256, str)
+        and isinstance(actual_sha256, str)
+        and len(expected_sha256) == 64
+        and expected_sha256.lower() == actual_sha256.lower()
+    )
+    return admit_input_binding(rev_ok, dig_ok) == 'allow'
+
+
+def verify_multi_slot_delivery(
+    required_slots: int,
+    artifacts: list[dict],
+) -> tuple[str, dict[str, object]]:
+    """Enforce verified Lean multi-slot settlement; duplicate digests cannot satisfy two slots."""
+    verified_slots: set[str] = set()
+    digests_by_slot: dict[str, str] = {}
+    for item in artifacts:
+        if not isinstance(item, dict):
+            continue
+        if item.get('source_status') != 'completed' or item.get('presentation_role') != 'primary':
+            continue
+        digest = item.get('sha256')
+        size_bytes = item.get('size_bytes')
+        if (
+            not isinstance(digest, str)
+            or len(digest) != 64
+            or type(size_bytes) is not int
+            or size_bytes <= 0
+        ):
+            continue
+        slot = normalize_deliverable_slot(item.get('deliverable_slot')) or 'default'
+        verified_slots.add(slot)
+        digests_by_slot[slot] = digest.lower()
+    distinct_digests = len(set(digests_by_slot.values())) == len(digests_by_slot)
+    settlement = settle_multi_slot_delivery(
+        required_slots=required_slots,
+        verified_distinct_slots=len(verified_slots),
+        distinct_digests=distinct_digests,
+    )
+    return settlement, {
+        'required_slots': required_slots,
+        'verified_slots': sorted(verified_slots),
+        'distinct_digests': distinct_digests,
+    }
+
+
 def resolve_workspace_product_roles(
     files: list[dict],
     declared_roles: dict[str, str],
@@ -114,9 +191,13 @@ def resolve_workspace_product_roles(
     source_status: str,
     requires_table_delivery: bool = False,
     manifest_present: bool = False,
+    declared_slots: dict[str, str] | None = None,
 ) -> dict[str, str | None]:
     """Resolve publishable workspace paths and roles via the verified Lean policy."""
     valid_declared: dict[str, str] = {}
+    valid_slots: dict[str, str] = {}
+    raw_slots = declared_slots or {}
+    admitted_explicit_slots: list[str] = []
     for raw_key, role in declared_roles.items():
         if role not in ROLES:
             continue
@@ -124,6 +205,12 @@ def resolve_workspace_product_roles(
         if norm_key is None or not publishable_product_path(norm_key):
             continue
         valid_declared[norm_key] = role
+        slot = normalize_deliverable_slot(raw_slots.get(raw_key) if raw_key in raw_slots else raw_slots.get(norm_key))
+        if slot is not None and role == 'primary':
+            if slot not in admitted_explicit_slots and len(admitted_explicit_slots) < MAX_PRIMARY_SLOTS:
+                admitted_explicit_slots.append(slot)
+            if slot in admitted_explicit_slots:
+                valid_slots[norm_key] = slot
     declared_order = {path: index for index, path in enumerate(valid_declared)}
     has_declared = bool(valid_declared)
     entries: list[tuple[str, bool, bool, str, dict]] = []
@@ -150,7 +237,7 @@ def resolve_workspace_product_roles(
             requested_role = 'none'
         entries.append((path, is_declared, is_scratch, requested_role, item))
 
-    primary_candidates: list[dict] = []
+    candidates_by_slot: dict[str, list[dict]] = {}
     for index, (path, is_declared, is_scratch, requested_role, item) in enumerate(entries):
         if admit_publish_role(is_declared, is_scratch, source_status, requested_role, False) == 'primary':
             raw_size = item.get('size_bytes')
@@ -164,20 +251,26 @@ def resolve_workspace_product_roles(
                     if isinstance(raw_declared_idx, int) and not isinstance(raw_declared_idx, bool)
                     else declared_order.get(path, index)
                 )
-            primary_candidates.append({
+            slot = valid_slots.get(path, 'default')
+            candidates_by_slot.setdefault(slot, []).append({
                 'path': path,
                 'size_bytes': size_bytes,
                 'declared_index': declared_index,
             })
 
-    winner_index = select_unique_primary_index(
-        primary_candidates,
-        requires_table_delivery=requires_table_delivery,
-    )
-    winner_path = primary_candidates[winner_index]['path'] if winner_index is not None else None
+    winner_by_slot: dict[str, str] = {}
+    for slot, slot_candidates in candidates_by_slot.items():
+        winner_index = select_unique_primary_index(
+            slot_candidates,
+            requires_table_delivery=requires_table_delivery,
+        )
+        if winner_index is not None:
+            winner_by_slot[slot] = slot_candidates[winner_index]['path']
 
     resolved: dict[str, str | None] = {}
     for path, is_declared, is_scratch, requested_role, _ in entries:
+        slot = valid_slots.get(path, 'default')
+        winner_path = winner_by_slot.get(slot)
         has_primary_already = winner_path is not None and path != winner_path
         admitted = admit_publish_role(
             is_declared,
@@ -192,21 +285,22 @@ def resolve_workspace_product_roles(
     return resolved
 
 
-def read_product_roles(workspace):
-    """Ignore invalid hints. Collection still verifies each actual file."""
+def read_product_roles_and_slots(workspace) -> tuple[dict[str, str], dict[str, str]]:
+    """Read declared product roles and optional logical deliverable slots."""
     try:
         fd = os.open(workspace / '.capstone-products.json', os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         with os.fdopen(fd, 'rb') as source:
             info = os.fstat(source.fileno())
             if not stat.S_ISREG(info.st_mode) or info.st_size > 65536:
-                return {}
+                return {}, {}
             document = json.loads(source.read(65537))
         if (not isinstance(document, dict) or document.get('schema') != 'capstone-workspace-products/1'
                 or not isinstance(document.get('products'), list) or len(document['products']) > 128):
-            return {}
+            return {}, {}
     except (OSError, ValueError):
-        return {}
-    roles = {}
+        return {}, {}
+    roles: dict[str, str] = {}
+    slots: dict[str, str] = {}
     for item in document['products']:
         if not isinstance(item, dict):
             continue
@@ -217,6 +311,15 @@ def read_product_roles(workspace):
                 or str(PurePosixPath(path)) != path):
             continue
         roles[path] = role
+        slot = normalize_deliverable_slot(item.get('slot'))
+        if slot is not None:
+            slots[path] = slot
+    return roles, slots
+
+
+def read_product_roles(workspace):
+    """Ignore invalid hints. Collection still verifies each actual file."""
+    roles, _ = read_product_roles_and_slots(workspace)
     return roles
 
 

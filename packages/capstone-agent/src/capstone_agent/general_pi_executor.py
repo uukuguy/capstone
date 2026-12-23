@@ -178,12 +178,12 @@ def collect_artifacts(workspace: Path, task_id: str, parent_attempt_id: str, *, 
         ROLES,
         file_artifact_id,
         publishable_product_path,
-        read_product_roles,
+        read_product_roles_and_slots,
         resolve_workspace_product_roles,
     )
     manifest_path = workspace / '.capstone-products.json'
     manifest_present = (presentation is not None) or manifest_path.exists() or manifest_path.is_symlink()
-    declared_roles = read_product_roles(workspace)
+    declared_roles, declared_slots = read_product_roles_and_slots(workspace)
     selected = {}
     if presentation is not None:
         selected = {item['path']: item for item in presentation['products']}
@@ -221,6 +221,7 @@ def collect_artifacts(workspace: Path, task_id: str, parent_attempt_id: str, *, 
         source_status=source_status,
         requires_table_delivery=requires_table_delivery,
         manifest_present=manifest_present,
+        declared_slots=declared_slots,
     )
 
     def order(entry):
@@ -272,6 +273,9 @@ def collect_artifacts(workspace: Path, task_id: str, parent_attempt_id: str, *, 
                 }
         elif resolved_role is not None:
             metadata = {'presentation_role': resolved_role}
+        slot = declared_slots.get(rel_posix) if resolved_role == 'primary' else None
+        if slot is not None:
+            metadata = {**metadata, 'deliverable_slot': slot}
         artifacts.append({'artifact_id': file_artifact_id(rel_posix, digest), 'task_id': task_id,
             'parent_attempt_id': parent_attempt_id, 'kind': 'workspace_file',
             'metadata': {'path': rel_posix, 'sha256': digest, 'size_bytes': mode.st_size,

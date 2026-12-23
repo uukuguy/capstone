@@ -9,6 +9,7 @@ export type NativeArtifact={
   producer_attempt_id?:string;host_artifact_id?:string
   saved_at?:string
   presentation_role?:'primary'|'support'|'reproduction'
+  deliverable_slot?:string
   delivery_status?:'limited'|'completed';delivery_limitations?:string[]
   sha256:string;size_bytes:number;download_url:string
 }
@@ -26,6 +27,7 @@ export function parseNativeArtifact(value:unknown,threadId:string,attemptId:stri
   const item=record(value)
   if(item.saved_at!==undefined&&(typeof item.saved_at!=='string'||!Number.isFinite(Date.parse(item.saved_at))))throw new Error('文件保存时间无效')
   if(item.presentation_role!==undefined&&!['primary','support','reproduction'].includes(String(item.presentation_role)))throw new Error('成果用途无效')
+  if(item.deliverable_slot!==undefined&&(typeof item.deliverable_slot!=='string'||!/^[A-Za-z0-9_\-\u4e00-\u9fff]{1,64}$/.test(item.deliverable_slot)))throw new Error('交付槽位无效')
   if(item.delivery_status!==undefined&&!['limited','completed'].includes(String(item.delivery_status)))throw new Error('交付状态无效')
   if(item.delivery_limitations!==undefined&&(!Array.isArray(item.delivery_limitations)||exceedsCapacity(item.delivery_limitations.length,'ui_delivery_support_count')
     ||!item.delivery_limitations.every(value=>typeof value==='string'&&value.trim())

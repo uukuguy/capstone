@@ -1085,7 +1085,8 @@ def check_product_delivery_events(
     """Independently check public product-delivery events against PD1-PD6."""
     violations: list[dict] = []
     seen_terminal_seals: set[tuple[str, str, str, str]] = set()
-    terminal_primaries_by_attempt: dict[str, set[tuple[str, str]]] = {}
+    terminal_primaries_by_attempt_slot: dict[tuple[str, str], set[tuple[str, str]]] = {}
+    terminal_primary_digests_by_attempt: dict[str, dict[str, str]] = {}
     prior_verified_table_attempts: set[str] = set()
     prior_verified_table_artifact_ids_by_attempt: dict[str, set[str]] = {}
     current_by_logical_key: dict[str, set[str]] = {}
@@ -1164,19 +1165,36 @@ def check_product_delivery_events(
                     continue
                 seen_terminal_seals.add(seal_key)
 
-                # PD2: UniquePrimaryPerAttempt — at most one distinct terminal primary per attempt
+                # PD2: UniquePrimaryPerSlot — at most one distinct terminal primary per (attempt, slot)
+                # and distinct slots may not reuse the exact same digest (no duplicate-receipt padding).
                 if role == "primary":
-                    primaries = terminal_primaries_by_attempt.setdefault(attempt_id, set())
+                    raw_slot = artifact.get("deliverable_slot")
+                    slot = raw_slot.strip() if isinstance(raw_slot, str) and raw_slot.strip() else "default"
+                    primaries = terminal_primaries_by_attempt_slot.setdefault((attempt_id, slot), set())
                     primaries.add((artifact_id, digest))
                     if len(primaries) > 1:
                         violations.append({
                             "rule": "PD2",
                             "event_seq": event_seq,
                             "detail": (
-                                f"attempt {attempt_id} published multiple terminal primary "
+                                f"attempt {attempt_id} slot {slot} published multiple terminal primary "
                                 f"artifacts (count={len(primaries)})"
                             ),
                         })
+                    if digest:
+                        digest_owners = terminal_primary_digests_by_attempt.setdefault(attempt_id, {})
+                        prior_slot = digest_owners.get(digest)
+                        if prior_slot is not None and prior_slot != slot:
+                            violations.append({
+                                "rule": "PD2",
+                                "event_seq": event_seq,
+                                "detail": (
+                                    f"attempt {attempt_id} reused digest {digest} across distinct "
+                                    f"primary slots ({prior_slot!r} and {slot!r})"
+                                ),
+                            })
+                        else:
+                            digest_owners[digest] = slot
                     suffix = PurePosixPath(file_name.replace("\\", "/")).suffix.lower()
                     non_empty = type(size_bytes) is int and size_bytes > 0
                     valid_sha256 = bool(PRODUCT_SHA256_RE.fullmatch(digest))

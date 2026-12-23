@@ -4,12 +4,14 @@ CONSTANT Fault
 VARIABLES turn, captured, scratchPublished, runningPrimaryCount,
           terminalPrimaryCount, sealCount, currentVersionCount,
           settledStatus, requiresTable, hasVerifiedTable,
-          hasVerifiedReuse, online, restarted
+          hasVerifiedReuse, staleInputAdmitted, requiredSlots,
+          verifiedDistinctSlots, online, restarted
 
 vars == <<turn, captured, scratchPublished, runningPrimaryCount,
           terminalPrimaryCount, sealCount, currentVersionCount,
           settledStatus, requiresTable, hasVerifiedTable,
-          hasVerifiedReuse, online, restarted>>
+          hasVerifiedReuse, staleInputAdmitted, requiredSlots,
+          verifiedDistinctSlots, online, restarted>>
 
 TypeOK ==
     /\ turn \in 1..2
@@ -23,6 +25,9 @@ TypeOK ==
     /\ requiresTable \in BOOLEAN
     /\ hasVerifiedTable \in BOOLEAN
     /\ hasVerifiedReuse \in BOOLEAN
+    /\ staleInputAdmitted \in BOOLEAN
+    /\ requiredSlots \in 1..2
+    /\ verifiedDistinctSlots \in 0..2
     /\ online \in BOOLEAN
     /\ restarted \in BOOLEAN
 
@@ -38,6 +43,9 @@ Init ==
     /\ requiresTable \in BOOLEAN
     /\ hasVerifiedTable = FALSE
     /\ hasVerifiedReuse = FALSE
+    /\ staleInputAdmitted = FALSE
+    /\ requiredSlots = IF Fault = "duplicate_receipt_padding" THEN 2 ELSE 1
+    /\ verifiedDistinctSlots = 0
     /\ online = TRUE
     /\ restarted = FALSE
 
@@ -48,9 +56,11 @@ CaptureRunning ==
     /\ settledStatus = "none"
     /\ captured' = TRUE
     /\ runningPrimaryCount' = IF Fault = "premature_primary" THEN 1 ELSE 0
+    /\ staleInputAdmitted' = IF Fault = "stale_input_revision" THEN TRUE ELSE staleInputAdmitted
     /\ UNCHANGED <<turn, scratchPublished, terminalPrimaryCount, sealCount,
                    currentVersionCount, settledStatus, requiresTable,
-                   hasVerifiedTable, hasVerifiedReuse, online, restarted>>
+                   hasVerifiedTable, hasVerifiedReuse, requiredSlots,
+                   verifiedDistinctSlots, online, restarted>>
 
 SealTerminal(mode) ==
     /\ online
@@ -64,19 +74,22 @@ SealTerminal(mode) ==
                 /\ hasVerifiedTable' = TRUE
                 /\ hasVerifiedReuse' = FALSE
                 /\ terminalPrimaryCount' = IF Fault = "multi_primary" THEN 2 ELSE 1
+                /\ verifiedDistinctSlots' = IF requiredSlots = 2 /\ Fault # "duplicate_receipt_padding" THEN 2 ELSE 1
                 /\ currentVersionCount' = IF Fault = "dual_current" /\ currentVersionCount = 1
                                           THEN 2 ELSE 1
              ELSE IF mode = "reuse" THEN
                 /\ hasVerifiedTable' = FALSE
                 /\ hasVerifiedReuse' = TRUE
                 /\ terminalPrimaryCount' = 0
+                /\ verifiedDistinctSlots' = requiredSlots
                 /\ UNCHANGED currentVersionCount
              ELSE
                 /\ hasVerifiedTable' = FALSE
                 /\ hasVerifiedReuse' = FALSE
                 /\ terminalPrimaryCount' = 0
+                /\ verifiedDistinctSlots' = 0
                 /\ UNCHANGED currentVersionCount
-          /\ UNCHANGED <<turn, captured, settledStatus, requiresTable, online, restarted>>
+          /\ UNCHANGED <<turn, captured, settledStatus, requiresTable, staleInputAdmitted, requiredSlots, online, restarted>>
        ELSE
           /\ Fault = "duplicate_seal"
           /\ sealCount = 1
@@ -86,6 +99,7 @@ SealTerminal(mode) ==
           /\ UNCHANGED <<turn, captured, scratchPublished, runningPrimaryCount,
                          terminalPrimaryCount, currentVersionCount, settledStatus,
                          requiresTable, hasVerifiedTable, hasVerifiedReuse,
+                         staleInputAdmitted, requiredSlots, verifiedDistinctSlots,
                          online, restarted>>
 
 SettleTurn ==
@@ -93,7 +107,9 @@ SettleTurn ==
     /\ sealCount >= 1
     /\ settledStatus = "none"
     /\ settledStatus' =
-          IF requiresTable /\ ~hasVerifiedTable /\ ~hasVerifiedReuse THEN
+          IF requiredSlots = 2 /\ verifiedDistinctSlots < 2 THEN
+             IF Fault = "duplicate_receipt_padding" THEN "completed" ELSE "limited"
+          ELSE IF requiresTable /\ ~hasVerifiedTable /\ ~hasVerifiedReuse THEN
              IF (Fault = "missing_table_complete" /\ currentVersionCount = 0)
                 \/ (Fault = "unverified_reuse_complete" /\ turn = 2 /\ currentVersionCount = 1)
              THEN "completed"
@@ -102,6 +118,7 @@ SettleTurn ==
     /\ UNCHANGED <<turn, captured, scratchPublished, runningPrimaryCount,
                    terminalPrimaryCount, sealCount, currentVersionCount,
                    requiresTable, hasVerifiedTable, hasVerifiedReuse,
+                   staleInputAdmitted, requiredSlots, verifiedDistinctSlots,
                    online, restarted>>
 
 NextTurn ==
@@ -117,7 +134,8 @@ NextTurn ==
     /\ requiresTable' \in BOOLEAN
     /\ hasVerifiedTable' = FALSE
     /\ hasVerifiedReuse' = FALSE
-    /\ UNCHANGED <<scratchPublished, currentVersionCount, online, restarted>>
+    /\ verifiedDistinctSlots' = 0
+    /\ UNCHANGED <<scratchPublished, currentVersionCount, staleInputAdmitted, requiredSlots, online, restarted>>
 
 Crash ==
     /\ online
@@ -127,7 +145,8 @@ Crash ==
     /\ UNCHANGED <<turn, captured, scratchPublished, runningPrimaryCount,
                    terminalPrimaryCount, sealCount, currentVersionCount,
                    settledStatus, requiresTable, hasVerifiedTable,
-                   hasVerifiedReuse>>
+                   hasVerifiedReuse, staleInputAdmitted, requiredSlots,
+                   verifiedDistinctSlots>>
 
 Recover ==
     /\ ~online
@@ -135,7 +154,8 @@ Recover ==
     /\ UNCHANGED <<turn, captured, scratchPublished, runningPrimaryCount,
                    terminalPrimaryCount, sealCount, currentVersionCount,
                    settledStatus, requiresTable, hasVerifiedTable,
-                   hasVerifiedReuse, restarted>>
+                   hasVerifiedReuse, staleInputAdmitted, requiredSlots,
+                   verifiedDistinctSlots, restarted>>
 
 Advance ==
     \/ (\E mode \in {"table", "reuse", "empty"} : SealTerminal(mode))
@@ -160,5 +180,8 @@ PD4_IdempotentTerminalSeal == sealCount <= 1
 PD5_SingleCurrentVersion == currentVersionCount <= 1
 PD6_RequiredTableGate ==
     (settledStatus = "completed" /\ requiresTable) => (hasVerifiedTable \/ hasVerifiedReuse)
+PD7_VerifiedInputBinding == ~staleInputAdmitted
+PD8_DistinctMultiSlotDelivery ==
+    (settledStatus = "completed" /\ requiredSlots = 2) => verifiedDistinctSlots = 2
 TerminalVisible == []<>(settledStatus # "none")
 =============================================================================
