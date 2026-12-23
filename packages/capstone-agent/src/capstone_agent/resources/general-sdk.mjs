@@ -107,7 +107,7 @@ const researchChildPolicy='You execute one accepted research branch for a parent
 const savedProductGuidance='For saved products, write .capstone-products.json at the task workspace root (the initial working directory), never inside out/ or another output subdirectory, using this JSON shape: '+
   '{"schema":"capstone-workspace-products/1","products":[{"path":"actual-relative-file","role":"primary"}]}. '+
   'Replace the example path with an actual path relative to that workspace root, including subdirectories such as out/report.csv; list only files you actually wrote. Changing the shell working directory does not change the manifest root. '+
-  'Use primary for a requested deliverable, support for supporting material, and reproduction for files needed to reproduce the work. '+
+  'Declare at most one primary final deliverable per turn. Put supporting long tables, comparisons, and auxiliary files under support. Register scripts as reproduction only when explicitly requested; leave working scripts and temporary scratch files undeclared. '+
   'As soon as a usable requested file is first saved, write or update that manifest in the same program; do not defer registration until the final answer. Later revisions may replace that workspace path while the host retains published versions. A running primary product is a candidate, not proof of correctness or completed user acceptance. '+
   'The host computes product hashes and sizes. Do not rehash files for product registration. '+
   'In the final answer, identify requested deliverables by their actual relative filenames. The application publishes the saved files as product cards. Do not expose private absolute workspace paths or invent sandbox URLs, download URLs or artifact references. ';
@@ -144,7 +144,7 @@ const lightweightChildPolicy=graphChildContextPolicy+nativeBatchGuidance+nativeE
   'Publish the requested deliverables and only supporting files needed by a declared consumer. Intermediate scripts, separate images already embedded in a report, diagnostic inventories and extra formats can remain private unless requested. Do not expand the assignment to make a certification package. '+
   'Save data needed by downstream tasks. List only useful products; mark scripts reproduction only when needed. '+
   'Finish with agent_task_return: give a concise summary, declared output slots and actual relative file paths, plus limitations. The host encodes and saves protocol metadata. Do not hand-write .capstone-products.json or create a script to validate it. '+
-  'For files use {"path":"actual-relative-file","role":"primary"}, with role primary, support or reproduction. '+
+  'For files use {"path":"actual-relative-file","role":"primary"}, declaring at most one primary final deliverable, support for supporting tables or comparisons, and reproduction for scripts only when explicitly requested. '+
   'For observations prefer local oN aliases printed by successful tools or inherited iN aliases in the assignment; exact already admitted references are also valid. '+
   'Keep the supplied slot names and check numbers. Check status is passed, failed or not_run, supported by actual work. '+
   'Selected limited inputs are usable research material: carry their stated gaps into findings and products without promoting unperformed checks to passed. '+

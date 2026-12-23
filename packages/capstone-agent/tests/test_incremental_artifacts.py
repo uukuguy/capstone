@@ -47,7 +47,7 @@ def test_versions_publish_while_task_is_running_and_survive_a_later_failure(tmp_
         assert host.read(request.task_id)['status'] == 'running'
         assert host.read(request.task_id)['result'] is None
         assert host.read_artifact(request.task_id, first['artifact']['artifact_id']) == b'version one'
-        assert first['artifact']['metadata']['presentation_role'] == 'primary'
+        assert 'presentation_role' not in first['artifact']['metadata']
         assert 'delivery_status' not in first['artifact']['metadata']
         next_version.set()
         second = wait_until(lambda: captures() if len(captures()) == 2 else None)[1]

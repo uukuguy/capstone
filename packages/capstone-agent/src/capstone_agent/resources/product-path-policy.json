@@ -3,5 +3,8 @@
   "exclude_hidden_parts": true,
   "excluded_parts": ["__pycache__"],
   "excluded_suffixes": [".pyc", ".pyo"],
-  "excluded_roots": ["context.json", "AGENTS.md", "CLAUDE.md"]
+  "excluded_roots": ["context.json", "AGENTS.md", "CLAUDE.md"],
+  "scratch_suffixes": [".py", ".sh", ".bash", ".zsh", ".js", ".mjs", ".ts", ".sql", ".log", ".tmp"],
+  "scratch_name_prefixes": ["_", "tmp_", "temp_"],
+  "scratch_roots": ["tmp", "scratch", "scripts"]
 }
