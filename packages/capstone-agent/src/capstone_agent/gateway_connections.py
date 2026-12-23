@@ -103,7 +103,8 @@ class GatewayConnectionRegistry:
             self.root.chmod(0o700)
             path = self.root / 'registry.json'
             self._document = {'schema': 'capstone-gateway-registry/1', 'revision': 0, 'entries': []}
-            if path.exists():
+            had_persisted = path.exists()
+            if had_persisted:
                 if path.is_symlink() or path.stat().st_mode & 0o077 or path.stat().st_size > 1024 * 1024:
                     raise ValueError()
                 self._document = validate_registry_document(json.loads(path.read_text()))
@@ -121,7 +122,7 @@ class GatewayConnectionRegistry:
                     urls.discard(entries[previous]['connection']['url'])
                     entries[previous] = item
                     urls.add(item['connection']['url'])
-                else:
+                elif not had_persisted:
                     self._document['entries'].append(item)
                     ids.add(item['id'])
                     urls.add(item['connection']['url'])
@@ -372,7 +373,8 @@ class GatewayConnectionRegistry:
             try:
                 with commit_guard() if commit_guard is not None else nullcontext():
                     with self._lock:
-                        self._commit(lambda doc: doc.update(selected_id=identifier))
+                        if self._document.get('selected_id') != identifier:
+                            self._commit(lambda doc: doc.update(selected_id=identifier))
                         previous = self._access
                         self._access = access
                         self._accesses[identifier] = access

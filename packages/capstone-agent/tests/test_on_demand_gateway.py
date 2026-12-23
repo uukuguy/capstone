@@ -106,6 +106,36 @@ def test_default_gateway_can_be_cleared_to_none(tmp_path: Path):
         registry.close()
 
 
+def test_removed_seed_does_not_resurrect_on_restart_and_prepare_selected_keeps_revision(tmp_path: Path):
+    """Deleted seeded gateways stay deleted across restarts and boot prepare_selected does not drift revision."""
+    from test_gateway_connections import Client, POLICY, TOKEN
+
+    Client.active = Client.peak = Client.prepares = 0
+    Client.gate = None
+    Client.fail_prepare = False
+    Client.urls = []
+    seeds = [
+        {'id': 'keep', 'label': '保留网关', 'connection': {'transport': 'streamable-http', 'url': 'http://127.0.0.1:18001/mcp', 'headers': {'Authorization': 'Bearer ' + TOKEN}}},
+        {'id': 'drop', 'label': '删除网关', 'connection': {'transport': 'streamable-http', 'url': 'http://127.0.0.1:18003/mcp', 'headers': {'Authorization': 'Bearer ' + TOKEN}}},
+    ]
+    reg1 = GatewayConnectionRegistry(tmp_path / 'private', POLICY, seeds=seeds, client_factory=Client)
+    try:
+        reg1.select('keep')
+        snap_after_remove = reg1.remove('drop')
+        assert [e['id'] for e in snap_after_remove['entries']] == ['keep']
+        saved_rev = snap_after_remove['revision']
+    finally:
+        reg1.close()
+
+    reg2 = GatewayConnectionRegistry(tmp_path / 'private', POLICY, seeds=seeds, client_factory=Client)
+    try:
+        snap_restarted = reg2.prepare_selected()
+        assert [e['id'] for e in snap_restarted['entries']] == ['keep']
+        assert snap_restarted['revision'] == saved_rev
+    finally:
+        reg2.close()
+
+
 def test_http_default_gateway_clear_and_unbound_thread_snapshot():
     """HTTP adapter accepts id=null to clear default and omits selected_id for unbound threads."""
     state = {
