@@ -330,3 +330,227 @@ def test_unverified_reuse_reports_pd6_and_verified_reuse_passes():
         )
         == []
     )
+
+
+def test_reuse_omitted_or_none_verified_reports_pd6():
+    base = [
+        _artifact_event(
+            seq=1,
+            attempt_id="attempt_1",
+            artifact_id="art_rank_v1",
+            file_name="station_ranking.csv",
+            sha256="b" * 64,
+            source_status="completed",
+            presentation_role="primary",
+            size_bytes=3187,
+        ),
+        _completed_event(seq=2, attempt_id="attempt_1"),
+    ]
+    for reuse_payload in (
+        {"product_id": "art_rank_v1"},
+        {"product_id": "art_rank_v1", "verified": None},
+        {"product_id": "art_rank_v1", "verified": 1},
+        {"product_id": "   ", "verified": True},
+    ):
+        events = list(base) + [
+            _completed_event(
+                seq=3,
+                attempt_id="attempt_2",
+                delivery_status="completed",
+                reuse_verified_product=reuse_payload,
+            )
+        ]
+        violations = check_product_delivery_events(
+            events,
+            requires_table_attempts={"attempt_1", "attempt_2"},
+        )
+        assert any(v["rule"] == "PD6" and v["event_seq"] == 3 for v in violations), reuse_payload
+
+    for bad_ref in (
+        {"product_id": "art_rank_v1", "verified": None},
+        {"product_id": "art_rank_v1", "verified": 0},
+        {"product_id": "art_rank_v1", "verified": "true"},
+        {"product_id": "   "},
+    ):
+        ev = _completed_event(seq=3, attempt_id="attempt_2", delivery_status="completed")
+        ev["payload"]["verified_prior_reuse_refs"] = [bad_ref]
+        violations = check_product_delivery_events(
+            list(base) + [ev],
+            requires_table_attempts={"attempt_1", "attempt_2"},
+        )
+        assert any(v["rule"] == "PD6" and v["event_seq"] == 3 for v in violations), bad_ref
+
+
+def test_reuse_without_prior_verified_table_reports_pd6():
+    events = [
+        _completed_event(
+            seq=1,
+            attempt_id="attempt_1",
+            delivery_status="completed",
+            reuse_verified_product={"product_id": "art_rank_v1", "verified": True},
+        ),
+    ]
+    violations = check_product_delivery_events(
+        events,
+        requires_table_attempts={"attempt_1"},
+    )
+    assert any(v["rule"] == "PD6" and v["event_seq"] == 1 for v in violations)
+
+
+def test_reuse_with_mismatched_artifact_id_reports_pd6_and_matched_passes():
+    base = [
+        _artifact_event(
+            seq=1,
+            attempt_id="attempt_1",
+            artifact_id="art_rank_v1",
+            file_name="station_ranking.csv",
+            sha256="b" * 64,
+            source_status="completed",
+            presentation_role="primary",
+            size_bytes=3187,
+        ),
+        _completed_event(seq=2, attempt_id="attempt_1"),
+    ]
+    mismatched = list(base) + [
+        _completed_event(
+            seq=3,
+            attempt_id="attempt_2",
+            delivery_status="completed",
+            reuse_verified_product={"artifact_id": "art_other_999", "verified": True},
+        )
+    ]
+    violations = check_product_delivery_events(
+        mismatched,
+        requires_table_attempts={"attempt_1", "attempt_2"},
+    )
+    assert any(v["rule"] == "PD6" and v["event_seq"] == 3 for v in violations)
+
+    matched = list(base) + [
+        _completed_event(
+            seq=3,
+            attempt_id="attempt_2",
+            delivery_status="completed",
+            reuse_verified_product={"artifact_id": "art_rank_v1", "verified": True},
+        )
+    ]
+    assert (
+        check_product_delivery_events(
+            matched,
+            requires_table_attempts={"attempt_1", "attempt_2"},
+        )
+        == []
+    )
+
+
+def test_scratch_path_and_hidden_or_pycache_segments_report_pd1():
+    ev = _artifact_event(
+        seq=10,
+        attempt_id="attempt_1",
+        artifact_id="art_tmp_path",
+        file_name="intermediate.csv",
+        sha256="a" * 64,
+        source_status="completed",
+        presentation_role="support",
+    )
+    ev["payload"]["artifact"]["path"] = "tmp/intermediate.csv"
+    violations = check_product_delivery_events([ev])
+    assert any(v["rule"] == "PD1" and v["event_seq"] == 10 for v in violations)
+
+    for rel_path in (
+        ".hidden/result.csv",
+        "pkg/__pycache__/cache.csv",
+        "helper.pyc",
+        "helper.pyo",
+    ):
+        ev_extra = _artifact_event(
+            seq=11,
+            attempt_id="attempt_1",
+            artifact_id="art_extra",
+            file_name="result.csv",
+            sha256="b" * 64,
+            source_status="completed",
+            presentation_role="support",
+        )
+        ev_extra["payload"]["artifact"]["relative_path"] = rel_path
+        extra_violations = check_product_delivery_events([ev_extra])
+        assert any(v["rule"] == "PD1" and v["event_seq"] == 11 for v in extra_violations), rel_path
+
+
+def test_missing_size_bytes_and_malformed_sha256_do_not_verify_table():
+    missing_size_art = _artifact_event(
+        seq=1,
+        attempt_id="attempt_1",
+        artifact_id="art_no_size",
+        file_name="station_ranking.csv",
+        sha256="b" * 64,
+        source_status="completed",
+        presentation_role="primary",
+    )
+    del missing_size_art["payload"]["artifact"]["size_bytes"]
+    violations_size = check_product_delivery_events(
+        [missing_size_art, _completed_event(seq=2, attempt_id="attempt_1")],
+        requires_table_attempts={"attempt_1"},
+    )
+    assert any(v["rule"] == "PD6" and v["event_seq"] == 2 for v in violations_size)
+
+    for bad_digest in ("", "not-a-hex-digest", "a" * 63, "g" * 64):
+        bad_sha_art = _artifact_event(
+            seq=1,
+            attempt_id="attempt_1",
+            artifact_id="art_bad_sha",
+            file_name="station_ranking.csv",
+            sha256=bad_digest,
+            source_status="completed",
+            presentation_role="primary",
+            size_bytes=2048,
+        )
+        violations_sha = check_product_delivery_events(
+            [bad_sha_art, _completed_event(seq=2, attempt_id="attempt_1")],
+            requires_table_attempts={"attempt_1"},
+        )
+        assert any(v["rule"] == "PD6" and v["event_seq"] == 2 for v in violations_sha), bad_digest
+
+
+def test_non_dict_admission_work_fulfillment_limited_and_needs_input():
+    non_dict_admission = {
+        "event_seq": 1,
+        "event_type": "attempt_completed",
+        "visibility": "public",
+        "attempt_id": "attempt_1",
+        "payload": {"admission": "not-a-dict"},
+    }
+    violations = check_product_delivery_events(
+        [non_dict_admission],
+        requires_table_attempts={"attempt_1"},
+    )
+    assert any(v["rule"] == "PD6" and v["event_seq"] == 1 for v in violations)
+
+    work_fulfillment_limited = {
+        "event_seq": 2,
+        "event_type": "attempt_completed",
+        "visibility": "public",
+        "attempt_id": "attempt_1",
+        "payload": {"work_fulfillment": {"outcome": "limited"}},
+    }
+    assert (
+        check_product_delivery_events(
+            [work_fulfillment_limited],
+            requires_table_attempts={"attempt_1"},
+        )
+        == []
+    )
+
+    needs_input_ev = {
+        "event_seq": 3,
+        "event_type": "attempt_completed",
+        "visibility": "public",
+        "attempt_id": "attempt_1",
+        "payload": {"delivery_status": "needs_input"},
+    }
+    assert (
+        check_product_delivery_events(
+            [needs_input_ev],
+            requires_table_attempts={"attempt_1"},
+        )
+        == []
+    )

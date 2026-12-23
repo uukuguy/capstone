@@ -80,6 +80,7 @@ SealTerminal(mode) ==
        ELSE
           /\ Fault = "duplicate_seal"
           /\ sealCount = 1
+          /\ hasVerifiedTable
           /\ mode = "table"
           /\ sealCount' = 2
           /\ UNCHANGED <<turn, captured, scratchPublished, runningPrimaryCount,

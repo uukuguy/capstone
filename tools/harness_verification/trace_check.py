@@ -1003,18 +1003,30 @@ def validate(rows, jar, *, closed=True, managed=True):
 
 PRODUCT_SCRATCH_SUFFIXES = frozenset({
     ".py", ".sh", ".bash", ".zsh", ".js", ".mjs", ".ts", ".sql", ".log", ".tmp",
+    ".pyc", ".pyo",
 })
 PRODUCT_SCRATCH_PREFIXES = ("_", "tmp_", "temp_")
-PRODUCT_SCRATCH_ROOTS = frozenset({"tmp", "scratch", "scripts"})
+PRODUCT_SCRATCH_ROOTS = frozenset({"tmp", "scratch", "scripts", "__pycache__"})
 PRODUCT_TABLE_SUFFIXES = frozenset({".csv", ".xlsx"})
 PRODUCT_ADMITTED_ROLES = frozenset({"primary", "support", "reproduction"})
+PRODUCT_SHA256_RE = re.compile(r"[0-9a-fA-F]{64}")
+
+
+def _non_empty_str(value: object) -> str | None:
+    if isinstance(value, str):
+        stripped = value.strip()
+        if stripped:
+            return stripped
+    return None
 
 
 def _is_scratch_product_name(file_name: str) -> bool:
     if not isinstance(file_name, str) or not file_name:
         return False
     posix = PurePosixPath(file_name.replace("\\", "/"))
-    parts = [part.lower() for part in posix.parts if part not in ("", ".")]
+    parts = [part.lower() for part in posix.parts if part not in ("", ".", "/")]
+    if any(part.startswith(".") or part == "__pycache__" for part in parts):
+        return True
     if any(part in PRODUCT_SCRATCH_ROOTS for part in parts[:-1]):
         return True
     name = posix.name
@@ -1024,19 +1036,43 @@ def _is_scratch_product_name(file_name: str) -> bool:
     return posix.suffix.lower() in PRODUCT_SCRATCH_SUFFIXES
 
 
-def _has_verified_prior_reuse(payload: dict) -> bool:
+def _has_verified_prior_reuse(
+    payload: dict,
+    *,
+    attempt_id: str,
+    prior_verified_table_attempts: set[str],
+    prior_verified_table_artifact_ids: set[str],
+) -> bool:
+    if not any(att != attempt_id for att in prior_verified_table_attempts):
+        return False
+
+    def _is_valid_reuse_entry(entry: object, *, require_explicit_verified: bool) -> bool:
+        if not isinstance(entry, dict):
+            return False
+        if require_explicit_verified:
+            if entry.get("verified") is not True:
+                return False
+        else:
+            if entry.get("verified", True) is not True:
+                return False
+        product_id = _non_empty_str(entry.get("product_id"))
+        artifact_id_raw = entry.get("artifact_id")
+        artifact_id = _non_empty_str(artifact_id_raw)
+        ref_value = _non_empty_str(entry.get("ref"))
+        if not (product_id or artifact_id or ref_value):
+            return False
+        if artifact_id_raw is not None:
+            if artifact_id is None or artifact_id not in prior_verified_table_artifact_ids:
+                return False
+        return True
+
     single = payload.get("reuse_verified_product")
-    if isinstance(single, dict):
-        if single.get("verified", True) is not False and bool(
-            single.get("product_id") or single.get("artifact_id") or single.get("ref")
-        ):
-            return True
+    if _is_valid_reuse_entry(single, require_explicit_verified=True):
+        return True
     refs = payload.get("verified_prior_reuse_refs")
     if isinstance(refs, list):
         for ref in refs:
-            if isinstance(ref, dict) and ref.get("verified", True) is not False and bool(
-                ref.get("product_id") or ref.get("artifact_id") or ref.get("ref")
-            ):
+            if _is_valid_reuse_entry(ref, require_explicit_verified=False):
                 return True
     return False
 
@@ -1050,7 +1086,8 @@ def check_product_delivery_events(
     violations: list[dict] = []
     seen_terminal_seals: set[tuple[str, str, str, str]] = set()
     terminal_primaries_by_attempt: dict[str, set[tuple[str, str]]] = {}
-    verified_primary_tables_by_attempt: set[str] = set()
+    prior_verified_table_attempts: set[str] = set()
+    prior_verified_table_artifact_ids_by_attempt: dict[str, set[str]] = {}
     current_by_logical_key: dict[str, set[str]] = {}
     required_attempts = set(requires_table_attempts or ())
 
@@ -1069,21 +1106,39 @@ def check_product_delivery_events(
             artifact = payload.get("artifact") if isinstance(payload.get("artifact"), dict) else {}
             attempt_id = str(event.get("attempt_id") or artifact.get("attempt_id") or "")
             artifact_id = str(artifact.get("artifact_id") or "")
-            digest = str(artifact.get("sha256") or "")
-            file_name = str(artifact.get("file_name") or artifact.get("path") or "")
+            raw_sha256 = artifact.get("sha256")
+            digest = raw_sha256 if isinstance(raw_sha256, str) else ""
+            candidate_paths = [
+                value
+                for key in ("path", "relative_path", "file_name")
+                if isinstance((value := artifact.get(key)), str) and value.strip()
+            ]
+            file_name = str(
+                artifact.get("file_name")
+                or artifact.get("relative_path")
+                or artifact.get("path")
+                or ""
+            )
             source_status = str(artifact.get("source_status") or "")
             role = artifact.get("presentation_role")
             size_bytes = artifact.get("size_bytes")
 
             # PD1: WhitelistOnly — no scratch files (unless explicitly declared reproduction) and no invalid roles
-            is_scratch = _is_scratch_product_name(file_name)
+            scratch_path = next(
+                (candidate for candidate in candidate_paths if _is_scratch_product_name(candidate)),
+                None,
+            )
+            is_scratch = scratch_path is not None
             if (is_scratch and role != "reproduction") or (
                 role is not None and role not in PRODUCT_ADMITTED_ROLES
             ):
                 violations.append({
                     "rule": "PD1",
                     "event_seq": event_seq,
-                    "detail": f"scratch or unadmitted artifact published: {file_name or artifact_id} (role={role!r})",
+                    "detail": (
+                        f"scratch or unadmitted artifact published: "
+                        f"{scratch_path or file_name or artifact_id} (role={role!r})"
+                    ),
                 })
 
             # PD3: NoPrematurePrimary — running captures may never hold primary role
@@ -1123,9 +1178,15 @@ def check_product_delivery_events(
                             ),
                         })
                     suffix = PurePosixPath(file_name.replace("\\", "/")).suffix.lower()
-                    non_empty = size_bytes is None or (type(size_bytes) is int and size_bytes > 0)
-                    if not is_scratch and suffix in PRODUCT_TABLE_SUFFIXES and bool(digest) and non_empty:
-                        verified_primary_tables_by_attempt.add(attempt_id)
+                    non_empty = type(size_bytes) is int and size_bytes > 0
+                    valid_sha256 = bool(PRODUCT_SHA256_RE.fullmatch(digest))
+                    if not is_scratch and suffix in PRODUCT_TABLE_SUFFIXES and valid_sha256 and non_empty:
+                        prior_verified_table_attempts.add(attempt_id)
+                        clean_artifact_id = _non_empty_str(artifact.get("artifact_id"))
+                        if clean_artifact_id is not None:
+                            prior_verified_table_artifact_ids_by_attempt.setdefault(
+                                attempt_id, set()
+                            ).add(clean_artifact_id)
 
                 # PD5: SingleCurrentVersion — at most one is_current=True per logical_key
                 lineage = artifact.get("lineage")
@@ -1153,20 +1214,43 @@ def check_product_delivery_events(
 
         elif event_type == "attempt_completed":
             attempt_id = str(event.get("attempt_id") or payload.get("attempt_id") or "")
+            admission = payload.get("admission")
+            admission_mode = admission.get("mode") if isinstance(admission, dict) else None
+            work_fulfillment = payload.get("work_fulfillment")
+            fulfillment_outcome = (
+                work_fulfillment.get("outcome")
+                if isinstance(work_fulfillment, dict)
+                else None
+            )
             delivery_status = (
                 payload.get("delivery_status")
                 or payload.get("outcome")
-                or (payload.get("admission") or {}).get("mode")
+                or fulfillment_outcome
+                or admission_mode
             )
-            is_completed = delivery_status != "limited"
+            is_completed = not (
+                isinstance(delivery_status, str)
+                and delivery_status in {"limited", "needs_input"}
+            )
             requires_table = (
                 attempt_id in required_attempts
                 or bool(payload.get("requires_table_delivery"))
                 or bool(payload.get("claims_file_delivery"))
             )
             if is_completed and requires_table:
-                has_table = attempt_id in verified_primary_tables_by_attempt
-                has_reuse = _has_verified_prior_reuse(payload)
+                has_table = attempt_id in prior_verified_table_attempts
+                prior_artifact_ids = {
+                    aid
+                    for att, aids in prior_verified_table_artifact_ids_by_attempt.items()
+                    if att != attempt_id
+                    for aid in aids
+                }
+                has_reuse = _has_verified_prior_reuse(
+                    payload,
+                    attempt_id=attempt_id,
+                    prior_verified_table_attempts=prior_verified_table_attempts,
+                    prior_verified_table_artifact_ids=prior_artifact_ids,
+                )
                 if not has_table and not has_reuse:
                     violations.append({
                         "rule": "PD6",

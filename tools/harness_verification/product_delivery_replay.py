@@ -209,19 +209,12 @@ def replay_product_delivery(fault: str, states: list[dict[str, Any]]) -> str:
             if state["sealCount"] > 1:
                 assert admit_seal_event(True, False) == "emit"
                 assert admit_seal_event(True, True) == "noop"
-                if not events or events[-1]["event_type"] != "native_artifact_published":
-                    events.append(
-                        _artifact_event(
-                            seq=next_seq(),
-                            attempt_id=attempt_id,
-                            artifact_id=f"art_table_{state['turn']}",
-                            file_name="station_ranking.csv",
-                            sha256="b" * 64,
-                            source_status="completed",
-                            presentation_role="primary",
-                        )
-                    )
+                assert events and events[-1]["event_type"] == "native_artifact_published", (
+                    "Expected prior sealed table event before duplicate_seal"
+                )
                 last_art = dict(events[-1]["payload"]["artifact"])
+                assert last_art["attempt_id"] == attempt_id
+                assert last_art["source_status"] == "completed"
                 dup_event = _artifact_event(
                     seq=next_seq(),
                     attempt_id=attempt_id,
@@ -362,6 +355,19 @@ def replay_product_delivery(fault: str, states: list[dict[str, Any]]) -> str:
             assert admit_seal_event(True, False) == "emit"
             if state["hasVerifiedTable"]:
                 assert admit_publish_role(True, False, "completed", "primary", False) == "primary"
+                for idx, ev in enumerate(events):
+                    if ev["event_type"] != "native_artifact_published":
+                        continue
+                    art = ev["payload"]["artifact"]
+                    lineage = art.get("lineage")
+                    if (
+                        isinstance(lineage, dict)
+                        and lineage.get("logical_key") == "work_replay:primary:table"
+                        and lineage.get("is_current") is True
+                    ):
+                        updated_art = dict(art)
+                        updated_art["lineage"] = {**lineage, "is_current": False}
+                        events[idx] = {**ev, "payload": {"artifact": updated_art}}
                 art_id = f"art_table_{state['turn']}"
                 events.append(
                     _artifact_event(
