@@ -6,6 +6,7 @@ from dataclasses import replace
 from hashlib import sha256
 import json
 import re
+import threading
 import time
 from typing import Any, cast
 from .application_capacity import CapacityExceeded, limits, observe_capacity
@@ -98,6 +99,8 @@ class DelegatedRuntime:
         self._active: HarnessRuntime | None = None
         self._active_task: str | None = None
         self._artifact_store = None
+        self._published_artifact_keys: set[tuple[Any, ...]] = set()
+        self._published_artifact_lock = threading.Lock()
         self._general_results: dict[str, PiTaskResult] = {}
         self._artifact_delivery_incomplete = False
         self._business_admissions: list[AdmittedAttemptAnswer] = []
@@ -844,7 +847,16 @@ class DelegatedRuntime:
                 parent_attempt_id=request.parent_attempt_id,
             )
             check = control.checkpoint if control is not None else (lambda: None)
+            from .product_delivery_policy import admit_seal_event
+            lock, published_keys = self._artifact_publish_state()
             for descriptor, data in generated:
+                key = self._artifact_publish_key(descriptor)
+                if key is not None:
+                    is_terminal = descriptor.get('source_status') != 'running'
+                    with lock:
+                        already_published = key in published_keys
+                    if admit_seal_event(is_terminal, already_published) == 'noop':
+                        continue
                 prefix = publish_host_generated_artifact(self._artifact_store, descriptor, data, check=check)
                 published = {**descriptor, 'verified_prefix': prefix} if prefix is not None else descriptor
                 on_event({
@@ -853,6 +865,9 @@ class DelegatedRuntime:
                     'visibility': 'public',
                     'payload': {'artifact': published},
                 })
+                if key is not None:
+                    with lock:
+                        published_keys.add(key)
         except Exception as error:
             import logging
             logging.getLogger(__name__).warning(
@@ -861,21 +876,59 @@ class DelegatedRuntime:
                 error,
             )
 
+    def _artifact_publish_state(self) -> tuple[threading.Lock, set[tuple[Any, ...]]]:
+        lock = getattr(self, '_published_artifact_lock', None)
+        if lock is None:
+            lock = threading.Lock()
+            self._published_artifact_lock = lock
+        keys = getattr(self, '_published_artifact_keys', None)
+        if keys is None:
+            keys = set()
+            self._published_artifact_keys = keys
+        return lock, keys
+
+    @staticmethod
+    def _artifact_publish_key(artifact: Any) -> tuple[Any, ...] | None:
+        if not isinstance(artifact, Mapping):
+            return None
+        return (
+            artifact.get('artifact_id'),
+            artifact.get('sha256'),
+            artifact.get('source_status'),
+            artifact.get('presentation_role'),
+        )
+
     def _incremental_artifact_transfers(self, on_event, control):
         from .incremental_artifact_transfers import IncrementalArtifactTransfers
         from .native_artifact_projection import publish_native_artifact
+        from .product_delivery_policy import admit_seal_event
+        lock, published_keys = self._artifact_publish_state()
         def transfer(artifact, check):
             def guard():
                 check()
                 control.checkpoint()
             guard()
+            key = self._artifact_publish_key(artifact)
+            is_terminal = isinstance(artifact, Mapping) and artifact.get('source_status') != 'running'
+            if key is not None:
+                with lock:
+                    already_published = key in published_keys
+                if admit_seal_event(is_terminal, already_published) == 'noop':
+                    return
             if self._artifact_store is not None:
                 prefix = publish_native_artifact(self._artifact_store, self._executor, artifact, check=guard)
                 if prefix is not None:
                     artifact = {**artifact, 'verified_prefix': prefix}
             guard()
+            if key is not None:
+                with lock:
+                    if admit_seal_event(is_terminal, key in published_keys) == 'noop':
+                        return
             on_event({'event_type':'native_artifact_published', 'runtime_mode':self.runtime_mode,
                 'visibility':'public', 'payload':{'artifact':artifact}})
+            if key is not None:
+                with lock:
+                    published_keys.add(key)
         return IncrementalArtifactTransfers(transfer, maximum=limits.artifact_count)
 
     def _publish_captured_artifact(self, event, request, transfers):
@@ -888,7 +941,9 @@ class DelegatedRuntime:
         from .native_artifact_projection import publish_native_artifact
         from .pi_delegation import PiArtifactTransportUnavailable
         from .native_failure_origin import native_failure_origin
+        from .product_delivery_policy import admit_seal_event
 
+        lock, published_keys = self._artifact_publish_state()
         pending = list(artifacts)
         interrupted = False
         first_failure = None
@@ -896,9 +951,18 @@ class DelegatedRuntime:
         delay = 0.1
         while pending:
             retry = []
+            seen_in_pass: set[tuple[Any, ...]] = set()
             for artifact in pending:
                 if control is not None:
                     control.checkpoint()
+                key = self._artifact_publish_key(artifact)
+                if key is not None:
+                    is_terminal = artifact.get('source_status') != 'running'
+                    with lock:
+                        already_published = key in published_keys or key in seen_in_pass
+                    if admit_seal_event(is_terminal, already_published) == 'noop':
+                        continue
+                    seen_in_pass.add(key)
                 if self._artifact_store is not None:
                     try:
                         prefix = publish_native_artifact(
@@ -924,6 +988,9 @@ class DelegatedRuntime:
                         continue
                 on_event({'event_type': 'native_artifact_published', 'runtime_mode': self.runtime_mode,
                           'visibility': 'public', 'payload': {'artifact': artifact}})
+                if key is not None:
+                    with lock:
+                        published_keys.add(key)
             pending = retry
             if pending and control is not None:
                 if not interrupted:

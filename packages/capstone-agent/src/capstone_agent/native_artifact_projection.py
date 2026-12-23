@@ -132,13 +132,25 @@ def _project_artifact_document(claim, document, *, expected_parent_attempt_id=No
             'download_url': _url(claim.thread_id, parent, public_id)}
         artifacts.append(descriptor)
         # A producer-declared purpose is presentation metadata, not acceptance.
-        if metadata.get('presentation_role') in {'primary', 'support', 'reproduction'}:
-            descriptor['presentation_role'] = metadata['presentation_role']
-            if metadata.get('delivery_status') in {'limited', 'completed'}:
-                warnings = metadata.get('delivery_limitations')
-                if not isinstance(warnings, list) or any(not isinstance(text, str) for text in warnings):
-                    raise ValueError('native delivery limitations are invalid')
-                descriptor.update(delivery_status=metadata['delivery_status'], delivery_limitations=warnings)
+        role = metadata.get('presentation_role')
+        if role in {'primary', 'support', 'reproduction'}:
+            if document['status'] == 'running':
+                from .product_delivery_policy import admit_publish_role
+                admitted_role = admit_publish_role(
+                    declared=True,
+                    scratch_path=False,
+                    source_status='running',
+                    requested_role=role,
+                    has_primary_already=False,
+                )
+                role = None if admitted_role in {'none', 'reject'} else admitted_role
+            if role is not None:
+                descriptor['presentation_role'] = role
+                if metadata.get('delivery_status') in {'limited', 'completed'}:
+                    warnings = metadata.get('delivery_limitations')
+                    if not isinstance(warnings, list) or any(not isinstance(text, str) for text in warnings):
+                        raise ValueError('native delivery limitations are invalid')
+                    descriptor.update(delivery_status=metadata['delivery_status'], delivery_limitations=warnings)
     require_capacity('artifact_count', len(artifacts), phase='artifact.projection')
     if len({item['artifact_id'] for item in artifacts}) != len(artifacts):
         raise ValueError('native file receipt count is invalid')

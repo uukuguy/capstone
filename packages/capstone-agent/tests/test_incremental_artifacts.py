@@ -179,7 +179,7 @@ def test_running_capture_rejects_foreign_identity_and_completion_claims(change):
             'parent_attempt_id':request.parent_attempt_id,'kind':'workspace_file',
             'metadata':{'path':'report.md','sha256':digest,'size_bytes':6,'presentation_role':'primary'}}}
     projected = project_native_artifact_capture(claim(), request, event)[0]
-    assert projected['source_status'] == 'running' and projected['presentation_role'] == 'primary'
+    assert projected['source_status'] == 'running' and 'presentation_role' not in projected
     event = deepcopy(event)
     if change == 'task':event['task_id'] = 'foreign'
     elif change == 'parent':event['parent_attempt_id'] = 'foreign'
