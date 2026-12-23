@@ -871,11 +871,17 @@ class DelegatedRuntime:
                 return delivered(layout.formal_markdown)
         if recoverable and result.status == 'completed':
             from .answer_layout import admit_native_answer
-            from .answer_presentation import saved_file_reply
+            from .answer_presentation import UNCONFIRMED, saved_file_reply
             bundle = admit_native_answer(result.answer, core=core_reply)
             if bundle is None:
+                self._presentation_blocked = True
                 self._emit(on_event, {'native_type': 'answer_presentation_invalid'})
-                return 'blocked', saved_file_reply(saved_files)
+                has_saved = any(
+                    item.get('source_status') == 'completed'
+                    and item.get('download_url') and item.get('size_bytes', 0) > 0
+                    for item in saved_files
+                )
+                return 'blocked', (saved_file_reply(saved_files) if has_saved else UNCONFIRMED)
             if track_business_state:
                 from .thread_work import checked_business_report
                 try:

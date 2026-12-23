@@ -134,9 +134,7 @@ def test_host_http_worker_and_thread_publish_only_aligned_admitted_intent(tmp_pa
         store = InMemoryThreadService(replace(_snapshot(thread_id), active_model_context=None,
             active_grid_page_id=None, minimum_protocol_version=2))
         store.set_native_executor(executor)
-        payload = {"text": QUERY}
-        if aligned:
-            payload["work_mode"] = "aligned"
+        payload = {"text": QUERY, "work_mode": "aligned" if aligned else "standard"}
         receipt = store.submit_command(command(store, thread_id, "send_message", "update", payload=payload))
         assert receipt.status == "accepted", receipt
         result = run_pending_attempt(store, native_runtime_factory(executor, research_root=tmp_path / "research",

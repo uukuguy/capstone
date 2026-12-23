@@ -363,6 +363,62 @@ theorem visibleView (body projected : String) (r : Bool) (checks : List Bool)
     r = true ∧ body = projected ∧ ∀ f ∈ checks, f = true := by
   simpa [withView, admitView, and_assoc] using ok
 
+/- Pre-commit delivery gate. No draft may commit unless it passes the same
+   presentation admission checked at delivery, preventing post-hoc wipes
+   after the model exits. -/
+inductive CommitDecision where
+  | accept | rejectRetry
+  deriving DecidableEq, Repr
+
+def commitGate (hasBody hasTag isMeta admitted draftOk : Bool) : CommitDecision :=
+  if hasBody && !hasTag && !isMeta && admitted && draftOk
+  then .accept
+  else .rejectRetry
+
+theorem commitImpliesAdmitted (b t m a d : Bool)
+    (h : commitGate b t m a d = .accept) :
+    b = true ∧ t = false ∧ m = false ∧ a = true ∧ d = true := by
+  cases b <;> cases t <;> cases m <;> cases a <;> cases d <;> simp_all [commitGate]
+
+theorem unadmittedAlwaysRejected (b t m d : Bool) :
+    commitGate b t m false d = .rejectRetry := by
+  cases b <;> cases t <;> cases m <;> cases d <;> rfl
+
+theorem validCommitAccepted :
+    commitGate true false false true true = .accept := by rfl
+
+/- Work-mode entry admission. Capstone text commands enter the verified aligned
+   state machine by default unless the caller explicitly requests classic
+   standard fallback. Non-capstone or non-text inputs never silently upgrade. -/
+inductive RequestedMode where
+  | omitted | aligned | standard
+  deriving DecidableEq, Repr
+
+inductive AdmittedMode where
+  | aligned | standard
+  deriving DecidableEq, Repr
+
+def resolveEntryMode (isCapstone isText : Bool) : RequestedMode → AdmittedMode
+  | .standard => .standard
+  | .aligned => .aligned
+  | .omitted => if isCapstone && isText then .aligned else .standard
+
+theorem defaultEntersAligned :
+    resolveEntryMode true true .omitted = .aligned := by rfl
+
+theorem explicitStandardFallback (c t : Bool) :
+    resolveEntryMode c t .standard = .standard := by rfl
+
+theorem explicitAlignedPreserved (c t : Bool) :
+    resolveEntryMode c t .aligned = .aligned := by rfl
+
+theorem nonCapstoneNeverUpgrades (t : Bool) :
+    resolveEntryMode false t .omitted = .standard := by rfl
+
+theorem nonTextNeverUpgrades (c : Bool) :
+    resolveEntryMode c false .omitted = .standard := by
+  cases c <;> rfl
+
 end Reader
 
 #print axioms Reader.noObjectFallback
@@ -413,6 +469,14 @@ end Reader
 #print axioms Reader.viewExact
 #print axioms Reader.independentBody
 #print axioms Reader.visibleView
+#print axioms Reader.commitImpliesAdmitted
+#print axioms Reader.unadmittedAlwaysRejected
+#print axioms Reader.validCommitAccepted
+#print axioms Reader.defaultEntersAligned
+#print axioms Reader.explicitStandardFallback
+#print axioms Reader.explicitAlignedPreserved
+#print axioms Reader.nonCapstoneNeverUpgrades
+#print axioms Reader.nonTextNeverUpgrades
 
 open Reader
 
@@ -468,3 +532,13 @@ def main : IO Unit := do
     for s in [false, true] do
       for f in [false, true] do
         IO.println s!"{r} {s} {f} {admitView r s f}"
+  for b in [false, true] do
+    for t in [false, true] do
+      for m in [false, true] do
+        for a in [false, true] do
+          for d in [false, true] do
+            IO.println s!"{b} {t} {m} {a} {d} {repr (commitGate b t m a d)}"
+  for c in [false, true] do
+    for t in [false, true] do
+      for req in [RequestedMode.omitted, .aligned, .standard] do
+        IO.println s!"{c} {t} {repr req} {repr (resolveEntryMode c t req)}"

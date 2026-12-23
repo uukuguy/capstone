@@ -1174,13 +1174,22 @@ export function ResultProjectionCard({ projection, tableId, onFocusElement, rowS
   </section>
 }
 
+function answerViewHasHiddenDetail(view: AnswerView): boolean {
+  if (view.table || view.items || view.findings.length > 0 || view.limits.length > 0 || view.basis.length > 0) return true
+  const primaryCount = view.metrics.filter(metric => metric.primary === true).length
+  return primaryCount > 0 ? view.metrics.length > primaryCount : view.metrics.length > 4
+}
+
 function FoldableAnswer({ id, attemptId, text, author, finishedAt, summary, answerView, toolbar }: { id: string; attemptId: string; text: string; author: string; finishedAt?: string; summary?: string; answerView?: AnswerView; toolbar?: ReactNode }) {
   const body = useRef<HTMLDivElement>(null)
   const { collapsed, toggle } = useContext(AnswerReadingContext)
+  const viewFoldable = answerView !== undefined && answerViewHasHiddenDetail(answerView)
   // The zero-layout fallback is used by server/test rendering. Browsers use the
   // actual Markdown height, including tables, headings and wrapped short text.
-  const [foldable, setFoldable] = useState(text.length > 220 || text.split('\n').length > 3)
-  const [previewHeight, setPreviewHeight] = useState(51.15)
+  // Keep concise prose replies expanded directly without needless 3-line truncation.
+  const hasMarkdownTable = /^\s*\|.+\|\s*\n\s*\|[\s:|-]+\|/m.test(text)
+  const [foldable, setFoldable] = useState((hasMarkdownTable && text.split('\n').length > 3) || text.length > 360 || text.split('\n').filter(line => line.trim()).length > 6)
+  const [previewHeight, setPreviewHeight] = useState(85.25)
   useLayoutEffect(() => {
     if (summary !== undefined || answerView !== undefined) return
     const node = body.current
@@ -1188,9 +1197,9 @@ function FoldableAnswer({ id, attemptId, text, author, finishedAt, summary, answ
     const measure = () => {
       if (node.scrollHeight === 0) return
       const lineHeight = Number.parseFloat(getComputedStyle(node).lineHeight) || 17.05
-      const height = lineHeight * 3
-      setPreviewHeight(height)
-      setFoldable(node.scrollHeight > height + 1)
+      const threshold = lineHeight * 7
+      setPreviewHeight(lineHeight * 5)
+      setFoldable(node.scrollHeight > threshold + 1)
     }
     measure()
     const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure)
@@ -1198,7 +1207,7 @@ function FoldableAnswer({ id, attemptId, text, author, finishedAt, summary, answ
     window.addEventListener('resize', measure)
     return () => { observer?.disconnect(); window.removeEventListener('resize', measure) }
   }, [text, summary, answerView])
-  const canFold = summary !== undefined || answerView !== undefined || foldable
+  const canFold = answerView !== undefined ? viewFoldable : (summary !== undefined || foldable)
   const folded = canFold && collapsed.has(id)
   useLayoutEffect(() => {
     if (!hasAnswerArrival(attemptId) || !body.current || folded || document.visibilityState !== 'visible') return

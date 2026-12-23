@@ -111,6 +111,33 @@ it('renders completed structured answer folded by default with primary metrics a
   await waitFor(() => expect(copy).toHaveBeenCalledWith(formalMarkdown))
 })
 
+it('renders concise structured answer directly without a redundant fold toggle', () => {
+  const conciseView = {
+    schema: 'capstone-answer-view/1' as const,
+    verdict: 'SGAI-L02 交流潮流收敛，总网损 0.0889 MW。',
+    metrics: [
+      {label: '总有功网损', value: '0.0889 MW', primary: true},
+      {label: '节点电压范围', value: '1.0008 pu', primary: true},
+    ],
+    findings: [],
+    limits: [],
+    basis: [],
+  }
+  const events: EventEnvelope[] = [
+    {eventId: 'e1', eventSeq: 1, eventType: 'attempt_started', threadId: 'thr', attemptId: 'run-concise', eventVersion: 1, runId: 'r', occurredAt: '2026-12-24T05:00:00Z', visibility: 'public', payload: {}},
+    {eventId: 'e2', eventSeq: 2, eventType: 'attempt_completed', threadId: 'thr', attemptId: 'run-concise', eventVersion: 1, runId: 'r', occurredAt: '2026-12-24T05:00:10Z', visibility: 'public', payload: {
+      answer: '**SGAI-L02 交流潮流收敛，总网损 0.0889 MW。**',
+      answer_core_summary: '**SGAI-L02 交流潮流收敛，总网损 0.0889 MW。**',
+      answer_view: conciseView,
+    }},
+  ]
+  render(<CapstoneAssistantThread disabled={false} isRunning={false} activity={[]} events={events} inlineExecution onSend={async () => {}} onCancel={async () => {}} />)
+  expect(screen.getByText(conciseView.verdict)).toBeTruthy()
+  expect(screen.getByText('0.0889 MW')).toBeTruthy()
+  expect(screen.queryByRole('button', {name: '展开完整回答'})).toBeNull()
+  expect(screen.queryByRole('button', {name: '折叠回答'})).toBeNull()
+})
+
 it.each([
   JSON.stringify(sampleView) + '\n\n| index | check |\n| --- | --- |\n| 0 | test |',
   '{"schema":"capstone-answer-view/1","verdict":"UNPUBLISHED","table":{"rows":[]',

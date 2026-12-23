@@ -1032,10 +1032,12 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
     }else if(!calls.length&&Object.values(claim.view.limits).some(row=>row.status==='running')){
       await request('yield',{request:claim.request});
       continuation={actionId:claim.request,prompt:'Recheck outstanding observations before delivery.'};
-    }else if(!calls.length&&claim.view.inputs?.draft&&message.stopReason==='stop'){
+    }else if(!calls.length&&message.stopReason==='stop'){
       const text=message.content.filter(p=>p.type==='text').map(p=>p.text).join('');
-      const checked=await request('review_text',{request:claim.request,text});
-      if(!checked.accepted)continuation={actionId:claim.request,prompt:checked.diagnostic};
+      if(claim.view.inputs?.draft||text.trim()){
+        const checked=await request('review_text',{request:claim.request,text});
+        if(!checked.accepted)continuation={actionId:claim.request,prompt:checked.diagnostic};
+      }
     }
     return await stop?.call(agent,context,signal)??false;
   };
