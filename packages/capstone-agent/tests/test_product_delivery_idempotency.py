@@ -682,3 +682,328 @@ def test_admit_or_dedupe_shared_helper_handles_recovery_and_trace_invariants():
     events = [ev.to_document() for ev in service.read_events(thread_id, 0).events]
     violations = check_product_delivery_events(events)
     assert [v for v in violations if v["rule"] in {"PD2", "PD3", "PD4"}] == []
+
+
+@pytest.mark.parametrize(
+    ("initial_role", "resubmit_role"),
+    [("primary", "support"), ("support", "primary")],
+)
+def test_terminal_seal_dedupes_across_presentation_role_changes_pd4(initial_role, resubmit_role):
+    from pathlib import Path
+    import sys
+
+    harness_dir = Path(__file__).resolve().parents[3] / "tools" / "harness_verification"
+    if str(harness_dir) not in sys.path:
+        sys.path.insert(0, str(harness_dir))
+    from trace_check import check_product_delivery_events
+
+    service, thread_id, claim = _memory_service_with_running_claim(
+        f"thr_pd_role_flip_{initial_role}_{resubmit_role}"
+    )
+    first_artifact = _artifact_descriptor(
+        thread_id=thread_id,
+        run_id=claim.run_id,
+        turn_id=claim.attempt.turn_id,
+        attempt_id=claim.attempt.attempt_id,
+        file_name="ranking.csv",
+        content=b"station,value\nA,10\n",
+        source_status="completed",
+        presentation_role=initial_role,
+    )
+    flipped_artifact = {**first_artifact, "presentation_role": resubmit_role}
+
+    first_event = service.append_runtime_event(
+        claim, event_type="native_artifact_published", payload={"artifact": first_artifact}
+    )
+    second_event = service.append_runtime_event(
+        claim, event_type="native_artifact_published", payload={"artifact": flipped_artifact}
+    )
+
+    assert second_event == first_event
+    assert second_event.event_id == first_event.event_id
+    assert second_event.event_seq == first_event.event_seq
+    assert second_event.payload["artifact"]["presentation_role"] == initial_role
+
+    public_artifacts = [
+        ev
+        for ev in service.read_events(thread_id, 0).events
+        if ev.event_type == "native_artifact_published" and ev.visibility == "public"
+    ]
+    assert len(public_artifacts) == 1
+
+    events = [ev.to_document() for ev in service.read_events(thread_id, 0).events]
+    violations = check_product_delivery_events(events)
+    assert [v for v in violations if v["rule"] in {"PD2", "PD3", "PD4"}] == []
+
+
+def test_delegated_runtime_dedupes_terminal_artifact_across_role_change(monkeypatch):
+    from capstone_agent import native_artifact_projection as projection
+
+    publish_calls = []
+
+    def fake_publish(store, executor, artifact, **kwargs):
+        publish_calls.append((artifact["artifact_id"], artifact.get("presentation_role")))
+        return {"size_bytes": artifact["size_bytes"], "sha256": artifact["sha256"]}
+
+    monkeypatch.setattr(projection, "publish_native_artifact", fake_publish)
+
+    runtime = DelegatedRuntime.__new__(DelegatedRuntime)
+    runtime._claim = object()
+    runtime._artifact_store = object()
+    runtime._executor = object()
+    runtime.runtime_mode = "capstone"
+    runtime._emit = lambda callback, payload: callback(payload)
+
+    primary_desc = _artifact_descriptor(
+        thread_id="thr_dr_role",
+        run_id="run_dr_role",
+        turn_id="turn_dr_role",
+        attempt_id="attempt_dr_role",
+        file_name="ranking.csv",
+        content=b"station,value\nA,10\n",
+        source_status="completed",
+        presentation_role="primary",
+    )
+    support_same_file = {**primary_desc, "presentation_role": "support"}
+    support_first = _artifact_descriptor(
+        thread_id="thr_dr_role",
+        run_id="run_dr_role",
+        turn_id="turn_dr_role",
+        attempt_id="attempt_dr_role",
+        file_name="notes.md",
+        content=b"# Notes\n",
+        source_status="completed",
+        presentation_role="support",
+    )
+    primary_same_notes = {**support_first, "presentation_role": "primary"}
+
+    events = []
+    runtime._publish_artifact_descriptors(
+        [primary_desc, support_same_file, support_first, primary_same_notes],
+        "pi-task-idem",
+        events.append,
+        NodeControl(lambda: None, time.monotonic() + 5),
+    )
+
+    assert len(events) == 2
+    assert publish_calls == [
+        (primary_desc["artifact_id"], "primary"),
+        (support_first["artifact_id"], "support"),
+    ]
+
+
+class _FakeRecoveryPostgresConnection(_FakePostgresConnection):
+    """Fake connection extending parity testing to record_native_delivery_recovery."""
+
+    def execute(self, sql: str, params=()):
+        normalized = " ".join(sql.split())
+        if normalized.startswith(
+            "SELECT 1 FROM capstone_thread_attempts WHERE thread_id=%s AND attempt_id=%s FOR UPDATE"
+        ):
+            match = (
+                params[0] == self.attempt_row["thread_id"]
+                and params[1] == self.attempt_row["attempt_id"]
+            )
+            return _FakeCursor([{"?column?": 1}] if match else [])
+        if normalized.startswith(
+            "SELECT * FROM capstone_threads WHERE thread_id=%s FOR UPDATE"
+        ):
+            return _FakeCursor(
+                [self.thread_row] if params[0] == self.thread_row["thread_id"] else []
+            )
+        if normalized.startswith(
+            "UPDATE capstone_threads SET last_event_seq=%s, works=%s WHERE thread_id=%s RETURNING *"
+        ):
+            self.thread_row["last_event_seq"] = params[0]
+            self.thread_row["works"] = getattr(params[1], "obj", params[1])
+            return _FakeCursor([dict(self.thread_row)])
+        return super().execute(sql, params)
+
+
+def test_postgres_record_native_delivery_recovery_dedupes_and_tracks_event_seq():
+    from pathlib import Path
+    import sys
+
+    harness_dir = Path(__file__).resolve().parents[3] / "tools" / "harness_verification"
+    if str(harness_dir) not in sys.path:
+        sys.path.insert(0, str(harness_dir))
+    from trace_check import check_product_delivery_events
+
+    service, thread_id, claim = _memory_service_with_running_claim("thr_pg_recovery")
+    attempt_id = claim.attempt.attempt_id
+    turn_id = claim.attempt.turn_id
+    binding = {"task_id": "pi-task-recovery", "parent_attempt_id": attempt_id}
+
+    thread_row = {
+        "thread_id": thread_id,
+        "run_id": claim.run_id,
+        "run_state": "running",
+        "model_context_id": None,
+        "selection_revision": 0,
+        "active_grid_page_id": None,
+        "current_attempt": None,
+        "last_event_seq": 10,
+        "base_event_seq": 0,
+        "pending_selection": None,
+        "pending_model_switch": None,
+        "enabled_profiles": [],
+        "result_projections": [],
+        "application_state": None,
+        "runtime_mode": "capstone",
+        "minimum_protocol_version": 2,
+        "works": [],
+        "archived": True,
+        "session_title": None,
+        "session_type": None,
+        "session_skills": None,
+        "mission_refs": [],
+    }
+    attempt_row = {
+        "attempt_id": attempt_id,
+        "thread_id": thread_id,
+        "lease_token": claim.lease_token,
+        "phase": "interrupted",
+        "submission_snapshot": {},
+    }
+    fake_conn = _FakeRecoveryPostgresConnection(thread_row, attempt_row)
+
+    pg = PostgresThreadService.__new__(PostgresThreadService)
+    pg._native_binding = None
+
+    @contextmanager
+    def fake_connect():
+        yield fake_conn
+
+    def fake_insert(connection, event):
+        connection.event_rows.append(
+            {
+                "event_id": event.event_id,
+                "event_seq": event.event_seq,
+                "event_type": event.event_type,
+                "event_version": event.event_version,
+                "thread_id": event.thread_id,
+                "run_id": event.run_id,
+                "turn_id": event.turn_id,
+                "attempt_id": event.attempt_id,
+                "model_context_id": event.model_context_id,
+                "selection_revision": event.selection_revision,
+                "occurred_at": datetime.fromisoformat(event.occurred_at.replace("Z", "+00:00"))
+                if isinstance(event.occurred_at, str)
+                else datetime.now(timezone.utc),
+                "visibility": event.visibility,
+                "payload": event.payload,
+            }
+        )
+
+    original_row = {
+        "thread_id": thread_id,
+        "attempt_id": attempt_id,
+        "turn_id": turn_id,
+        "phase": "interrupted",
+        "model_context_id": None,
+        "selection_revision": 0,
+        "runtime_mode": "capstone",
+        "binding": binding,
+        "submission_snapshot": {},
+    }
+    pg._connect = fake_connect
+    pg._insert_event = fake_insert
+    pg._native_delivery_recovery_rows = lambda connection, aid=None, limit=2: [original_row]
+
+    preexisting_support = _artifact_descriptor(
+        thread_id=thread_id,
+        run_id=claim.run_id,
+        turn_id=turn_id,
+        attempt_id=attempt_id,
+        file_name="already_saved.csv",
+        content=b"k,v\n0,1\n",
+        source_status="completed",
+        presentation_role="support",
+    )
+    fake_conn.event_rows.append(
+        {
+            "event_id": "evt_preexisting_10",
+            "event_seq": 10,
+            "event_type": "native_artifact_published",
+            "event_version": 1,
+            "thread_id": thread_id,
+            "run_id": claim.run_id,
+            "turn_id": turn_id,
+            "attempt_id": attempt_id,
+            "model_context_id": None,
+            "selection_revision": 0,
+            "occurred_at": datetime.now(timezone.utc),
+            "visibility": "public",
+            "payload": {"artifact": preexisting_support},
+        }
+    )
+
+    primary_one = _artifact_descriptor(
+        thread_id=thread_id,
+        run_id=claim.run_id,
+        turn_id=turn_id,
+        attempt_id=attempt_id,
+        file_name="ranking.csv",
+        content=b"station,value\nA,10\n",
+        source_status="completed",
+        presentation_role="primary",
+    )
+    primary_two = _artifact_descriptor(
+        thread_id=thread_id,
+        run_id=claim.run_id,
+        turn_id=turn_id,
+        attempt_id=attempt_id,
+        file_name="summary.md",
+        content=b"# Summary\n",
+        source_status="completed",
+        presentation_role="primary",
+    )
+
+    recovery_batch = [
+        # Pre-existing support re-submitted as primary must dedupe via 4-tuple (PD4).
+        {**preexisting_support, "presentation_role": "primary"},
+        # 1st distinct primary admitted at event_seq=11.
+        primary_one,
+        # Exact duplicate of 1st primary in same loop must dedupe via accumulated existing_events.
+        dict(primary_one),
+        # Role-flipped duplicate of 1st primary in same loop must also dedupe (PD4).
+        {**primary_one, "presentation_role": "support"},
+        # 2nd distinct primary must see 1st primary in existing_events and demote to support at event_seq=12 (PD2).
+        primary_two,
+        # Duplicate of 2nd primary in same loop must dedupe against demoted entry in existing_events.
+        dict(primary_two),
+    ]
+
+    recovered = pg.record_native_delivery_recovery(
+        {"thread_id": thread_id, "attempt_id": attempt_id, "binding": binding},
+        "recovered",
+        {"answer": "Recovered outputs."},
+        recovery_batch,
+    )
+
+    assert recovered is True
+    assert fake_conn.thread_row["last_event_seq"] == 13
+    assert [row["event_seq"] for row in fake_conn.event_rows] == [10, 11, 12, 13]
+    assert [row["event_type"] for row in fake_conn.event_rows] == [
+        "native_artifact_published",
+        "native_artifact_published",
+        "native_artifact_published",
+        "attempt_delivery_recovered",
+    ]
+    published_summary = [
+        (
+            row["payload"]["artifact"]["file_name"],
+            row["payload"]["artifact"].get("presentation_role"),
+        )
+        for row in fake_conn.event_rows
+        if row["event_type"] == "native_artifact_published"
+    ]
+    assert published_summary == [
+        ("already_saved.csv", "support"),
+        ("ranking.csv", "primary"),
+        ("summary.md", "support"),
+    ]
+
+    envelopes = [pg._event_from_row(row).to_document() for row in fake_conn.event_rows]
+    violations = check_product_delivery_events(envelopes)
+    assert [v for v in violations if v["rule"] in {"PD2", "PD3", "PD4"}] == []

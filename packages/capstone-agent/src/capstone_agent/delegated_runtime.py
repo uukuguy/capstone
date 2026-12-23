@@ -891,11 +891,18 @@ class DelegatedRuntime:
     def _artifact_publish_key(artifact: Any) -> tuple[Any, ...] | None:
         if not isinstance(artifact, Mapping):
             return None
+        source_status = artifact.get('source_status')
+        if source_status == 'running':
+            return (
+                artifact.get('artifact_id'),
+                artifact.get('sha256'),
+                source_status,
+                artifact.get('presentation_role'),
+            )
         return (
             artifact.get('artifact_id'),
             artifact.get('sha256'),
-            artifact.get('source_status'),
-            artifact.get('presentation_role'),
+            source_status,
         )
 
     def _incremental_artifact_transfers(self, on_event, control):

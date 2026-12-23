@@ -415,32 +415,51 @@ def _admit_or_dedupe_native_artifact(
         effective_attempt_id = entry_attempt_id if entry_attempt_id is not None else resolved_attempt_id
         if resolved_attempt_id is not None and effective_attempt_id != resolved_attempt_id:
             continue
-        key = (
-            effective_attempt_id,
-            existing_art.get('artifact_id'),
-            existing_art.get('sha256'),
-            existing_art.get('source_status'),
-            existing_art.get('presentation_role'),
-        )
+        existing_status = existing_art.get('source_status')
+        if existing_status == 'running':
+            key: tuple[Any, ...] = (
+                effective_attempt_id,
+                existing_art.get('artifact_id'),
+                existing_art.get('sha256'),
+                existing_status,
+                existing_art.get('presentation_role'),
+            )
+        else:
+            key = (
+                effective_attempt_id,
+                existing_art.get('artifact_id'),
+                existing_art.get('sha256'),
+                existing_status,
+            )
         existing_by_key.setdefault(key, entry)
         if (
-            existing_art.get('source_status') != 'running'
+            existing_status != 'running'
             and existing_art.get('presentation_role') == 'primary'
         ):
             has_terminal_primary = True
 
     def _lookup_existing(role: Any) -> Any | None:
-        key = (
-            resolved_attempt_id,
-            artifact.get('artifact_id'),
-            artifact.get('sha256'),
-            source_status,
-            role,
-        )
+        if is_running:
+            key: tuple[Any, ...] = (
+                resolved_attempt_id,
+                artifact.get('artifact_id'),
+                artifact.get('sha256'),
+                source_status,
+                role,
+            )
+        else:
+            key = (
+                resolved_attempt_id,
+                artifact.get('artifact_id'),
+                artifact.get('sha256'),
+                source_status,
+            )
         return existing_by_key.get(key)
 
-    # PD4 (pre-demotion): Replay of an already-published event (including the
-    # 1st terminal primary) returns the existing envelope without re-writing.
+    # PD4: Replay of an already-published event returns the existing envelope
+    # without re-writing. Terminal seals dedupe strictly by the 4-tuple
+    # (attempt_id, artifact_id, sha256, source_status) regardless of role;
+    # running captures retain presentation_role in their 5-tuple key.
     existing = _lookup_existing(artifact.get('presentation_role'))
     if existing is not None and admit_seal_event(is_terminal, True) == 'noop':
         return None, existing
@@ -459,12 +478,6 @@ def _admit_or_dedupe_native_artifact(
             artifact.pop('presentation_role', None)
         else:
             artifact['presentation_role'] = admitted_role
-
-        # PD4 (post-demotion): Replay of an already-demoted 2nd primary returns
-        # the stored support event instead of writing a duplicate.
-        existing = _lookup_existing(artifact.get('presentation_role'))
-        if existing is not None and admit_seal_event(is_terminal, True) == 'noop':
-            return None, existing
 
     if admit_seal_event(is_terminal, False) != 'emit':
         return None, None
@@ -3320,7 +3333,8 @@ class InMemoryThreadService(NativeExecutionOwner):
                 )
                 if previous is not None:
                     return previous
-                assert admitted_payload is not None
+                if admitted_payload is None:
+                    raise ThreadProtocolError("native artifact event was not admitted")
                 payload = admitted_payload
             event = self._append_event(
                 event_type=event_type, attempt=record["attempt"],
@@ -6535,7 +6549,8 @@ class PostgresThreadService(NativeExecutionOwner):
                 )
                 if previous is not None:
                     return previous
-                assert admitted_payload is not None
+                if admitted_payload is None:
+                    raise ThreadProtocolError("native artifact event was not admitted")
                 payload = admitted_payload
             event = self._make_attempt_event(
                 thread, running, event_seq=thread["last_event_seq"] + 1,
