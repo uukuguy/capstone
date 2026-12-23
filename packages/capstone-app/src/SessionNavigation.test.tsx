@@ -284,8 +284,10 @@ it('shows all sessions by default and lets users filter gateway-free or specific
   expect(screen.getByRole('link',{name:'会话a'})).toBeTruthy()
   expect(screen.getByRole('link',{name:'会话b'})).toBeTruthy()
   expect(screen.getByRole('link',{name:'会话c'})).toBeTruthy()
-  expect(screen.getByRole('link',{name:'会话a'}).textContent).toContain('网关a')
-  expect(screen.getByRole('link',{name:'会话c'}).textContent).not.toContain('网关')
+  // Session row shows compact color dot instead of noisy text gateway name.
+  expect(screen.getByRole('link',{name:'会话a'}).textContent).toBe('会话a')
+  expect(within(screen.getByRole('link',{name:'会话a'})).getByLabelText('数据网关：网关a')).toBeTruthy()
+  expect(within(screen.getByRole('link',{name:'会话c'})).queryByLabelText(/数据网关/)).toBeNull()
   // Filter to gateway-free sessions only.
   fireEvent.click(screen.getByRole('button',{name:'无数据网关'}))
   expect(screen.getByRole('link',{name:'会话c'})).toBeTruthy()

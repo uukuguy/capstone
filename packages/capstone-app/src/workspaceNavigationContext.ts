@@ -23,6 +23,7 @@ export type WorkspaceNavigationState={
   toggleRef:RefObject<HTMLButtonElement|null>
   gateway:GatewayConnectionStatus|undefined
   threadGatewayLabel?:string
+  threadGatewayKey?:string
   openThreadGatewayDossier?:()=>void
   catalog:ThreadListPage|null
   refreshCatalog:()=>void

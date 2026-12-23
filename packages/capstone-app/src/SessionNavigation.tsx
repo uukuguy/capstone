@@ -4,6 +4,7 @@ import {ChevronLeft,ChevronRight,Pencil,Pin,Search,Trash2} from 'lucide-react'
 import './wave4Workbench.css'
 import './GatewayKnowledgeSection.css'
 import type {GatewayConnectionEntry} from './gatewayConnectionTypes'
+import {gatewayColorToken} from './gatewayColor'
 import SessionRow from './SessionRow'
 import SessionCleanup from './SessionCleanup'
 import {navigateSession,sessionName,orderSessions,useSessionPins,type SessionNavItem} from './sessionNavigationState'
@@ -166,7 +167,7 @@ function SessionNavigation({items,currentId,storageKey='workspace',actions,persi
     onSessionOpened?.()
     navigateSession(item.threadId)
   }
-  const rows=(values:SessionNavItem[],{topic=false}:{topic?:boolean}={})=>values.map(item=><SessionRow key={item.threadId} item={item} current={item.threadId===currentId} running={Boolean(activeThreadIds?.has(item.threadId))} isTopic={topic} gatewayBadge={gatewayEntries?.find(entry=>entry.id===item.gatewaySummary?.connectionId)?.label||item.gatewaySummary?.instanceName||item.gatewaySummary?.connectionId||item.gatewaySummary?.instanceId} editing={editing===item.threadId} onEdit={()=>setEditing(previous=>previous===item.threadId?undefined:item.threadId)}
+  const rows=(values:SessionNavItem[],{topic=false}:{topic?:boolean}={})=>values.map(item=><SessionRow key={item.threadId} item={item} current={item.threadId===currentId} running={Boolean(activeThreadIds?.has(item.threadId))} isTopic={topic} gatewayBadge={gatewayEntries?.find(entry=>entry.id===item.gatewaySummary?.connectionId)?.label||item.gatewaySummary?.instanceName||item.gatewaySummary?.connectionId||item.gatewaySummary?.instanceId} gatewayColorKey={item.gatewaySummary?.connectionId||item.gatewaySummary?.instanceId} editing={editing===item.threadId} onEdit={()=>setEditing(previous=>previous===item.threadId?undefined:item.threadId)}
     onDelete={actions?(x,y)=>{setDeleteAnchor({left:x,top:y});setDeleting(item);setError('')}:undefined}
     onActivate={()=>openSession(item)}
     onToggleTopic={pinsReady?()=>toggle(item.threadId):undefined}
@@ -201,7 +202,10 @@ function SessionNavigation({items,currentId,storageKey='workspace',actions,persi
       {!gatewayFilter && boundGatewayOptions.length>0 && <div className="nav-filter-pills" role="group" aria-label="按数据网关筛选会话">
         <button type="button" className="nav-filter-pill" aria-pressed={activeGatewayScope==='all'} onClick={()=>setGatewayScope('all')}>全部会话</button>
         <button type="button" className="nav-filter-pill" aria-pressed={activeGatewayScope==='none'} onClick={()=>setGatewayScope('none')}>无数据网关</button>
-        {boundGatewayOptions.map(opt=><button type="button" key={opt.id} className="nav-filter-pill" aria-pressed={activeGatewayScope===opt.id} onClick={()=>setGatewayScope(opt.id)}>{opt.label}</button>)}
+        {boundGatewayOptions.map(opt=>{
+          const color=gatewayColorToken(opt.id)
+          return <button type="button" key={opt.id} className="nav-filter-pill" aria-pressed={activeGatewayScope===opt.id} onClick={()=>setGatewayScope(opt.id)}>{color&&<span className="gw-color-dot" style={{backgroundColor:color.dot}} aria-hidden="true"/>}{opt.label}</button>
+        })}
       </div>}
     </div>
     <div className="session-navigation-scroll" ref={list}>

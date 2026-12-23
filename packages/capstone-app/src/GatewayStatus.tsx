@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from 'react'
 import {Check,ChevronUp,Database,Lock,Plus,RefreshCw,Trash2} from 'lucide-react'
 import type {GatewayConnectionStatus} from './threadInput'
 import type {GatewayConnectionEntry,GatewayConnectionInput,GatewayConnections,GatewayProbe} from './gatewayConnectionTypes'
+import {gatewayColorToken} from './gatewayColor'
 import './GatewayStatus.css'
 
 type Props={mode?:'session'|'default-config';gateway?:GatewayConnectionStatus;notice?:string;onRefresh?:()=>void;connections?:GatewayConnections;onSelect?:(id:string|null)=>Promise<void>;onSetDefault?:(id:string|null)=>Promise<void>;onRefreshAll?:()=>Promise<void>;onProbe?:(input:GatewayConnectionInput)=>Promise<GatewayProbe>;onAdd?:(input:GatewayConnectionInput)=>Promise<void>;onRemove?:(id:string)=>Promise<void>;onOpenDossier?:(entry:GatewayConnectionEntry)=>void}
@@ -73,10 +74,12 @@ export default function GatewayStatus({mode='session',gateway,notice,onRefresh,c
     {primaryFields.filter(([,value])=>Boolean(value)).map(([name,value])=><div className="gateway-status-row" key={name}><dt>{name}</dt><dd>{value}</dd></div>)}
   </dl>
   const summaryPrefix=isDefaultConfig?'缺省网关':'数据网关'
+  const selectedColor=!unbound&&selected?gatewayColorToken(selected.id):undefined
+  const inspectedColor=inspected?gatewayColorToken(inspected.id):undefined
   return <details ref={root} className={`gateway-status${unavailable?' is-unavailable':''}`} onKeyDown={event=>{
     if(event.key==='Escape'&&root.current?.open){event.preventDefault();event.stopPropagation();root.current.open=false;clearForm();root.current.querySelector('summary')?.focus()}
   }} onToggle={()=>{if(root.current&&!root.current.open)clearForm()}}>
-    <summary role="button" aria-label={`${summaryPrefix}：${label}${unavailable?'（当前不可用）':locked?'（已锁定）':''}`}><Database size={14} aria-hidden="true"/><span>{label==='数据网关'?label:`${summaryPrefix} · ${label}`}</span>{unavailable&&<em>当前不可用</em>}{locked&&<em className="gateway-lock-badge"><Lock size={11} aria-hidden="true"/>已锁定</em>}<ChevronUp aria-hidden="true"/></summary>
+    <summary role="button" aria-label={`${summaryPrefix}：${label}${unavailable?'（当前不可用）':locked?'（已锁定）':''}`}>{selectedColor?<span className="gw-color-dot gw-color-dot--lg" style={{backgroundColor:selectedColor.dot}} aria-hidden="true"/>:<Database size={14} aria-hidden="true"/>}<span>{label==='数据网关'?label:`${summaryPrefix} · ${label}`}</span>{unavailable&&<em>当前不可用</em>}{locked&&<em className="gateway-lock-badge"><Lock size={11} aria-hidden="true"/>已锁定</em>}<ChevronUp aria-hidden="true"/></summary>
     <div className="gateway-status-panel" aria-label={isDefaultConfig?'缺省数据网关配置':'数据网关连接详情'}><header><strong>{isDefaultConfig?'缺省数据网关配置':'数据网关'}</strong>{connections&&onRefreshAll&&<button className="gateway-icon-button" type="button" title="刷新所有网关连接" aria-label="刷新所有网关连接" disabled={refreshing||connections.checking} onClick={()=>void refresh()}><RefreshCw size={15} className={refreshing||connections.checking?'is-spinning':''}/></button>}</header>
     {isDefaultConfig&&<p className="gateway-lock-hint">会话首次访问数据网关时默认使用此配置；未访问网关的会话保持无数据网关。</p>}
     {locked&&<p className="gateway-lock-hint" role="status">本会话已调用数据网关，网关已锁定；如需切换请新建会话。</p>}
@@ -84,9 +87,12 @@ export default function GatewayStatus({mode='session',gateway,notice,onRefresh,c
       {isDefaultConfig&&onSelect&&<button type="button" className={`gateway-connection${!selectedId?' is-inspected':''}`} aria-pressed={!selectedId} disabled={selecting!==undefined} onClick={()=>{setInspectedId(undefined);void select(null)}}>
         <span className="gateway-connection-copy"><strong>无（不设置缺省数据网关）</strong><small>会话默认不接入任何数据网关</small></span>{!selectedId&&<Check size={14} aria-label="当前缺省"/>}
       </button>}
-      {connections.entries.map(entry=><button type="button" key={entry.id} className={`gateway-connection${entry.id===inspectedId?' is-inspected':''}`} aria-pressed={entry.id===selectedId} onClick={()=>{setInspectedId(entry.id);if(inspection.current)inspection.current.open=true}}>
+      {connections.entries.map(entry=>{
+        const entryColor=gatewayColorToken(entry.id)
+        return <button type="button" key={entry.id} className={`gateway-connection${entry.id===inspectedId?' is-inspected':''}`} aria-pressed={entry.id===selectedId} onClick={()=>{setInspectedId(entry.id);if(inspection.current)inspection.current.open=true}}>
+      {entryColor&&<span className="gw-color-dot gw-color-dot--lg" style={{backgroundColor:entryColor.dot}} aria-hidden="true"/>}
       <span className="gateway-connection-copy"><strong>{entry.label||entry.identity?.instance_name}{connections.default_id===entry.id&&<em className="gateway-default-tag">默认</em>}</strong><small>{address(entry.url)}</small></span><span className={`gateway-connection-state is-${entry.status}`}><i aria-hidden="true"/>{selecting===entry.id?'切换中':statusLabels[entry.status]}</span>{entry.id===selectedId&&<Check size={14} aria-label="当前连接"/>}
-    </button>)}</div>{!connections.entries.length&&<p>尚未添加网关</p>}
+    </button>})}</div>{!connections.entries.length&&<p>尚未添加网关</p>}
     {onProbe&&onAdd&&!adding&&<button type="button" className="gateway-add-button" disabled={saving} onClick={()=>{setAdding(true);setError('')}}><Plus size={14}/>添加网关</button>}
     {adding&&<form className="gateway-add-form" onSubmit={event=>{event.preventDefault();void testConnection()}}>
       <label>网关 URL<input type="url" autoFocus required value={input.url} disabled={saving} placeholder="https://gateway.example/mcp" onChange={event=>edit('url',event.target.value)}/></label>
@@ -97,7 +103,7 @@ export default function GatewayStatus({mode='session',gateway,notice,onRefresh,c
     </form>}</>}
     {error&&<p role="alert">{error}</p>}
     {connections?<details ref={inspection} className="gateway-instance-details" key={inspectedId??'initial'} open={inspectedId!==undefined}><summary>实例详情</summary>
-      {inspected&&<div className="gateway-inspector-heading"><strong>{inspected.label||inspected.identity?.instance_name}</strong><div className="gateway-inspector-actions"><button className="gateway-use-button" type="button" disabled={locked||!onSelect||selecting!==undefined||inspected.id===selectedId} onClick={()=>void select(inspected.id)}>{inspected.id===selectedId?(isDefaultConfig?'当前缺省':'当前使用'):locked?'会话已锁定':selecting===inspected.id?'切换中…':(isDefaultConfig?'设为缺省':'使用此网关')}</button>{onOpenDossier&&<button className="gateway-default-button" type="button" onClick={()=>{if(root.current)root.current.open=false;onOpenDossier(inspected)}}>数据认知</button>}{!isDefaultConfig&&onSetDefault&&inspected.id!==connections.default_id&&<button className="gateway-default-button" type="button" disabled={settingDefault!==undefined} onClick={()=>void makeDefault(inspected.id)}>{settingDefault===inspected.id?'设置中…':'设为全局默认'}</button>}{onRemove&&<button className="gateway-remove-button" type="button" disabled={removing} onClick={()=>{setConfirmRemoveId(prev=>prev===inspected.id?undefined:inspected.id);setError('')}}><Trash2 size={12} aria-hidden="true"/>删除</button>}</div></div>}
+      {inspected&&<div className="gateway-inspector-heading"><strong className="gateway-inspector-title">{inspectedColor&&<span className="gw-color-dot gw-color-dot--lg" style={{backgroundColor:inspectedColor.dot}} aria-hidden="true"/>}{inspected.label||inspected.identity?.instance_name}</strong><div className="gateway-inspector-actions"><button className="gateway-use-button" type="button" disabled={locked||!onSelect||selecting!==undefined||inspected.id===selectedId} onClick={()=>void select(inspected.id)}>{inspected.id===selectedId?(isDefaultConfig?'当前缺省':'当前使用'):locked?'会话已锁定':selecting===inspected.id?'切换中…':(isDefaultConfig?'设为缺省':'使用此网关')}</button>{onOpenDossier&&<button className="gateway-default-button" type="button" onClick={()=>{if(root.current)root.current.open=false;onOpenDossier(inspected)}}>数据认知</button>}{!isDefaultConfig&&onSetDefault&&inspected.id!==connections.default_id&&<button className="gateway-default-button" type="button" disabled={settingDefault!==undefined} onClick={()=>void makeDefault(inspected.id)}>{settingDefault===inspected.id?'设置中…':'设为全局默认'}</button>}{onRemove&&<button className="gateway-remove-button" type="button" disabled={removing} onClick={()=>{setConfirmRemoveId(prev=>prev===inspected.id?undefined:inspected.id);setError('')}}><Trash2 size={12} aria-hidden="true"/>删除</button>}</div></div>}
       {inspected&&confirmRemoveId===inspected.id&&<div className="gateway-remove-confirm" role="alertdialog" aria-label="确认删除数据网关">
         <p>{inspected.bound_thread_count?`有 ${inspected.bound_thread_count} 个历史会话使用过此网关。删除仅移除连接配置，历史记录与产物完整保留；这些会话将无法继续向该网关发起新查询（如需恢复可重新添加同一网关）。`:`确认从列表中删除「${inspected.label||inspected.identity?.instance_name||inspected.id}」？`}</p>
         <div className="gateway-form-actions"><button type="button" className="gateway-remove-confirm-btn" disabled={removing} onClick={()=>void remove(inspected.id)}>{removing?'删除中…':'确认删除'}</button><button type="button" disabled={removing} onClick={()=>setConfirmRemoveId(undefined)}>取消</button></div>

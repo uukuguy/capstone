@@ -94,6 +94,7 @@ export default function WorkspaceNavigationFrame({namespace,currentId,children,e
   },[binding,gateway?.locked,scope.entries,threadGateway?.instance_id])
   const threadLabel=boundGatewayEntry?.label||binding?.instanceName||
     binding?.connectionId||binding?.instanceId||(gateway?.locked?(threadGateway?.instance_name||threadGateway?.connection_name||threadGateway?.instance_id):undefined)
+  const threadGatewayKey=boundGatewayEntry?.id||binding?.connectionId||binding?.instanceId||(gateway?.locked?threadGateway?.instance_id:undefined)
   const openThreadGatewayDossier=useMemo(()=>boundGatewayEntry?()=>setDossierEntry(boundGatewayEntry):undefined,[boundGatewayEntry])
   const sessionTitleMap=useMemo(()=>{
     const map=new Map<string,string>()
@@ -291,7 +292,7 @@ export default function WorkspaceNavigationFrame({namespace,currentId,children,e
     triggerRef:copilotTriggerRef,
   }):undefined,[canReview,reviewOpen,toggleCopilot,summon])
   const accessMode=accessReady?auth.mode:undefined
-  const context=useMemo(()=>({enterprise,open,setOpen:changeOpen,panelId,toggleRef,gateway:gateway?.threadId===currentId?gateway.value:undefined,threadGatewayLabel:threadLabel,openThreadGatewayDossier,catalog:sessions,refreshCatalog,toggle:()=>changeOpen(!open),compact,toggleCompact,myRole:activeWorkspace?.my_role,roleReady,authUser:auth.user,accessMode,copilot:copilotControl}),[enterprise,open,panelId,gateway,threadLabel,openThreadGatewayDossier,currentId,sessions,refreshCatalog,compact,toggleCompact,activeWorkspace?.my_role,roleReady,auth.user,accessMode,copilotControl])
+  const context=useMemo(()=>({enterprise,open,setOpen:changeOpen,panelId,toggleRef,gateway:gateway?.threadId===currentId?gateway.value:undefined,threadGatewayLabel:threadLabel,threadGatewayKey,openThreadGatewayDossier,catalog:sessions,refreshCatalog,toggle:()=>changeOpen(!open),compact,toggleCompact,myRole:activeWorkspace?.my_role,roleReady,authUser:auth.user,accessMode,copilot:copilotControl}),[enterprise,open,panelId,gateway,threadLabel,threadGatewayKey,openThreadGatewayDossier,currentId,sessions,refreshCatalog,compact,toggleCompact,activeWorkspace?.my_role,roleReady,auth.user,accessMode,copilotControl])
   if(accessReady&&auth.mode==='account'&&!auth.authenticated){
     return <AuthGate apiOrigin={origin} bootstrapRequired={auth.bootstrapRequired} authProviders={auth.authProviders} onAuthenticated={handleAuthenticated}/>
   }
