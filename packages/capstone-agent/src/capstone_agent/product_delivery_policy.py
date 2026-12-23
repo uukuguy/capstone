@@ -101,6 +101,34 @@ TABLE_SETTLEMENT_TABLE: Mapping[tuple[bool, bool, bool, bool], str] = MappingPro
     (True, True, True, True): 'completed',
 })
 
+MULTI_SLOT_SETTLEMENT_TABLE: Mapping[tuple[str, str, bool], str] = MappingProxyType({
+    ('zero', 'zero', False): 'completed',
+    ('zero', 'zero', True): 'completed',
+    ('zero', 'one', False): 'completed',
+    ('zero', 'one', True): 'completed',
+    ('zero', 'two', False): 'completed',
+    ('zero', 'two', True): 'completed',
+    ('one', 'zero', False): 'limited',
+    ('one', 'zero', True): 'limited',
+    ('one', 'one', False): 'completed',
+    ('one', 'one', True): 'completed',
+    ('one', 'two', False): 'completed',
+    ('one', 'two', True): 'completed',
+    ('two', 'zero', False): 'limited',
+    ('two', 'zero', True): 'limited',
+    ('two', 'one', False): 'limited',
+    ('two', 'one', True): 'limited',
+    ('two', 'two', False): 'limited',
+    ('two', 'two', True): 'completed',
+})
+
+INPUT_BINDING_TABLE: Mapping[tuple[bool, bool], str] = MappingProxyType({
+    (False, False): 'reject',
+    (False, True): 'reject',
+    (True, False): 'reject',
+    (True, True): 'allow',
+})
+
 
 def admit_publish_role(
     declared: bool,
@@ -140,6 +168,31 @@ def settle_table_delivery(
         ),
         "limited",
     )
+
+
+def _quota_tag(count: int) -> str:
+    if count <= 0:
+        return "zero"
+    if count == 1:
+        return "one"
+    return "two"
+
+
+def settle_multi_slot_delivery(
+    required_slots: int,
+    verified_distinct_slots: int,
+    distinct_digests: bool,
+) -> str:
+    if required_slots > 2 and verified_distinct_slots < required_slots:
+        return "limited"
+    return MULTI_SLOT_SETTLEMENT_TABLE.get(
+        (_quota_tag(required_slots), _quota_tag(verified_distinct_slots), bool(distinct_digests)),
+        "limited",
+    )
+
+
+def admit_input_binding(expected_rev_matches: bool, actual_digest_matches: bool) -> str:
+    return INPUT_BINDING_TABLE.get((bool(expected_rev_matches), bool(actual_digest_matches)), "reject")
 
 
 def select_unique_primary_index(

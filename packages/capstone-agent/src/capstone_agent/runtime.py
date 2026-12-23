@@ -147,10 +147,18 @@ def build_runtime_host(
     model_library_dir = runtime_environment.get("CAPSTONE_PYPSA_MODEL_LIBRARY_DIR")
     if not model_library_dir:
         model_library_dir = str(root / ".grid-agent/runtime/pypsa-models")
+    extra_environment = {"CAPSTONE_PYPSA_MODEL_LIBRARY_DIR": model_library_dir}
+    grid_model_library_dir = runtime_environment.get("CAPSTONE_GRID_MODEL_LIBRARY_DIR")
+    if not grid_model_library_dir:
+        default_grid_dir = root / ".grid-agent/runtime/sgai-models"
+        if (default_grid_dir / "manifest.json").is_file():
+            grid_model_library_dir = str(default_grid_dir)
+    if grid_model_library_dir:
+        extra_environment["CAPSTONE_GRID_MODEL_LIBRARY_DIR"] = grid_model_library_dir
     return RuntimeHost(
         command=command,
         project_pi_dir=root / ".grid-agent/auth/pi",
         extension_path=extension,
         system_policy_path=system_policy_path,
-        extra_environment={"CAPSTONE_PYPSA_MODEL_LIBRARY_DIR": model_library_dir},
+        extra_environment=extra_environment,
     )

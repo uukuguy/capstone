@@ -107,7 +107,7 @@ const researchChildPolicy='You execute one accepted research branch for a parent
 const savedProductGuidance='For saved products, write .capstone-products.json at the task workspace root (the initial working directory), never inside out/ or another output subdirectory, using this JSON shape: '+
   '{"schema":"capstone-workspace-products/1","products":[{"path":"actual-relative-file","role":"primary"}]}. '+
   'Replace the example path with an actual path relative to that workspace root, including subdirectories such as out/report.csv; list only files you actually wrote. Changing the shell working directory does not change the manifest root. '+
-  'Declare at most one primary final deliverable per turn. Put supporting long tables, comparisons, and auxiliary files under support. Register scripts as reproduction only when explicitly requested; leave working scripts and temporary scratch files undeclared. '+
+  'Declare at most one primary final deliverable per logical output slot. For a single-deliverable turn omit slot so only one primary file is published; when the user explicitly requests multiple independent final deliverables (such as two separate JSON or CSV files), declare each with role:"primary" and a distinct slot string (for example {"path":"voltage.json","role":"primary","slot":"voltage"},{"path":"power.json","role":"primary","slot":"power"}) so each required final deliverable renders as a default-visible card. Put supporting long tables, comparisons, and auxiliary files under support. Register scripts as reproduction only when explicitly requested; leave working scripts and temporary scratch files undeclared. '+
   'As soon as a usable requested file is first saved, write or update that manifest in the same program; do not defer registration until the final answer. Later revisions may replace that workspace path while the host retains published versions. A running capture is an unsealed preview candidate, not a primary deliverable or proof of acceptance. '+
   'The host computes product hashes and sizes. Do not rehash files for product registration. '+
   'In the final answer, identify requested deliverables by their actual relative filenames. The application publishes the saved files as product cards. Do not expose private absolute workspace paths or invent sandbox URLs, download URLs or artifact references. ';
@@ -1900,7 +1900,7 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
       workToolName,'agent_resource_open',showName,seriesName,'agent_resource_read','bash','write',
       ...(config.alignment?['agent_align_checkpoint']:[]),
       ...domainNames,...gatewayNames,
-      ...([config.domainTools,config.dataGateway].some(c=>c?.catalog?.entry_tools?.length)?discoveryToolNames:[]),
+      ...([config.domainTools,config.dataGateway].some(c=>c?.catalog?.entry_tools?.length)||domainNames.length>0?discoveryToolNames:[]),
       ...(config.dataGateway?['agent_gateway_follow','agent_gateway_guide']:[]),
       ...(config.selectedGatewayObservations?.length?['agent_observation_read']:[]),
     ]:undefined;

@@ -491,3 +491,86 @@ def test_resolve_roles_filters_invalid_declared_roles_and_rejects_unsafe_paths()
         "out/report.html": "primary",
         "summary.csv": "support",
     }
+
+
+def test_s1_multi_slot_dual_primary_json_deliverables_and_slot_uniqueness(tmp_path):
+    """S1 calibration: two distinct logical slots admit both primary JSONs while same-slot duplicates demote."""
+    from capstone_agent.native_product_roles import verify_input_binding, verify_multi_slot_delivery
+    from capstone_agent.thread_products import attach_product_lineage
+
+    (tmp_path / "场站电压幅值.json").write_text('{"stations": 104}\n', encoding="utf-8")
+    (tmp_path / "线路有功峰谷差.json").write_text('{"pairs": 126, "lines": 249}\n', encoding="utf-8")
+    (tmp_path / "场站电压幅值_old.json").write_text('{"stations": 104, "old": true}\n', encoding="utf-8")
+    (tmp_path / "scratch.py").write_text("print('scratch')\n", encoding="utf-8")
+    (tmp_path / ".capstone-products.json").write_text(
+        json.dumps(
+            {
+                "schema": "capstone-workspace-products/1",
+                "products": [
+                    {"path": "场站电压幅值.json", "role": "primary", "slot": "voltage_ranking"},
+                    {"path": "场站电压幅值_old.json", "role": "primary", "slot": "voltage_ranking"},
+                    {"path": "线路有功峰谷差.json", "role": "primary", "slot": "power_ranking"},
+                ],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    artifacts = collect_artifacts(tmp_path, "task_s1", "attempt_s1")
+    summary = [
+        (item["metadata"]["path"], item["metadata"].get("presentation_role"), item["metadata"].get("deliverable_slot"))
+        for item in artifacts
+    ]
+    assert ("场站电压幅值.json", "primary", "voltage_ranking") in summary
+    assert ("线路有功峰谷差.json", "primary", "power_ranking") in summary
+    assert ("场站电压幅值_old.json", "support", None) in summary
+    assert not any(path == "scratch.py" for path, _, _ in summary)
+
+    # Multi-slot verification passes with two distinct verified digests, rejects duplicate digest padding.
+    completed_items = [
+        {
+            "source_status": "completed",
+            "presentation_role": item["metadata"].get("presentation_role"),
+            "deliverable_slot": item["metadata"].get("deliverable_slot"),
+            "sha256": item["metadata"]["sha256"],
+            "size_bytes": item["metadata"]["size_bytes"],
+        }
+        for item in artifacts
+        if item["metadata"].get("presentation_role") == "primary"
+    ]
+    settlement, info = verify_multi_slot_delivery(2, completed_items)
+    assert settlement == "completed"
+    assert info["verified_slots"] == ["power_ranking", "voltage_ranking"]
+    assert info["distinct_digests"] is True
+
+    dup_items = [completed_items[0], {**completed_items[0], "deliverable_slot": "power_ranking"}]
+    dup_settlement, _ = verify_multi_slot_delivery(2, dup_items)
+    assert dup_settlement == "limited"
+
+    # Cross-turn lineage keeps both slots independently current (PD5).
+    lineage_entries = attach_product_lineage(
+        [
+            {
+                "ref": {"origin": "native_file", "product_id": "p_volt", "work_id": "w_s1", "event_seq": 10},
+                "title": "场站电压幅值.json",
+                "source_status": "completed",
+                "source": {"file_name": "场站电压幅值.json", "presentation_role": "primary", "deliverable_slot": "voltage_ranking"},
+            },
+            {
+                "ref": {"origin": "native_file", "product_id": "p_power", "work_id": "w_s1", "event_seq": 11},
+                "title": "线路有功峰谷差.json",
+                "source_status": "completed",
+                "source": {"file_name": "线路有功峰谷差.json", "presentation_role": "primary", "deliverable_slot": "power_ranking"},
+            },
+        ]
+    )
+    assert all(entry["lineage"]["is_current"] is True for entry in lineage_entries)
+    assert lineage_entries[0]["lineage"]["logical_key"] != lineage_entries[1]["lineage"]["logical_key"]
+
+    # S1 counterexample 1: stale revision / wrong digest blocked by verified Lean input binding.
+    corrected_sha = "e90124575f275aa63d0b6b7727ea95aca97fdab99ed06ac60aadb251d218f3fd"
+    stale_sha = "0" * 64
+    assert verify_input_binding(expected_version=2, actual_version=2, expected_sha256=corrected_sha, actual_sha256=corrected_sha)
+    assert not verify_input_binding(expected_version=2, actual_version=1, expected_sha256=corrected_sha, actual_sha256=corrected_sha)
+    assert not verify_input_binding(expected_version=2, actual_version=2, expected_sha256=corrected_sha, actual_sha256=stale_sha)

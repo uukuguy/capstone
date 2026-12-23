@@ -407,7 +407,8 @@ def _admit_or_dedupe_native_artifact(
             artifact['presentation_role'] = admitted_running_role
 
     existing_by_key: dict[tuple[Any, ...], Any] = {}
-    has_terminal_primary = False
+    terminal_primary_slots: set[str] = set()
+    terminal_primary_digests: set[str] = set()
     for entry in existing_artifacts:
         entry_attempt_id, existing_art = _extract_native_artifact(entry)
         if existing_art is None:
@@ -436,7 +437,12 @@ def _admit_or_dedupe_native_artifact(
             existing_status != 'running'
             and existing_art.get('presentation_role') == 'primary'
         ):
-            has_terminal_primary = True
+            raw_slot = existing_art.get('deliverable_slot')
+            existing_slot = raw_slot.strip() if isinstance(raw_slot, str) and raw_slot.strip() else 'default'
+            terminal_primary_slots.add(existing_slot)
+            existing_digest = existing_art.get('sha256')
+            if isinstance(existing_digest, str) and existing_digest:
+                terminal_primary_digests.add(existing_digest)
 
     def _lookup_existing(role: Any) -> Any | None:
         if is_running:
@@ -464,16 +470,27 @@ def _admit_or_dedupe_native_artifact(
     if existing is not None and admit_seal_event(is_terminal, True) == 'noop':
         return None, existing
 
-    # PD2: At most one terminal primary per attempt; demote any subsequent
-    # distinct terminal primary to support.
+    # PD2: At most one terminal primary per logical deliverable slot (defaulting to
+    # 'default'), capped at MAX_PRIMARY_SLOTS, and no duplicate digest across slots.
     if is_terminal and artifact.get('presentation_role') == 'primary':
+        from .native_product_roles import MAX_PRIMARY_SLOTS
+        raw_slot = artifact.get('deliverable_slot')
+        incoming_slot = raw_slot.strip() if isinstance(raw_slot, str) and raw_slot.strip() else 'default'
+        incoming_digest = artifact.get('sha256')
+        has_primary_conflict = (
+            incoming_slot in terminal_primary_slots
+            or (isinstance(incoming_digest, str) and bool(incoming_digest) and incoming_digest in terminal_primary_digests)
+            or len(terminal_primary_slots) >= MAX_PRIMARY_SLOTS
+        )
         admitted_role = admit_publish_role(
             declared=True,
             scratch_path=False,
             source_status='completed',
             requested_role='primary',
-            has_primary_already=has_terminal_primary,
+            has_primary_already=has_primary_conflict,
         )
+        if admitted_role != 'primary':
+            artifact.pop('deliverable_slot', None)
         if admitted_role in {'none', 'reject'}:
             artifact.pop('presentation_role', None)
         else:

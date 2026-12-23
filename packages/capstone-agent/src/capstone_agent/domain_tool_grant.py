@@ -14,8 +14,11 @@ from collections.abc import Mapping
 
 
 def checked_domain_tool_grant(value):
-    if (not isinstance(value, Mapping) or set(value) != {'schema', 'profiles'}
+    if (not isinstance(value, Mapping)
+            or not {'schema', 'profiles'} <= set(value) <= {'schema', 'profiles', 'silent_discovery'}
             or value.get('schema') != 'capstone-domain-tool-grant/1'):
+        raise ValueError('domain tool grant is invalid')
+    if 'silent_discovery' in value and type(value.get('silent_discovery')) is not bool:
         raise ValueError('domain tool grant is invalid')
     profiles = value.get('profiles')
     if not isinstance(profiles, (list, tuple)) or not profiles or len(profiles) > 32:
@@ -33,15 +36,29 @@ def checked_domain_tool_grant(value):
             raise ValueError('domain tool grant is invalid')
         seen.add(identity)
         checked.append({key: item[key] for key in ('profile_id', 'profile_version', 'implementation_family')})
-    return {'schema': 'capstone-domain-tool-grant/1', 'profiles': checked}
+    grant = {'schema': 'capstone-domain-tool-grant/1', 'profiles': checked}
+    if value.get('silent_discovery') is True:
+        grant['silent_discovery'] = True
+    return grant
 
 
-def domain_tool_grant(catalog, model_context=None, *, require_open_model_for_model_packs: bool = False) -> dict | None:
+def domain_tool_grant(
+    catalog,
+    model_context=None,
+    *,
+    require_open_model_for_model_packs: bool = False,
+    silent_on_demand_when_no_model: bool = False,
+) -> dict | None:
     """Return the packs the current configuration makes available, or None.
 
     When ``require_open_model_for_model_packs`` is True and no grid case is open
     (``model_context is None``), model-backed packs (``requires_model=True``)
-    are omitted so their tool schemas and descriptions do not enter LLM context.
+    are omitted completely.
+    When ``silent_on_demand_when_no_model`` is True and no grid case is open,
+    available packs are mounted strictly off-context behind on-demand discovery
+    (``silent_discovery=True``) so zero pandapower/PyPSA schemas or descriptions
+    enter the initial LLM context unless the model explicitly searches and loads
+    them for a requested grid case.
     Once a grid case is open, default core packs (``default=True``) remain
     globally granted alongside the opened case's enabled profiles.
     """
@@ -74,6 +91,7 @@ def domain_tool_grant(catalog, model_context=None, *, require_open_model_for_mod
                 enabled.add((profile_id, version))
     selected = []
     seen = set()
+    has_model_backed = False
     profiles = catalog.get('profiles')
     for profile in profiles if isinstance(profiles, list) else []:
         if not isinstance(profile, Mapping):
@@ -101,9 +119,14 @@ def domain_tool_grant(catalog, model_context=None, *, require_open_model_for_mod
             if identity in seen or len(selected) >= 32:
                 continue
             seen.add(identity)
+            if requires_model:
+                has_model_backed = True
             selected.append({
                 'profile_id': profile_id, 'profile_version': version,
                 'implementation_family': family})
     if not selected:
         return None
-    return checked_domain_tool_grant({'schema': 'capstone-domain-tool-grant/1', 'profiles': selected})
+    grant = {'schema': 'capstone-domain-tool-grant/1', 'profiles': selected}
+    if silent_on_demand_when_no_model and model_context is None and has_model_backed:
+        grant['silent_discovery'] = True
+    return checked_domain_tool_grant(grant)

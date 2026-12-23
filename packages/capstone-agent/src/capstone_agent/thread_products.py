@@ -297,12 +297,15 @@ def derive_logical_key(
     file_name: str,
     *,
     supersedes_logical_key: str | None = None,
+    deliverable_slot: str | None = None,
 ) -> str:
     """Derive a deterministic session-scoped logical product key (PD5)."""
     if isinstance(supersedes_logical_key, str) and supersedes_logical_key.strip():
         return supersedes_logical_key.strip()
     owner = work_id.strip() if isinstance(work_id, str) and work_id.strip() else 'legacy'
     role = presentation_role.strip().lower() if isinstance(presentation_role, str) and presentation_role.strip() else 'none'
+    if role == 'primary' and isinstance(deliverable_slot, str) and deliverable_slot.strip():
+        return f'{owner}:primary:slot:{deliverable_slot.strip().lower()}'
     base = PurePosixPath((file_name or '').replace('\\', '/')).name
     posix = PurePosixPath(base)
     suffix = posix.suffix.lower()
@@ -354,11 +357,15 @@ def attach_product_lineage(entries: list[dict]) -> list[dict]:
             if isinstance(explicit_supersedes, str) and explicit_supersedes
             else None
         )
+        deliverable_slot = source.get('deliverable_slot')
+        if not isinstance(deliverable_slot, str) or not deliverable_slot.strip():
+            deliverable_slot = entry.get('deliverable_slot')
         logical_key = derive_logical_key(
             work_id,
             role,
             file_name,
             supersedes_logical_key=supersedes_logical_key,
+            deliverable_slot=deliverable_slot if isinstance(deliverable_slot, str) else None,
         )
         previous = latest_by_logical_key.get(logical_key)
         if previous is not None:

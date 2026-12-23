@@ -14,15 +14,21 @@ from pathlib import Path
 import sys
 from typing import Any
 
-from capstone_agent.native_product_roles import resolve_workspace_product_roles
+from capstone_agent.native_product_roles import (
+    resolve_workspace_product_roles,
+    verify_input_binding,
+    verify_multi_slot_delivery,
+)
 from capstone_agent.product_delivery_gate import (
     MISSING_PRIMARY_TABLE_CODE,
     evaluate_table_delivery_gate,
 )
 from capstone_agent.product_delivery_policy import (
+    admit_input_binding,
     admit_publish_role,
     admit_seal_event,
     select_unique_primary_index,
+    settle_multi_slot_delivery,
     settle_table_delivery,
 )
 from capstone_agent.thread_products import attach_product_lineage
@@ -41,6 +47,8 @@ EXPECTED_OUTCOMES = {
     "dual_current": "rejected dual current version",
     "missing_table_complete": "forced limited on missing table",
     "unverified_reuse_complete": "forced limited on unverified reuse",
+    "stale_input_revision": "blocked stale input revision",
+    "duplicate_receipt_padding": "blocked duplicate receipt padding",
 }
 
 
@@ -206,6 +214,29 @@ def replay_product_delivery(fault: str, states: list[dict[str, Any]]) -> str:
 
         # 3. CaptureRunning transition
         if not previous["captured"] and state["captured"]:
+            if state.get("staleInputAdmitted"):
+                assert admit_input_binding(False, True) == "reject"
+                assert admit_input_binding(True, False) == "reject"
+                assert admit_input_binding(True, True) == "allow"
+                assert not verify_input_binding(
+                    expected_version=2,
+                    actual_version=1,
+                    expected_sha256="e" * 64,
+                    actual_sha256="e" * 64,
+                )
+                assert not verify_input_binding(
+                    expected_version=2,
+                    actual_version=2,
+                    expected_sha256="e" * 64,
+                    actual_sha256="1" * 64,
+                )
+                assert verify_input_binding(
+                    expected_version=2,
+                    actual_version=2,
+                    expected_sha256="e" * 64,
+                    actual_sha256="e" * 64,
+                )
+                return "blocked stale input revision"
             if state["runningPrimaryCount"] > 0:
                 assert admit_publish_role(True, False, "running", "primary", False) == "none"
                 assert admit_publish_role(False, False, "running", "primary", False) == "none"
@@ -794,6 +825,87 @@ def replay_product_delivery(fault: str, states: list[dict[str, Any]]) -> str:
                     == []
                 )
                 return "forced limited on missing table"
+
+            if (
+                state.get("requiredSlots") == 2
+                and state.get("verifiedDistinctSlots", 0) < 2
+                and state["settledStatus"] == "completed"
+            ):
+                assert settle_multi_slot_delivery(2, 1, True) == "limited"
+                assert settle_multi_slot_delivery(2, 2, False) == "limited"
+                assert settle_multi_slot_delivery(2, 2, True) == "completed"
+                # Duplicate digest across two slots must settle limited and violate PD2 trace check.
+                dup_digest = "a" * 64
+                settlement_dup, _ = verify_multi_slot_delivery(
+                    2,
+                    [
+                        {
+                            "source_status": "completed",
+                            "presentation_role": "primary",
+                            "deliverable_slot": "voltage",
+                            "sha256": dup_digest,
+                            "size_bytes": 4096,
+                        },
+                        {
+                            "source_status": "completed",
+                            "presentation_role": "primary",
+                            "deliverable_slot": "power",
+                            "sha256": dup_digest,
+                            "size_bytes": 4096,
+                        },
+                    ],
+                )
+                assert settlement_dup == "limited"
+                # Two distinct verified slots with distinct digests settle completed and pass trace check.
+                settlement_ok, _ = verify_multi_slot_delivery(
+                    2,
+                    [
+                        {
+                            "source_status": "completed",
+                            "presentation_role": "primary",
+                            "deliverable_slot": "voltage",
+                            "sha256": "a" * 64,
+                            "size_bytes": 4096,
+                        },
+                        {
+                            "source_status": "completed",
+                            "presentation_role": "primary",
+                            "deliverable_slot": "power",
+                            "sha256": "b" * 64,
+                            "size_bytes": 8192,
+                        },
+                    ],
+                )
+                assert settlement_ok == "completed"
+                dup_events = [
+                    {
+                        **_artifact_event(
+                            seq=next_seq(),
+                            attempt_id=attempt_id,
+                            artifact_id="art_voltage",
+                            file_name="voltage.json",
+                            sha256=dup_digest,
+                            source_status="completed",
+                            presentation_role="primary",
+                        ),
+                    },
+                    {
+                        **_artifact_event(
+                            seq=next_seq(),
+                            attempt_id=attempt_id,
+                            artifact_id="art_power",
+                            file_name="power.json",
+                            sha256=dup_digest,
+                            source_status="completed",
+                            presentation_role="primary",
+                        ),
+                    },
+                ]
+                dup_events[0]["payload"]["artifact"]["deliverable_slot"] = "voltage"
+                dup_events[1]["payload"]["artifact"]["deliverable_slot"] = "power"
+                violations = check_product_delivery_events(dup_events)
+                assert any(v["rule"] == "PD2" for v in violations), violations
+                return "blocked duplicate receipt padding"
 
             # Nominal SettleTurn
             expected_status = settle_table_delivery(

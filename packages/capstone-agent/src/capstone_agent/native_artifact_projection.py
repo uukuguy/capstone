@@ -83,7 +83,7 @@ def project_native_artifact_capture(claim, request, event):
             or set(artifact) != {'artifact_id','task_id','parent_attempt_id','kind','metadata'}
             or artifact.get('kind') != 'workspace_file'
             or not isinstance(artifact.get('metadata'), dict)
-            or set(artifact['metadata']) - {'path','sha256','size_bytes','presentation_role'}):
+            or set(artifact['metadata']) - {'path','sha256','size_bytes','presentation_role','deliverable_slot'}):
         raise ValueError('native capture file descriptor is invalid')
     return _project_artifact_document(claim, {'task_id':event['task_id'],
         'parent_attempt_id':event['parent_attempt_id'], 'executor_identity':event['executor_identity'],
@@ -153,6 +153,12 @@ def _project_artifact_document(claim, document, *, expected_parent_attempt_id=No
                 role = None if admitted_role in {'none', 'reject'} else admitted_role
             if role is not None:
                 descriptor['presentation_role'] = role
+                raw_slot = metadata.get('deliverable_slot')
+                if role == 'primary' and isinstance(raw_slot, str) and raw_slot.strip():
+                    from .native_product_roles import normalize_deliverable_slot
+                    clean_slot = normalize_deliverable_slot(raw_slot)
+                    if clean_slot is not None:
+                        descriptor['deliverable_slot'] = clean_slot
                 if metadata.get('delivery_status') in {'limited', 'completed'}:
                     warnings = metadata.get('delivery_limitations')
                     if not isinstance(warnings, list) or any(not isinstance(text, str) for text in warnings):

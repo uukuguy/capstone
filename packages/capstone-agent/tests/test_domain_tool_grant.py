@@ -124,3 +124,15 @@ def test_two_state_grant_omits_model_packs_when_closed_and_grants_both_default_c
         'pandapower-static-analysis',
         'pypsa-business-cases',
     ]
+    assert 'silent_discovery' not in grant
+
+    # Silent on-demand mode keeps model-backed packs off-context behind agent_tool_search
+    # when no grid case is open so zero pandapower/PyPSA schemas enter initial LLM context.
+    silent = domain_tool_grant(federated, None, silent_on_demand_when_no_model=True)
+    assert silent is not None
+    assert silent.get('silent_discovery') is True
+    assert {item['profile_id'] for item in silent['profiles']} == {
+        'pandapower-static-analysis',
+        'pypsa-business-cases',
+        'optional-pack',
+    }
