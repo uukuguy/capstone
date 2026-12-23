@@ -13,6 +13,7 @@ import csv
 from hashlib import sha256
 import io
 from pathlib import Path, PurePosixPath
+import posixpath
 import re
 from tempfile import SpooledTemporaryFile
 from typing import Any
@@ -41,10 +42,19 @@ _NEGATION_OR_PRIOR_REUSE_RE = re.compile(
     r"无需生成|无需修改|无需补列|无需重新生成|无需重写|"
     r"不生成|不修改|不需要生成|"
     r"沿用上一轮|沿用前序|沿用已有|沿用原|按上一轮|复核上一轮|核对上一轮|仅核对|只读核对|"
-    r"\bnot\s+(?:generated|created|written|saved|exported|delivered|modified|updated|produced)\b|"
+    r"(?:上一轮|前序|此前|之前)(?:已|已经)?(?:生成|输出|导出|保存|写入|交付|产出|创建|更新)|"
+    r"\b(?:previous|prior)\s+turn(?:'s)?\b|"
+    r"\bpreviously\s+(?:generated|created|written|saved|exported|delivered|produced|updated|outputted)\b|"
+    r"\bno\s+(?:new\s+)?(?:[A-Za-z0-9_\-./`'\"]+\s+){0,4}(?:was|were|has\s+been|have\s+been|is|are)\s+"
+    r"(?:generated|created|written|saved|exported|delivered|produced|updated|outputted)\b|"
+    r"\b(?:was|were|has\s+been|have\s+been|is|are)\s+not\s+"
+    r"(?:generated|created|written|saved|exported|delivered|modified|updated|produced|outputted)\b|"
+    r"\bnot\s+(?:generated|created|written|saved|exported|delivered|modified|updated|produced|outputted)\b|"
     r"\bdid\s+not\s+(?:generate|create|write|save|export|deliver|modify|update|produce)\b|"
     r"\bfailed\s+to\s+(?:generate|create|write|save|export)\b|"
     r"\bcould\s+not\s+(?:generate|create|write|save|export)\b|"
+    r"\bnever\s+(?:generated|created|written|saved|exported|delivered|produced|outputted)\b|"
+    r"\bwithout\s+(?:generating|creating|writing|saving|exporting|delivering|producing|modifying|updating)\b|"
     r"\bno\s+new\s+(?:file|table|csv|xlsx)\b|"
     r"\bunchanged\b|\bunmodified\b|"
     r"\breus(?:ed|ing)\s+(?:the\s+)?(?:previous|prior)\b"
@@ -69,6 +79,11 @@ _INPUT_ONLY_RE = re.compile(
 )
 
 _BULLET_PREFIX_RE = re.compile(r"^(?:[-*•+]|\d+[.)、])\s+")
+_SENTENCE_SPLIT_RE = re.compile(r"(?:[。！？；;!?]+|\.(?=\s|$))+")
+_CLAUSE_SPLIT_RE = re.compile(
+    r"[，,]+|(?:\s*(?:并且|并|而且|且|同时|以及)\s*|\s+\b(?:and|then|while|but)\b\s+)",
+    re.IGNORECASE,
+)
 _MAX_CSV_INSPECT_BYTES = 1024 * 1024  # 1 MiB bounded sample for streaming CSV row check.
 _MAX_XLSX_SPOOL_BYTES = 8 * 1024 * 1024
 
@@ -90,25 +105,27 @@ def _decode_csv_text(raw: bytes) -> str | None:
             return raw.decode(encoding)
         except UnicodeDecodeError:
             continue
-    return raw.decode("utf-8", errors="replace")
+    return None
 
 
 def _csv_text_has_header_and_row(text: str) -> bool:
-    reader = csv.reader(io.StringIO(text))
-    nonempty_rows = 0
-    for row in reader:
-        if any(cell.strip() for cell in row):
-            nonempty_rows += 1
-            if nonempty_rows >= 2:
-                return True
-    return False
+    try:
+        reader = csv.reader(io.StringIO(text))
+        nonempty_rows = 0
+        for row in reader:
+            if any(cell.strip() for cell in row):
+                nonempty_rows += 1
+                if nonempty_rows >= 2:
+                    return True
+        return False
+    except csv.Error:
+        return False
 
 
 def _csv_path_has_header_and_row(path: Path) -> bool:
-    for encoding in ("utf-8-sig", "gb18030", "utf-8"):
-        errors = "strict" if encoding != "utf-8" else "replace"
+    for encoding in ("utf-8-sig", "gb18030"):
         try:
-            with path.open("r", encoding=encoding, errors=errors, newline="") as handle:
+            with path.open("r", encoding=encoding, errors="strict", newline="") as handle:
                 reader = csv.reader(handle)
                 nonempty_rows = 0
                 for row in reader:
@@ -152,21 +169,118 @@ def _xlsx_active_sheet_nonempty(source: Path | Any) -> bool:
                 pass
 
 
+def _xml_local_tag(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1]
+
+
+def _resolve_xlsx_active_sheet_path(zf: zipfile.ZipFile) -> str | None:
+    names = set(zf.namelist())
+    if "xl/workbook.xml" in names:
+        with zf.open("xl/workbook.xml") as wb_stream:
+            wb_root = ET.parse(wb_stream).getroot()
+        active_tab = 0
+        for elem in wb_root.iter():
+            if _xml_local_tag(elem.tag) == "workbookView":
+                raw_tab = elem.attrib.get("activeTab")
+                if raw_tab is not None:
+                    try:
+                        parsed = int(raw_tab)
+                        if parsed >= 0:
+                            active_tab = parsed
+                    except ValueError:
+                        pass
+                break
+        sheets = [elem for elem in wb_root.iter() if _xml_local_tag(elem.tag) == "sheet"]
+        if not sheets:
+            return None
+        chosen = sheets[active_tab] if active_tab < len(sheets) else sheets[0]
+        rel_id = None
+        for attr_name, attr_val in chosen.attrib.items():
+            if attr_name.endswith("}id") or attr_name == "r:id":
+                rel_id = attr_val
+                break
+        if rel_id and "xl/_rels/workbook.xml.rels" in names:
+            with zf.open("xl/_rels/workbook.xml.rels") as rels_stream:
+                rels_root = ET.parse(rels_stream).getroot()
+            for rel in rels_root.iter():
+                if _xml_local_tag(rel.tag) == "Relationship" and rel.attrib.get("Id") == rel_id:
+                    target = (rel.attrib.get("Target") or "").strip().replace("\\", "/")
+                    if not target:
+                        return None
+                    if target.startswith("/"):
+                        resolved = posixpath.normpath(target.lstrip("/"))
+                    elif target.startswith("xl/"):
+                        resolved = posixpath.normpath(target)
+                    else:
+                        resolved = posixpath.normpath(f"xl/{target}")
+                    return resolved if resolved in names else None
+            return None
+    sheet_names = sorted(
+        name
+        for name in names
+        if name.startswith("xl/worksheets/sheet") and name.endswith(".xml")
+    )
+    return sheet_names[0] if sheet_names else None
+
+
+def _load_xlsx_shared_strings(zf: zipfile.ZipFile) -> list[str]:
+    if "xl/sharedStrings.xml" not in zf.namelist():
+        return []
+    strings: list[str] = []
+    with zf.open("xl/sharedStrings.xml") as ss_stream:
+        for _, elem in ET.iterparse(ss_stream, events=("end",)):
+            if _xml_local_tag(elem.tag) == "si":
+                parts: list[str] = []
+                for child in elem:
+                    child_tag = _xml_local_tag(child.tag)
+                    if child_tag == "t":
+                        if child.text:
+                            parts.append(child.text)
+                    elif child_tag == "r":
+                        for sub in child:
+                            if _xml_local_tag(sub.tag) == "t" and sub.text:
+                                parts.append(sub.text)
+                strings.append("".join(parts))
+                elem.clear()
+    return strings
+
+
 def _xlsx_zip_fallback_nonempty(source: Path | Any) -> bool:
     try:
         with zipfile.ZipFile(source, "r") as zf:
-            sheet_names = [
-                name
-                for name in zf.namelist()
-                if name.startswith("xl/worksheets/sheet") and name.endswith(".xml")
-            ]
-            if not sheet_names:
+            active_sheet = _resolve_xlsx_active_sheet_path(zf)
+            if not active_sheet:
                 return False
-            with zf.open(sorted(sheet_names)[0]) as xml_stream:
+            shared_strings: list[str] | None = None
+            with zf.open(active_sheet) as xml_stream:
                 for _, elem in ET.iterparse(xml_stream, events=("end",)):
-                    tag = elem.tag.rsplit("}", 1)[-1]
-                    if tag in {"v", "t"} and elem.text and elem.text.strip():
-                        return True
+                    if _xml_local_tag(elem.tag) != "c":
+                        continue
+                    cell_type = elem.attrib.get("t", "")
+                    if cell_type == "s":
+                        if shared_strings is None:
+                            shared_strings = _load_xlsx_shared_strings(zf)
+                        for child in elem:
+                            if _xml_local_tag(child.tag) == "v" and child.text:
+                                try:
+                                    idx = int(child.text.strip())
+                                except ValueError:
+                                    continue
+                                if 0 <= idx < len(shared_strings) and shared_strings[idx].strip():
+                                    return True
+                    elif cell_type == "inlineStr":
+                        inline_parts: list[str] = []
+                        for child in elem:
+                            if _xml_local_tag(child.tag) == "is":
+                                for sub in child.iter():
+                                    if _xml_local_tag(sub.tag) == "t" and sub.text:
+                                        inline_parts.append(sub.text)
+                        if "".join(inline_parts).strip():
+                            return True
+                    else:
+                        for child in elem:
+                            if _xml_local_tag(child.tag) == "v" and child.text and child.text.strip():
+                                return True
                     elem.clear()
         return False
     except Exception:
@@ -191,16 +305,18 @@ def verify_table_artifact_nonempty(path: Path, expected_sha256: str) -> bool:
 
     digest = sha256()
     total_size = 0
-    has_nul_in_head = False
+    has_nul_in_sample = False
+    inspected_bytes = 0
     try:
         with target.open("rb") as stream:
-            first_chunk = True
             while chunk := stream.read(1024 * 1024):
                 total_size += len(chunk)
                 digest.update(chunk)
-                if first_chunk:
-                    has_nul_in_head = b"\x00" in chunk[:4096]
-                    first_chunk = False
+                if inspected_bytes < _MAX_CSV_INSPECT_BYTES:
+                    remaining = _MAX_CSV_INSPECT_BYTES - inspected_bytes
+                    if b"\x00" in chunk[:remaining]:
+                        has_nul_in_sample = True
+                    inspected_bytes += min(len(chunk), remaining)
     except OSError:
         return False
 
@@ -208,7 +324,7 @@ def verify_table_artifact_nonempty(path: Path, expected_sha256: str) -> bool:
         return False
 
     if suffix == ".csv":
-        if has_nul_in_head:
+        if has_nul_in_sample:
             return False
         return _csv_path_has_header_and_row(target)
     return _xlsx_active_sheet_nonempty(target)
@@ -252,6 +368,8 @@ def verify_table_stream_nonempty(
         if total_size <= 0 or digest.hexdigest() != expected:
             return False
         raw_sample = bytes(sample)
+        if b"\x00" in raw_sample:
+            return False
         if truncated and b"\n" in raw_sample:
             raw_sample = raw_sample.rsplit(b"\n", 1)[0]
         text = _decode_csv_text(raw_sample)
@@ -311,41 +429,59 @@ def detect_table_delivery_claim(answer_text: str) -> bool:
             continue
 
         is_bullet_line = bool(_BULLET_PREFIX_RE.match(line))
-        sentences = re.split(r"[。！？；;]+", line)
+        body = _BULLET_PREFIX_RE.sub("", line, count=1).strip() if is_bullet_line else line
+        sentences = _SENTENCE_SPLIT_RE.split(body)
         for sentence in sentences:
             sentence = sentence.strip()
             if not sentence or _TABLE_FILENAME_RE.search(sentence) is None:
                 continue
-            clauses = re.split(r"[，,]+", sentence)
+            clauses = [part.strip() for part in _CLAUSE_SPLIT_RE.split(sentence) if part.strip()]
             prior_clause_affirmative = False
-            for clause in clauses:
-                clause = clause.strip()
-                if not clause:
-                    continue
+            candidate_claims: list[int] = []
+            for idx, clause in enumerate(clauses):
                 clause_neg = bool(_NEGATION_OR_PRIOR_REUSE_RE.search(clause))
-                clause_aff = (not clause_neg) and bool(_AFFIRMATIVE_DELIVERY_RE.search(clause))
+                clause_input_only = bool(_INPUT_ONLY_RE.search(clause))
+                clause_aff = (
+                    (not clause_neg)
+                    and (not clause_input_only)
+                    and bool(_AFFIRMATIVE_DELIVERY_RE.search(clause))
+                )
                 clause_has_file = bool(_TABLE_FILENAME_RE.search(clause))
-                if clause_has_file and not clause_neg:
+                if clause_has_file and not clause_neg and not clause_input_only:
                     if clause_aff:
-                        return True
-                    if prior_clause_affirmative and not _INPUT_ONLY_RE.search(clause):
-                        return True
-                    if (
-                        prev_line_affirmative
-                        and is_bullet_line
-                        and not _INPUT_ONLY_RE.search(clause)
-                    ):
-                        return True
-                if clause_neg:
+                        candidate_claims.append(idx)
+                    elif prior_clause_affirmative:
+                        candidate_claims.append(idx)
+                    elif prev_line_affirmative and is_bullet_line:
+                        candidate_claims.append(idx)
+                if clause_neg or clause_input_only:
                     prior_clause_affirmative = False
                 elif clause_aff:
                     prior_clause_affirmative = True
 
-        prev_line_affirmative = (
+            for claim_idx in candidate_claims:
+                negated_by_later_clause = any(
+                    bool(_NEGATION_OR_PRIOR_REUSE_RE.search(later))
+                    and not bool(_INPUT_ONLY_RE.search(later))
+                    and _TABLE_FILENAME_RE.search(later) is None
+                    for later in clauses[claim_idx + 1 :]
+                )
+                if not negated_by_later_clause:
+                    return True
+
+        line_negated = bool(_NEGATION_OR_PRIOR_REUSE_RE.search(line))
+        line_affirmative_header = (
             bool(_AFFIRMATIVE_DELIVERY_RE.search(line))
-            and not bool(_NEGATION_OR_PRIOR_REUSE_RE.search(line))
+            and not line_negated
+            and not bool(_INPUT_ONLY_RE.search(line))
             and _TABLE_FILENAME_RE.search(line) is None
         )
+        if line_negated:
+            prev_line_affirmative = False
+        elif is_bullet_line:
+            prev_line_affirmative = prev_line_affirmative or line_affirmative_header
+        else:
+            prev_line_affirmative = line_affirmative_header
 
     return False
 
@@ -378,10 +514,11 @@ def _is_valid_prior_reuse_ref(entry: object) -> bool:
 def _count_verified_primary_tables(
     published_artifacts: list[dict[str, Any]],
     verified_table_ids: set[str],
-) -> int:
+) -> tuple[int, int]:
     verified_ids = {aid for aid in verified_table_ids if isinstance(aid, str) and aid.strip()}
+    terminal_primary_keys: set[tuple[str, str]] = set()
     matched_ids: set[str] = set()
-    for item in published_artifacts:
+    for idx, item in enumerate(published_artifacts):
         if not isinstance(item, Mapping):
             continue
         if item.get("source_status", "completed") != "completed":
@@ -389,6 +526,8 @@ def _count_verified_primary_tables(
         if item.get("presentation_role") != "primary":
             continue
         artifact_id = _non_empty_str(item.get("artifact_id"))
+        digest_key = str(item.get("sha256") or "").strip().lower()
+        terminal_primary_keys.add((artifact_id or f"__missing_{idx}", digest_key))
         if artifact_id is None or artifact_id not in verified_ids:
             continue
         file_name = (
@@ -407,7 +546,7 @@ def _count_verified_primary_tables(
         if "sha256" in item and _normalize_sha256(item.get("sha256")) is None:
             continue
         matched_ids.add(artifact_id)
-    return len(matched_ids)
+    return len(terminal_primary_keys), len(matched_ids)
 
 
 def _limitation_message(answer_text: str) -> str:
@@ -433,11 +572,13 @@ def evaluate_table_delivery_gate(
 ) -> dict[str, str | None]:
     """Evaluate PD6 terminal consistency using Lean-generated `settle_table_delivery`."""
     claims_file = detect_table_delivery_claim(answer_text)
-    verified_primary_count = _count_verified_primary_tables(
+    total_terminal_primary_count, verified_primary_count = _count_verified_primary_tables(
         published_artifacts or [],
         verified_table_ids or set(),
     )
-    has_verified_primary_table = verified_primary_count == 1
+    has_verified_primary_table = (
+        total_terminal_primary_count == 1 and verified_primary_count == 1
+    )
     has_verified_prior_reuse = any(
         _is_valid_prior_reuse_ref(item) for item in (verified_prior_reuse_refs or ())
     )

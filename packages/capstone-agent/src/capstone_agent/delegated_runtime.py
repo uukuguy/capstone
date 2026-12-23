@@ -25,6 +25,31 @@ from .thread_network import normalize_thread_network_projection
 BUSINESS_OPERATIONS = frozenset({'business_read', 'business_execute'})
 SHORTENED_NOTICE = '\n\n[Reply shortened. Complete task results are retained in the saved records.]'
 _INLINE_SHA_REF = re.compile(r'\b(?:result|evidence):sha256:[0-9a-f]{64}\b')
+_WRITE_OR_COMPUTE_TOOL_NAMES = frozenset({
+    'bash',
+    'shell',
+    'sh',
+    'exec',
+    'run_command',
+    'python',
+    'write',
+    'edit',
+    'write_file',
+    'edit_file',
+    'create_file',
+    'apply_patch',
+    'notebook',
+    'notebook_edit',
+})
+_READ_INSPECTION_TOOL_NAMES = frozenset({
+    'read',
+    'read_file',
+    'view_file',
+    'agent_resource_open',
+    'agent_resource_read',
+    'agent_resource_inspect',
+    'agent_show_saved_result',
+})
 
 
 def child_failure_code(error: BaseException) -> str:
@@ -333,11 +358,13 @@ class DelegatedRuntime:
         opening_text = ''
         pending_tools: dict[str, str] = {}
         write_tools_used = False
+        read_tools_started: set[str] = set()
+        read_tools_failed: set[str] = set()
         collected_step_snapshots: list[dict] = []
         started_at_ms = int(time.time() * 1000)
 
         def native(event):
-            nonlocal opening_text
+            nonlocal opening_text, write_tools_used
             control.checkpoint()
             kind = event.get('type', event.get('event', 'unknown'))
             if kind in ('reader_update', 'reader_update_omitted'):
@@ -425,12 +452,22 @@ class DelegatedRuntime:
             tool_name = event.get('tool_name', event.get('toolName'))
             tool_call_id = event.get('tool_call_id', event.get('toolCallId'))
             if isinstance(tool_call_id, str) and isinstance(tool_name, str):
+                normalized_tool = tool_name.strip().lower()
                 if kind == 'tool_execution_start':
                     pending_tools[tool_call_id] = tool_name
-                    if tool_name.lower() in {'write', 'edit', 'write_file', 'edit_file', 'create_file'}:
+                    if normalized_tool in _WRITE_OR_COMPUTE_TOOL_NAMES:
                         write_tools_used = True
+                    elif normalized_tool in _READ_INSPECTION_TOOL_NAMES:
+                        read_tools_started.add(tool_call_id)
                 elif kind == 'tool_execution_end':
                     pending_tools.pop(tool_call_id, None)
+                    if normalized_tool in _WRITE_OR_COMPUTE_TOOL_NAMES:
+                        write_tools_used = True
+                    elif normalized_tool in _READ_INSPECTION_TOOL_NAMES:
+                        if event.get('is_error') is True:
+                            read_tools_failed.add(tool_call_id)
+                        else:
+                            read_tools_started.add(tool_call_id)
             public_tool = kind in {'tool_execution_start', 'tool_execution_end'} and (
                 isinstance(tool_name, str) and bool(tool_name) and isinstance(tool_call_id, str) and bool(tool_call_id))
             from .tool_execution_receipt import checked_execution_receipt, checked_dispatch_receipt, checked_tool_batch, checked_investigation_checkpoint
@@ -741,10 +778,12 @@ class DelegatedRuntime:
                 published_artifacts = list(getattr(self, '_published_terminal_artifacts', ()))
                 verified_table_ids = set(getattr(self, '_verified_table_ids', ()))
                 performed_write = write_tools_used or bool(published_artifacts)
+                read_only_inspection = bool(read_tools_started - read_tools_failed) and not performed_write
                 requires_table = self._requires_table_delivery(goal, performed_write=performed_write)
                 reuse_refs = self._verified_prior_reuse_refs(
                     claims_file=claims_file,
                     performed_write=performed_write,
+                    read_only_inspection=read_only_inspection,
                 )
                 gate = evaluate_table_delivery_gate(
                     requires_table_delivery=requires_table,
@@ -1141,11 +1180,15 @@ class DelegatedRuntime:
             except Exception:
                 saved = None
             if isinstance(saved, (bytes, bytearray)):
-                return verify_table_bytes_nonempty(
-                    bytes(saved),
-                    file_name=file_name,
-                    expected_sha256=expected_sha256,
-                )
+                try:
+                    return verify_table_bytes_nonempty(
+                        bytes(saved),
+                        file_name=file_name,
+                        expected_sha256=expected_sha256,
+                    )
+                except Exception:
+                    return False
+            return False
         reader = getattr(self._executor, 'read_artifact', None) if self._executor is not None else None
         if callable(reader):
             try:
@@ -1158,11 +1201,14 @@ class DelegatedRuntime:
             except Exception:
                 return False
             if isinstance(data, (bytes, bytearray)):
-                return verify_table_bytes_nonempty(
-                    bytes(data),
-                    file_name=file_name,
-                    expected_sha256=expected_sha256,
-                )
+                try:
+                    return verify_table_bytes_nonempty(
+                        bytes(data),
+                        file_name=file_name,
+                        expected_sha256=expected_sha256,
+                    )
+                except Exception:
+                    return False
         return False
 
     def _has_prior_primary_table_lineage(self) -> bool:
@@ -1175,7 +1221,7 @@ class DelegatedRuntime:
         expected_logical_key = f'{work_id}:primary:table'
         try:
             from .thread_products import product_index
-            page = product_index(service, claim.thread_id, limit=32, work_id=work_id, current_only=True)
+            page = product_index(service, claim.thread_id, limit=32, work_id=work_id, current_only=False)
         except Exception:
             return False
         for entry in page.get('products', ()):
@@ -1186,13 +1232,48 @@ class DelegatedRuntime:
             if (
                 isinstance(ref, Mapping)
                 and ref.get('origin') == 'native_file'
-                and ref.get('attempt_id') != current_attempt_id
                 and isinstance(lineage, Mapping)
                 and lineage.get('logical_key') == expected_logical_key
-                and lineage.get('is_current') is True
+                and (
+                    ref.get('attempt_id') != current_attempt_id
+                    or bool(lineage.get('supersedes_product_id'))
+                )
             ):
                 return True
         return False
+
+    def _host_read_receipt_artifacts(self) -> dict[str, str]:
+        """Return `{artifact_id: sha256}` from host `historical_input_delivered` receipts in this attempt."""
+        service = getattr(self, '_instruction_service', None)
+        claim = getattr(self, '_claim', None)
+        if service is None or claim is None:
+            return {}
+        read_events = getattr(service, 'read_events', None)
+        if not callable(read_events):
+            return {}
+        current_attempt_id = claim.attempt.attempt_id
+        delivered: dict[str, str] = {}
+        after = 0
+        try:
+            for _ in range(32):
+                page = read_events(claim.thread_id, after)
+                for ev in page.events:
+                    if ev.event_type != 'historical_input_delivered':
+                        continue
+                    if ev.attempt_id != current_attempt_id:
+                        continue
+                    payload = ev.payload if isinstance(ev.payload, Mapping) else {}
+                    source = payload.get('source') if isinstance(payload.get('source'), Mapping) else {}
+                    art_id = source.get('artifact_id')
+                    digest = source.get('sha256')
+                    if isinstance(art_id, str) and art_id.strip() and isinstance(digest, str):
+                        delivered[art_id.strip()] = digest.strip().lower()
+                if not page.has_more or page.last_event_seq <= after:
+                    break
+                after = page.last_event_seq
+        except Exception:
+            return {}
+        return delivered
 
     def _requires_table_delivery(self, goal: Mapping[str, Any], *, performed_write: bool) -> bool:
         from pathlib import PurePosixPath
@@ -1222,19 +1303,67 @@ class DelegatedRuntime:
                             return True
         return performed_write and self._has_prior_primary_table_lineage()
 
-    def _verified_prior_reuse_refs(self, *, claims_file: bool, performed_write: bool) -> list[dict[str, Any]]:
+    def _verified_prior_reuse_refs(
+        self,
+        *,
+        claims_file: bool,
+        performed_write: bool,
+        read_only_inspection: bool = False,
+    ) -> list[dict[str, Any]]:
         from pathlib import PurePosixPath
+        from .product_delivery_gate import _is_valid_prior_reuse_ref, _normalize_sha256
         from .product_delivery_policy import TABLE_SUFFIXES
 
         refs: list[dict[str, Any]] = []
         seen_keys: set[tuple[str | None, str | None]] = set()
         current_attempt_id = self._claim.attempt.attempt_id if getattr(self, '_claim', None) is not None else None
+        host_read_receipts: dict[str, str] | None = None
 
         def _append_ref(entry: dict[str, Any]) -> None:
+            if not _is_valid_prior_reuse_ref(entry):
+                return
             key = (entry.get('product_id'), entry.get('artifact_id'))
             if key not in seen_keys:
                 seen_keys.add(key)
                 refs.append(entry)
+
+        def _admit_prior_primary_table(
+            source_artifact: Mapping[str, Any],
+            *,
+            product_id: str | None,
+            attempt_id: str | None,
+            fallback_file_name: str = '',
+        ) -> None:
+            if not isinstance(source_artifact, Mapping):
+                return
+            if not isinstance(attempt_id, str) or not attempt_id.strip() or attempt_id == current_attempt_id:
+                return
+            if source_artifact.get('source_status') != 'completed':
+                return
+            if source_artifact.get('presentation_role') != 'primary':
+                return
+            artifact_id = source_artifact.get('artifact_id')
+            if not isinstance(artifact_id, str) or not artifact_id.strip():
+                return
+            normalized_sha256 = _normalize_sha256(source_artifact.get('sha256'))
+            if normalized_sha256 is None:
+                return
+            file_name = str(source_artifact.get('file_name') or source_artifact.get('path') or fallback_file_name or '')
+            if PurePosixPath(file_name.replace('\\', '/')).suffix.lower() not in TABLE_SUFFIXES:
+                return
+            size_bytes = source_artifact.get('size_bytes')
+            if type(size_bytes) is not int or size_bytes <= 0:
+                return
+            entry: dict[str, Any] = {
+                'artifact_id': artifact_id.strip(),
+                'attempt_id': attempt_id.strip(),
+                'file_name': file_name,
+                'sha256': normalized_sha256,
+                'verified': True,
+            }
+            if isinstance(product_id, str) and product_id.strip():
+                entry['product_id'] = product_id.strip()
+            _append_ref(entry)
 
         for container in (
             self._resources.get('submission') if isinstance(self._resources, Mapping) else None,
@@ -1261,24 +1390,40 @@ class DelegatedRuntime:
                     ref = source_product.get('ref')
                     if not isinstance(ref, Mapping) or ref.get('origin') != 'native_file':
                         continue
-                    if ref.get('attempt_id') == current_attempt_id:
-                        continue
-                    if source_artifact.get('source_status') != 'completed':
-                        continue
-                    file_name = str(source_artifact.get('file_name') or material.get('file_name') or '')
-                    if PurePosixPath(file_name.replace('\\', '/')).suffix.lower() not in TABLE_SUFFIXES:
-                        continue
-                    size_bytes = source_artifact.get('size_bytes')
-                    if type(size_bytes) is not int or size_bytes <= 0:
-                        continue
-                    _append_ref({
-                        'product_id': ref.get('product_id'),
-                        'artifact_id': source_artifact.get('artifact_id'),
-                        'attempt_id': ref.get('attempt_id'),
-                        'file_name': file_name,
-                        'sha256': source_artifact.get('sha256'),
-                        'verified': True,
-                    })
+                    _admit_prior_primary_table(
+                        source_artifact,
+                        product_id=ref.get('product_id') if isinstance(ref.get('product_id'), str) else None,
+                        attempt_id=ref.get('attempt_id') if isinstance(ref.get('attempt_id'), str) else None,
+                        fallback_file_name=str(material.get('file_name') or ''),
+                    )
+                continuation_items = container.get('_continuation_artifacts') or ()
+                if continuation_items:
+                    if host_read_receipts is None:
+                        host_read_receipts = self._host_read_receipt_artifacts()
+                    for source_artifact in continuation_items:
+                        if not isinstance(source_artifact, Mapping):
+                            continue
+                        art_id = source_artifact.get('artifact_id')
+                        if not isinstance(art_id, str) or not art_id.strip():
+                            continue
+                        clean_art_id = art_id.strip()
+                        normalized_sha = _normalize_sha256(source_artifact.get('sha256'))
+                        receipt_verified = (
+                            normalized_sha is not None
+                            and host_read_receipts.get(clean_art_id) == normalized_sha
+                        )
+                        inspection_verified = read_only_inspection and not host_read_receipts
+                        if not (receipt_verified or inspection_verified):
+                            continue
+                        _admit_prior_primary_table(
+                            source_artifact,
+                            product_id=source_artifact.get('product_id')
+                            if isinstance(source_artifact.get('product_id'), str)
+                            else None,
+                            attempt_id=source_artifact.get('attempt_id')
+                            if isinstance(source_artifact.get('attempt_id'), str)
+                            else None,
+                        )
         return refs
 
     def _business_goal(self, goal, dependencies, control, on_event, heartbeat):

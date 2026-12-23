@@ -1083,11 +1083,17 @@ class HarnessAttemptRunner:
                 elif gate_status == 'completed':
                     reuse_refs = gate.get('verified_prior_reuse_refs')
                     if isinstance(reuse_refs, list) and reuse_refs:
-                        terminal_payload['verified_prior_reuse_refs'] = reuse_refs
-                        terminal_payload['reuse_verified_product'] = {
-                            **dict(reuse_refs[0]),
-                            'verified': True,
-                        }
+                        from .product_delivery_gate import _is_valid_prior_reuse_ref
+                        valid_reuse_refs = [
+                            dict(item) for item in reuse_refs
+                            if _is_valid_prior_reuse_ref(item)
+                        ]
+                        if valid_reuse_refs:
+                            terminal_payload['verified_prior_reuse_refs'] = valid_reuse_refs
+                            terminal_payload['reuse_verified_product'] = {
+                                **valid_reuse_refs[0],
+                                'verified': True,
+                            }
                 if gate.get('requires_table_delivery'):
                     terminal_payload['requires_table_delivery'] = True
                 if gate.get('claims_file_delivery'):
