@@ -176,10 +176,14 @@ export function seriesTool(config,bash){
   };
 }
 
-// Shared predicate proven in Reader.lean (allowWorkDeliver): both the projected
-// agent_work schema and repair guidance must agree on whether deliver is allowed.
+// Shared predicates proven in Reader.lean (allowWorkDeliver, allowWorkChanges).
 export function allowWorkDeliver(hasBasis,indexed,pending,draftAdvance){
   return Boolean(hasBasis)&&(Boolean(indexed)||Boolean(pending))&&!Boolean(draftAdvance);
+}
+export function allowWorkChanges(compact,published,hasGrants,indexed){
+  if(!compact)return true;
+  if(!published)return false;
+  return Boolean(indexed)||Boolean(hasGrants);
 }
 
 // Change only the model-facing menu. The dispatcher, authority and exact
@@ -344,11 +348,11 @@ export function projectWorkTools(context,isRead,available={},reconsider=false,lo
         delete properties.basis;
         delete properties.findings;
       }
-      if(!state.indexed&&(!state.grants||state.referenced===1&&!state.published))delete properties.changes;
+      if(!allowWorkChanges(true,Boolean(state.published),Boolean(state.grants),Boolean(state.indexed)))delete properties.changes;
       if(state)state.allowedWorkKeys=Object.keys(properties);
       if(!state.grants||!state.published){
-        const description=noBasis?'Record questions with selected reads.':
-          'Record questions with selected reads. To finish, send deliver with the answer and its basis or findings, alone.';
+        const description=noBasis?'Optional: record questions. Call active tools (agent_resource_open, bash, write) directly to process files.':
+          'Optional: record findings or finish with deliver and basis/findings. Prefer calling active tools directly and writing <capstone-answer>...</capstone-answer> to deliver.';
         return {...tool,description,
           parameters:{...tool.parameters,properties}};
       }

@@ -464,6 +464,25 @@ theorem repairGuidanceConsistent (b i p a : Bool) :
     allowWorkDeliver b i p a = true ↔ b = true ∧ (i = true ∨ p = true) ∧ a = false := by
   cases b <;> cases i <;> cases p <;> cases a <;> decide
 
+-- Pure local-file compact sessions (no published gateway read graph) omit the
+-- multi-field graph-mutation changes schema (op/reason/bind/follow/repeat).
+def allowWorkChanges (compact published hasGrants indexed : Bool) : Bool :=
+  if !compact then true
+  else if !published then false
+  else indexed || hasGrants
+
+theorem compactLocalOmitsChanges (g i : Bool) :
+    allowWorkChanges true false g i = false := by
+  cases g <;> cases i <;> rfl
+
+theorem nonCompactKeepsChanges (p g i : Bool) :
+    allowWorkChanges false p g i = true := by
+  cases p <;> cases g <;> cases i <;> rfl
+
+theorem compactGatewayChangesExact (g i : Bool) :
+    allowWorkChanges true true g i = true ↔ g = true ∨ i = true := by
+  cases g <;> cases i <;> decide
+
 end Reader
 
 #print axioms Reader.noObjectFallback
@@ -529,6 +548,9 @@ end Reader
 #print axioms Reader.draftAdvanceBlocksDeliver
 #print axioms Reader.noBasisBlocksDeliver
 #print axioms Reader.repairGuidanceConsistent
+#print axioms Reader.compactLocalOmitsChanges
+#print axioms Reader.nonCompactKeepsChanges
+#print axioms Reader.compactGatewayChangesExact
 
 open Reader
 
@@ -604,3 +626,8 @@ def main : IO Unit := do
       for p in [false, true] do
         for a in [false, true] do
           IO.println s!"{b} {i} {p} {a} {allowWorkDeliver b i p a}"
+  for c in [false, true] do
+    for pub in [false, true] do
+      for g in [false, true] do
+        for idx in [false, true] do
+          IO.println s!"{c} {pub} {g} {idx} {allowWorkChanges c pub g idx}"

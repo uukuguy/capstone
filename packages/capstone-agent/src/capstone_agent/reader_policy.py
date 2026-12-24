@@ -266,3 +266,23 @@ ALLOW_WORK_DELIVER = {
     (True, True, True, False): True,
     (True, True, True, True): False,
 }
+
+# Compact mode, published gateway, has grants, indexed observations.
+ALLOW_WORK_CHANGES = {
+    (False, False, False, False): True,
+    (False, False, False, True): True,
+    (False, False, True, False): True,
+    (False, False, True, True): True,
+    (False, True, False, False): True,
+    (False, True, False, True): True,
+    (False, True, True, False): True,
+    (False, True, True, True): True,
+    (True, False, False, False): False,
+    (True, False, False, True): False,
+    (True, False, True, False): False,
+    (True, False, True, True): False,
+    (True, True, False, False): False,
+    (True, True, False, True): True,
+    (True, True, True, False): True,
+    (True, True, True, True): True,
+}
