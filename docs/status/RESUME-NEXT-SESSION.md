@@ -1,12 +1,12 @@
 # Next-Session Handoff
 
-> Updated: 2026-12-24 21:55 CST
+> Updated: 2026-12-24 22:28 CST
 
-内网暂未连通，已全部收口离线阶段工作：PR #851（`48d819b53`）落地 Sample 02 多区域需求交付与 `object_id` 源编号拦截；PR #853（`7920d760a`）根治历史案例 `d55705` 的 23,880 次 `attempt_native_delivery_checked` 轮询风暴并补齐 11 组历史候选库全部 6 项离线形式化回归（Kernel 零改动）。现有部署基线未变（`local-dev` `47e3c7ede`、`dky3-dev`/`dky3-canary` `3f95aec16`、`dky3-stable` `e812f6d2f`）。
+内网暂未连通，已全部收口离线阶段三项交付：PR #851（`48d819b53`）落地 Sample 02 多区域需求交付与 `object_id` 源编号拦截；PR #853（`7920d760a`）根治历史案例 `d55705` 轮询风暴并补齐 11 组历史候选库全部 6 项离线回归；PR #855（`407126bbc`）将全部 9 项 Lean 门禁接入 `Makefile`、修复 3 项遗留测试基线回归（Node 699/699 全绿）并落地通用只读离线量测回放与 5,328 点自动评测框架（Kernel 零改动）。现有部署基线未变（`local-dev` `47e3c7ede`、`dky3-dev`/`dky3-canary` `3f95aec16`、`dky3-stable` `e812f6d2f`）。
 
 ## 一、当前状态
 
-- `dev` 与 `origin/dev` 已同步至最新代码基准 `7920d760a`（PR #853；含 PR #840–#852）。
+- `dev` 与 `origin/dev` 已同步至最新代码基准 `407126bbc`（PR #855；含 PR #840–#854）。
 - `dky3-dev`（`:5176`）与 `dky3-canary`（`:5175`）已同源部署运行 `3f95aec16`（后端 `9cd5be336cfd`、执行器 `6ebcb2fdb924`、App `63dec54507f6` / `d4936f060190`），均通过 `canary_compatibility_guard`、两次重启、浏览器版本核对（`Verified dky3-dev · 3f95aec16` / `Verified dky3-canary · 3f95aec16`）及真实 Atlas 网关探针与历史回读（`attempt_81532a59fdb711b4` / `attempt_02320a079f232c20`）。`dky3-stable`（`:5173`）维持 `e812f6d2f` 未动。
 - `local-dev`（`:5174`）运行 `47e3c7ede`（与 `3f95aec16` 文件树一致，镜像 `4b1c02fc31b7`，8/8 健康，预置 SGAI 算例 `['SGAI-AH4']`）。
 - 实战样本库进展：
@@ -25,6 +25,10 @@
 
 ## 三、本次完成
 
+- **PR #855（`407126bbc`）**：全 9 项 Lean 门禁接入、3 项遗留测试回归修复与通用离线量测回放评测框架（Kernel 零改动）：
+  - **Lean 门禁合流**：将 `national_features_check.py` 与 `requirement_delivery_check.py` 接入 `Makefile` `check-harness-lean`；全量 9/9 Lean 门禁实测通过（201 条定理、200 组故障变异拒绝）。
+  - **测试基线清零**：修复 `investigation-skills.test.mjs`（补齐 `capstone-artifacts`）、`general-sdk-graph-errors.test.mjs`（对齐多槽位产物清单文案）与 `test_native_owned_execution.py`（断言 `authority_inactive` 终态契约 `status='failed'` / `native_execution_interrupted`）；全部 Node fixture 测试 **699/699 全绿**。
+  - **通用离线量测回放与盲测评测**：新增 `tools/offline_replay/measurement_adapter.py` 与 `evaluator.py`（零样本硬编码），直接复用 `measurement_source_error` 与 `RequirementDelivery` 策略，保留 MW 符号与北京时间、按 `job_id` 恢复待返回任务并禁止对 `empty_unverified`/未覆盖窗口补零；`test_offline_measurement_replay.py` 合成单测及 Sample 02 快照冒烟（5,328 点 / 62 已核实序列 / 65 任务 / pending 任务恢复 96 点）与 `test_native_owned_execution.py` 共 **19/19 通过**，`test_image_layer_order.py` **8/8 通过**。
 - **PR #853（`7920d760a`）**：根治 `d55705` 恢复轮询风暴并补齐 11 组历史候选库全部 6 项离线形式化回归（Kernel 零改动）：
   - **真实生产缺陷修复（`d55705` 23,880 次事件风暴）**：`native_owner_recovery.py` 将永久性 `native_result_retention_expired` 立即置为 `ineligible`；`thread_service.py` 增设 `MAX_NATIVE_DELIVERY_RECOVERY_CHECKS = 30` 上限门禁并在达限时经 Lean 策略 `admit_recovery_poll` 自动翻转为 `ineligible`，彻底杜绝死任务每 60 秒无限写库。
   - **形式化扩展与全覆盖回归**：`RequirementDelivery.lean` 扩展至 17 定理 / 16 变异拒绝 / 154 判定（新增 `permanentExpiryNeverRepolled`、`checkLimitStopsPolling`、`cancelledRefNeverRevivedBySameDigest`、`differentObjectNeverReusesData`、`affectedScopeInvalidatedAndUnaffectedPreserved`）；新增 `test_historical_candidate_regressions.py` 全覆盖 `d55705`、`245ae0`（409 取消资源不凭同摘要复活）、`d22671`（正文异常保留已发布图表）、`e7b549`（换厂防跨站沿用）、`dbebe5`（改指标局部失效保无关项）与 `c84109`（多省防截断与 `continue` 保进度），pytest 49 passed（0 failed）、Lean 17/17、TLA+ 6/6 回放全绿。
