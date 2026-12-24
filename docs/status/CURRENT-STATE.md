@@ -2,6 +2,8 @@
 
 ## Project Snapshot
 
+- 2026-12-24 · [电网振荡传播推演](../superpowers/specs/2026-12-24-grid-oscillation-report.md)已记录为电网算例扩展提案，待排期。浙江 V4 是人工协助的离线样本。下一步为脱敏夹具和断网复算验证，尚无产品入口或部署。
+
 - Project: Capstone Agent Framework
 - Current branch: `dev`
 - Theme-level focus: Continuous enterprise work across conversations, Goals and Missions, with on-demand Copilot support, governed data access and grid analysis.
