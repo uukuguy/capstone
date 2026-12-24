@@ -1,14 +1,14 @@
 # Next-Session Handoff
 
-> Updated: 2026-12-24 20:17 CST
+> Updated: 2026-12-24 20:58 CST
 
-PR #847（`767101fea`）已合入 `dev`，并完成内网三区 `dky3-dev`（`:5176`）与 `dky3-canary`（`:5175`）同源升级与全套验证（`dky3-stable` 维持 `e812f6d2f` 未动）。用户已确认下一最高优先级：**接入国调预计算特征值服务**（来源交接单 `/Users/sujiangwen/sandbox/LLM/speechless.ai/SGAI/data-gateway/docs/integration/2026-12-24-capstone-national-features-handoff.md`）。
+PR #849（`3f95aec16`）已完成**国调总线预计算特征服务接入（阶段 1–3）与 Lean 4 + TLA+ 形式化门禁**并合入 `dev`，同时完成 `local-dev` 重建以及内网三区 `dky3-dev`（`:5176`）与 `dky3-canary`（`:5175`）同源升级与全套验收（`dky3-stable` 维持 `e812f6d2f` 未动）。
 
 ## 一、当前状态
 
-- `dev` 与 `origin/dev` 已同步至最新代码基准 `767101fea`（PR #847；含 PR #840–#846）。
-- `dky3-dev`（`:5176`）与 `dky3-canary`（`:5175`）已同源部署运行 `767101fea`（后端 `2a132a3b2d90`、执行器 `7bc3b434e4cd`、App `faf32902308c` / `9cee03dbf5e3`），均通过 `canary_compatibility_guard`、两次重启、浏览器版本核对（`Verified dky3-dev · 767101fea` / `Verified dky3-canary · 767101fea`）及真实 Atlas 网关探针与历史回读（`attempt_fc42a635524ea871` / `attempt_dac66b2a0c03f67e`）。`dky3-stable`（`:5173`）维持 `e812f6d2f` 未动。
-- `local-dev`（`:5174`）运行 `ae5b8ee91`（镜像 `08bcc81e85c5`，8/8 健康，预置 SGAI 算例 `['SGAI-AH4']`）。
+- `dev` 与 `origin/dev` 已同步至最新代码基准 `3f95aec16`（PR #849；含 PR #840–#848）。
+- `dky3-dev`（`:5176`）与 `dky3-canary`（`:5175`）已同源部署运行 `3f95aec16`（后端 `9cd5be336cfd`、执行器 `6ebcb2fdb924`、App `63dec54507f6` / `d4936f060190`），均通过 `canary_compatibility_guard`、两次重启、浏览器版本核对（`Verified dky3-dev · 3f95aec16` / `Verified dky3-canary · 3f95aec16`）及真实 Atlas 网关探针与历史回读（`attempt_81532a59fdb711b4` / `attempt_02320a079f232c20`）。`dky3-stable`（`:5173`）维持 `e812f6d2f` 未动。
+- `local-dev`（`:5174`）运行 `47e3c7ede`（与 `3f95aec16` 文件树一致，镜像 `4b1c02fc31b7`，8/8 健康，预置 SGAI 算例 `['SGAI-AH4']`）。
 - 实战样本库进展：
   1. **样本 01（S01，`runs/dky3-1223/README.md`）**：**已完成执行链形式化收口与 Round 9 双轨 8/8 轮次盲测验证**（见 `runs/dky3-1223/validation-r9/REPORT.md`）：8/8 轮次全部 `attempt_completed`（0 超时、0 崩溃）、8/8 通过 TLC（`rc=0`，含 513 事件长迹）；Track A 线路有功 119/122（97.5%）`<0.1 MW`，Track B 第 5 轮自主解析 GBK XML `.g` 图产出 104 站/123 对主交付卡 `grid_topology_final.json`（`role=primary`，0 份 CSV 污染）。
   2. **样本 02（S02，`runs/dky3-offline/02/README.md`）**：离线验包通过（`02 events 3791 prompts 5, 5328 verified points, Offline evidence OK`），**下一阶段直接启动**。
@@ -18,12 +18,18 @@ PR #847（`767101fea`）已合入 `dev`，并完成内网三区 `dky3-dev`（`:5
 
 | 环境 | 源码版本 | 状态 |
 |---|---|---|
-| local-dev | `ae5b8ee91` | 已重建同版验证（镜像 `08bcc81e85c5`，App 锁定于 `.capstone-agent/local-dev-app`） |
-| dky3-dev | `767101fea` | 已升级同源验证（后端 `2a132a3b2d90`、执行器 `7bc3b434e4cd`、App `faf32902308c`，回退 `runtime.env.before-0a02305f5220427c8a7443a8a7ea470d`） |
-| dky3-canary | `767101fea` | 已升级同源验证（共用后端/执行器、App `9cee03dbf5e3`，回退 `runtime.env.before-5b5769c1866f4338bf867a31e46338c6`） |
+| local-dev | `47e3c7ede` | 已重建同树验证（镜像 `4b1c02fc31b7`，8/8 健康，App 锁定于 `.capstone-agent/local-dev-app`） |
+| dky3-dev | `3f95aec16` | 已升级同源验证（后端 `9cd5be336cfd`、执行器 `6ebcb2fdb924`、App `63dec54507f6`，回退 `runtime.env.before-4a04addb48084cd7bc8c62295bb034c3`） |
+| dky3-canary | `3f95aec16` | 已升级同源验证（共用后端/执行器、App `d4936f060190`，回退 `runtime.env.before-d95abb3ec408411ab82ed04a28cd7247`） |
 | dky3-stable | `e812f6d2f` | 保持原状未动 |
 
 ## 三、本次完成
+
+- **PR #849（`3f95aec16`）**：国调总线预计算特征服务形式化接入（阶段 1–3，Kernel 零改动）：
+  - **形式化验证**：新增 `NationalFeaturesPolicy.lean`（12 定理 / 12 变异拒绝 / 218 决策）与 `NationalFeatures.tla`（NF1–NF6，182 状态，6/6 故障反例回放接入 `check.py`）。
+  - **阶段 1–2 数据网关机械门禁**：在 `national-features-adapter.mjs` / `general-data-gateway.mjs` / `tool-result-context.mjs` 落地日特征覆盖/极值/毫秒→北京时间转换/`source_reported_only` 标注/交流线路双端独立/母线禁电量、`feature_window_empty` 空窗禁分钟回退、远端/限流/超时同批次熔断（`WeakMap(gateway)` 会话隔离）及 `query_national_month_features` 按目录动态显隐与未核实提示。
+  - **阶段 3 SGAI 算例联动与质量标签**：在 `gateway_model_artifact.py` / `grid_case_catalog.py` / `grid_case_execution.py` / `GridCaseWorkspace.tsx` 透传展示 `injection_verified` 与 `thermal_rating_verified`，落地峰谷精确时刻匹配（无匹配展示候选分钟差、禁止静默替换）、`require_real_power_flow_ready` 门禁与过载结论门禁。
+  - **验证与部署**：pytest 257+85、Node 103+42、Vitest 57/57、`tsc && vite build` 全绿；`local-dev`、`dky3-dev` 与 `dky3-canary` 均已升级并通过重启、浏览器版本与 Atlas 探针验证。
 
 - **PR #845（`ae5b8ee91`）**：S01 盲测收口的形式化控制链修复（Kernel 零改动，零样本硬编码）：
   - **`Reader.lean` 新增 6 条定理（累计 72 条发布定理、75 组守卫变异拦截）**：`RepairRoute` 三分支（3 定理，区分 `toolOnly`/`directTextOnly`/`workOrDirectText`，根治本地 `bash` 完成后误导重算）与 `allowOpenToolLoader`（3 定理，静默发现未检索外部目录前收紧 `agent_tool_load` 至未激活本地工具，空转从 20 次归零）。
@@ -44,7 +50,7 @@ PR #847（`767101fea`）已合入 `dev`，并完成内网三区 `dky3-dev`（`:5
 
 ## 四、下一阶段
 
-1. **优先：接入国调预计算特征值服务**（交接单 `data-gateway/docs/integration/2026-12-24-capstone-national-features-handoff.md`）：设计并落地 Lean 4 形式化门禁（覆盖率、异常即停不回退分钟遍历、线路两端独立、按月工具按目录动态隐藏、网关会话隔离）+ P1 日特征 + P2 按月门控 + P3 SGAI 算例联动，并在三区联调实测安徽 12 月 18 日 59559.062 MW / 12:38 场景。
+1. **在 `dky3-dev` / `dky3-canary` 或 `local-dev` 上实测国调预计算特征值安徽 2026-12-18 59559.062 MW / 12:38 场景**，并核验旧网关无按月工具兼容表现。
 2. **推进样本 02（`runs/dky3-offline/02/README.md`）形式化验证与双场盲测**。
 3. **分批转化 11 组历史候选库（`runs/dky3-offline-history/README.md`）**。
 
