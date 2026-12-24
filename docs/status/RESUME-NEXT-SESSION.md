@@ -1,14 +1,14 @@
 # Next-Session Handoff
 
-> Updated: 2026-12-24 22:28 CST
+> Updated: 2026-12-24 22:57 CST
 
-内网暂未连通，已全部收口离线阶段三项交付：PR #851（`48d819b53`）落地 Sample 02 多区域需求交付与 `object_id` 源编号拦截；PR #853（`7920d760a`）根治历史案例 `d55705` 轮询风暴并补齐 11 组历史候选库全部 6 项离线回归；PR #855（`407126bbc`）将全部 9 项 Lean 门禁接入 `Makefile`、修复 3 项遗留测试基线回归（Node 699/699 全绿）并落地通用只读离线量测回放与 5,328 点自动评测框架（Kernel 零改动）。现有部署基线未变（`local-dev` `47e3c7ede`、`dky3-dev`/`dky3-canary` `3f95aec16`、`dky3-stable` `e812f6d2f`）。
+内网暂未连通，已全部收口离线阶段四项交付：PR #851（`48d819b53`）落地 Sample 02 多区域需求交付与 `object_id` 源编号拦截；PR #853（`7920d760a`）根治历史案例 `d55705` 轮询风暴并补齐 11 组历史候选库全部 6 项离线回归；PR #855（`407126bbc`）将全部 9 项 Lean 门禁接入 `Makefile`、修复 3 项遗留测试基线回归（Node 699/699 全绿）并落地通用只读离线量测回放与 5,328 点自动评测框架；`local-dev`（`:5174` / `:8767`）已离线全角色重建并核验至 `b56b4cd19`（后端 `d8155007e68d`、执行器 `5862238f3f36`，8/8 健康，Kernel 零改动）。内网泳道暂未变更（`dky3-dev`/`dky3-canary` `3f95aec16`、`dky3-stable` `e812f6d2f`）。
 
 ## 一、当前状态
 
-- `dev` 与 `origin/dev` 已同步至最新代码基准 `407126bbc`（PR #855；含 PR #840–#854）。
+- `dev` 与 `origin/dev` 已同步至最新代码基准 `b56b4cd19`（PR #856；含 PR #840–#855）。
 - `dky3-dev`（`:5176`）与 `dky3-canary`（`:5175`）已同源部署运行 `3f95aec16`（后端 `9cd5be336cfd`、执行器 `6ebcb2fdb924`、App `63dec54507f6` / `d4936f060190`），均通过 `canary_compatibility_guard`、两次重启、浏览器版本核对（`Verified dky3-dev · 3f95aec16` / `Verified dky3-canary · 3f95aec16`）及真实 Atlas 网关探针与历史回读（`attempt_81532a59fdb711b4` / `attempt_02320a079f232c20`）。`dky3-stable`（`:5173`）维持 `e812f6d2f` 未动。
-- `local-dev`（`:5174`）运行 `47e3c7ede`（与 `3f95aec16` 文件树一致，镜像 `4b1c02fc31b7`，8/8 健康，预置 SGAI 算例 `['SGAI-AH4']`）。
+- `local-dev`（`:5174`）已重建运行 `b56b4cd19`（后端共享镜像 `d8155007e68d`、执行器 `5862238f3f36`，8/8 健康，预置 SGAI 算例 `['SGAI-AH4']`，容器内 PR #851/#853 运行时门禁与 Chrome 实页版本/鉴权核验通过）。
 - 实战样本库进展：
   1. **样本 01（S01，`runs/dky3-1223/README.md`）**：**已完成执行链形式化收口与 Round 9 双轨 8/8 轮次盲测验证**（见 `runs/dky3-1223/validation-r9/REPORT.md`）：8/8 轮次全部 `attempt_completed`（0 超时、0 崩溃）、8/8 通过 TLC（`rc=0`，含 513 事件长迹）；Track A 线路有功 119/122（97.5%）`<0.1 MW`，Track B 第 5 轮自主解析 GBK XML `.g` 图产出 104 站/123 对主交付卡 `grid_topology_final.json`（`role=primary`，0 份 CSV 污染）。
   2. **样本 02（S02，`runs/dky3-offline/02/README.md`）**：离线验包通过（5,328 点），**已完成 Section 3 全部安全性质的 Lean 4 + TLA+ 形式化证明、`object_id_is_not_measurement_source` 适配器拦截落地及 3,791 事件离线回放审计（`runs/dky3-offline/02/FORMAL-AUDIT.md`）**；待内网连通后执行双场模型盲测。
@@ -18,7 +18,7 @@
 
 | 环境 | 源码版本 | 状态 |
 |---|---|---|
-| local-dev | `47e3c7ede` | 已重建同树验证（镜像 `4b1c02fc31b7`，8/8 健康，App 锁定于 `.capstone-agent/local-dev-app`） |
+| local-dev | `b56b4cd19` | 已重建同源验证（后端 `d8155007e68d`、执行器 `5862238f3f36`，8/8 健康，App 锁定于 `.capstone-agent/local-dev-app`） |
 | dky3-dev | `3f95aec16` | 已升级同源验证（后端 `9cd5be336cfd`、执行器 `6ebcb2fdb924`、App `63dec54507f6`，回退 `runtime.env.before-4a04addb48084cd7bc8c62295bb034c3`） |
 | dky3-canary | `3f95aec16` | 已升级同源验证（共用后端/执行器、App `d4936f060190`，回退 `runtime.env.before-d95abb3ec408411ab82ed04a28cd7247`） |
 | dky3-stable | `e812f6d2f` | 保持原状未动 |
