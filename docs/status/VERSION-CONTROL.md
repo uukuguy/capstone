@@ -1579,6 +1579,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 保留原因 |
 | --- | --- |
+| dky3-dev-canary-767101fea-1224 | PR #847 恢复 `host-runtime-v1.json` 专业求解器可选启动契约；`dky3-dev` 与 `dky3-canary` 双泳道已同源部署验证 `767101fea`（`dky3-stable` 维持 `e812f6d2f`） |
 | s01-full-chain-closure-1224 | PR #845 合入 S01 盲测收口的形式化 `RepairRoute`/`allowOpenToolLoader` 门控、整数指纹规范化与首尾预览修复；`local-dev` 同版部署来源 `ae5b8ee91` |
 | s01-formal-work-fixes-1224 | PR #841 合入 S01 实战暴露的形式化材料绑定、修复/变更 Schema 门控、非表格时序门控与 TLC 修正，及 PR #840 多节点 SGAI 算例清理；历史 `local-dev` 部署来源 `b789f3a4a` |
 | local-dev-gateway-align-1222 | PR #821（local-dev 锁定 App 工作树与旧 Vite 替换）与 PR #822/#824（已连接网关周期版本/契约自动对齐与 progressive 零误触发）合入；`local-dev` 部署来源 `14e419aed` |
@@ -1627,6 +1628,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 提交 | 通道 | 名称 | 状态 | 功能增量 | 功能包 |
 | --- | --- | --- | --- | --- | --- | --- |
+| dky3-dev-canary-767101fea-1224 | 767101fea | main | 恢复内网可选专业求解器启动契约并升级 dky3-dev / dky3-canary | #847 已合入，dky3-dev / dky3-canary 双泳道部署与探针验证通过 | 恢复 `configs/runtime/host-runtime-v1.json` 中 `required_families: ["native"]`、`optional_families: ["pandapower", "pypsa"]`（保留 `CAPSTONE_GRID_MODEL_LIBRARY_DIR=/opt/capstone-sgai-models`），通过 `test_host_runtime_contract.py` 77 项与 `canary_compatibility_guard`；`192.168.72.66` 构建并隔离预检 4 个 `linux/amd64` 镜像（后端 `2a132a3b2d90`、执行器 `7bc3b434e4cd`、dev-app `faf32902308c`、canary-app `9cee03dbf5e3`），依次完成 `dky3-dev`（`:5176`，探针 `attempt_fc42a635524ea871` 10 tools / 5 gateway successes / 8 steps）与 `dky3-canary`（`:5175`，探针 `attempt_dac66b2a0c03f67e` 9 tools / 6 gateway successes / 4 steps）升级、重启、浏览器实页版本与历史/执行记录回读验收；`dky3-stable` 维持 `e812f6d2f` 未动 | shared-agent |
 | s01-full-chain-closure-1224 | ae5b8ee91 | main | S01 全链形式化修复路由、静默发现工具加载门控与指纹规范化 | #845 已合入，local-dev 同版重建 `ae5b8ee91` 通过 | `Reader.lean` 新增 `RepairRoute`（3 定理）与 `allowOpenToolLoader`（3 定理），合计 72 发布定理/75 守卫变异拦截，Kernel 零改动；静默发现下 `workMenu.published` 绑定至 `gatewayActive` 且收紧 `agent_tool_load`（消除 20 次空转）；`NativeMaterials.available()` 16 项窗口按 `attached -> 原始上传 -> 历史产物` 排序并引导解压入 `./tmp/`（消除 CSV 产物污染）；`_presentation_admitted` 拦截伪造 `TOOL(...)` 文本并在提交门禁追加防重算诊断；`native-work.mjs` 规范化 `agent_resource_read`/`bash` 字符串整数指纹防止 AJV 强转引发 `InvalidPlan` 崩溃；`tool-result-context.mjs` 零增量预算支持长输出首尾预览；`trace_check.py` TLC 超时升至 600s。S01 Round 9 双轨盲测 8/8 轮次全部 `attempt_completed` 且 8/8 通过 TLC（`rc=0`，含 513 事件大迹），Track A 线路有功 119/122（97.5%）`<0.1 MW`，Track B 第 5 轮自主生成 104 站/123 对 `grid_topology_final.json` 主交付卡 | shared-agent |
 | s01-formal-work-fixes-1224 | b789f3a4a | main | S01 形式化材料绑定、精简工作 Schema 门控与多主交付修复 | #841 已合入，曾用于 local-dev 重建 | `Reader.lean` 新增 10 条形式化定理（`MaterialBindMode`/`allowWorkDeliver`/`allowWorkChanges`，合计 66 定理/69 变异拦截，Kernel 零改动）；支持动态 `CAPSTONE_INPUT_` 遍历与精确 `resource_id`/目录绑定；统一修复提示与 `agent_work.deliver` 门控并隐藏纯本地模式图变更字段 `changes`；`compactWork` 注入 `.capstone-products.json` 多 `slot` 主交付卡契约与只读目录/未打开文件提示；非表格文件隐藏 `agent_series_analyze`；`trace_check.py` 锚定最终状态汇总行并将 TLC 堆升至 `-Xmx2g`。S01 Track A 自主产出并校验双 `primary` JSON 交付卡（96/104 站电压 `<0.01 kV`、TLC 61/288 事件通过），Track B 第 1 轮精准去重 104 站、前 5 轮通过 TLC；同步收口 PR #840 多节点 SGAI 预置清理并验包 S02 与 11 组历史候选库 | shared-agent |
 | sgai-multibus-cleanup-1224 | af06add11 | main | 多节点 SGAI 预置清理与 IEEE 级真实算例交接 | #840 已合入，曾用于 local-dev 重建 | `deploy/stage_sgai_presets.py` 增加 `--min-buses 4` 与 `station_equivalent` 自动分页发现，移除 6 个 2 节点局部单线实验（仅保留 `SGAI-AH4`），并发布数据网关 IEEE-14/39/57/118 级真实算例需求交接单 | national-grid-cases |
@@ -2075,6 +2077,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 全览角色 | 所属分支 | 功能摘要 | 展示状态 |
 | --- | --- | --- | --- | --- |
+| dky3-dev-canary-767101fea-1224 | 三区开发与灰度来源 | dev | 恢复 `host-runtime-v1.json` 专业求解器可选启动契约；含 PR #829–#847 全部能力 | #847 已合入，`dky3-dev`（`:5176`）与 `dky3-canary`（`:5175`）同源运行 `767101fea` 且浏览器版本、重启与 Atlas 探针全部通过；`dky3-stable` 维持 `e812f6d2f`。 |
 | s01-full-chain-closure-1224 | 本地开发来源 | dev | Lean 4 新增 `RepairRoute` 与 `allowOpenToolLoader`（72 定理/75 变异）；整数指纹规范化、首尾预览、原始输入优先与伪工具拦截 | #845 已合入，local-dev 同版运行 `ae5b8ee91`（镜像 `08bcc81e85c5`）；S01 Round 9 双轨 8/8 轮次完成且 8/8 TLC `rc=0`，有功 119/122 精确 `<0.1 MW`，Track B 盲恢复 104 站/123 对主拓扑卡。 |
 | s01-formal-work-fixes-1224 | 历史本地开发来源 | dev | Lean 4 新增 10 定理（材料绑定/修复交付门控/纯本地隐藏图变更）；多槽位双主交付卡契约、非表格时序门控与 TLC `-Xmx2g`/汇总行修正 | #841 已合入，local-dev 已升级至 `ae5b8ee91`。 |
 | sgai-multibus-cleanup-1224 | 历史本地开发来源 | dev | 清理 6 个 2 节点单线实验算例仅保留多节点 `SGAI-AH4`；发布数据网关 IEEE-14/39/57/118 级真实算例需求交接单 | #840 已合入，local-dev 已升级至 `b789f3a4a`。 |
@@ -2508,6 +2511,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 编号 | 工作包 | 来源 | 目标 | 状态 | 交付范围 |
 | --- | --- | --- | --- | --- | --- |
+| 847 | 恢复 host-runtime-v1.json 专业求解器可选启动契约 | fix/host-runtime-optional-professional-families | dev | MERGED | `767101fea` 恢复 `required_families: ["native"]`、`optional_families: ["pandapower", "pypsa"]`（保留 `CAPSTONE_GRID_MODEL_LIBRARY_DIR=/opt/capstone-sgai-models`），修复 `test_workbench_native_conversation_does_not_wait_for_professional_authorities`（77 passed）并解除内网纯 native 泳道阻断；`dky3-dev` 与 `dky3-canary` 已同源部署验证通过。 |
+| 846 | dev 基准 ae5b8ee91 与 S01 R9 控制台账 | docs/s01-r9-control-1224 | dev | MERGED | `f43addd9b` 同步 PR #845 与 S01 Round 9 8/8 TLC 验证控制台账与总览。 |
 | 845 | S01 全链形式化修复路由、静默发现工具加载门控与指纹规范化 | fix/s01-full-chain-closure | dev | MERGED | `ae5b8ee91` 在 `Reader.lean` 新增 `RepairRoute`（3 定理）与 `allowOpenToolLoader`（3 定理），总计 72 发布定理/75 守卫变异拦截；静默发现 `published` 门控与收紧 `agent_tool_load`、原始输入优先排序与 `./tmp/` 解压引导、`_presentation_admitted` 拦截伪造 `TOOL(...)`、规范化 `agent_resource_read`/`bash` 整数指纹、`tool-result-context.mjs` 首尾预览及 `trace_check.py` 600s TLC 超时；pytest 509/509、Node 173/173 及 S01 Round 9 双轨 8/8 轮次完成与 8/8 TLC `rc=0` 通过；Kernel 零改动。 |
 | 844 | 同步 #843 振荡汇报设计合入记录和总览 | docs/grid-oscillation-report-control | dev | MERGED | `d3f3aa1d9` 同步 `VERSION-CONTROL.md`、`PROJECT-OVERVIEW.html`、`RESUME-NEXT-SESSION.md` 与 `JOURNAL.md`。 |
 | 843 | 电网振荡传播推演设计 | docs/grid-oscillation-report | dev | MERGED | `3988f5013` [设计与离线验收条件](../superpowers/specs/2026-12-24-grid-oscillation-report.md)已登记，文档 CI 通过。产品待排期，部署不变。 |
@@ -3333,9 +3338,9 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 | --- | --- | --- | --- |
 | local-dev | 全角色 `ae5b8ee91` | 浏览器显示 `local-dev · ae5b8ee91`。API、三 Worker 与执行器同源重建通过（镜像 `08bcc81e85c5`，8/8 健康）；Vite 运行于锁定工作树 `.capstone-agent/local-dev-app`，已合入 PR #845（`Reader.lean` 72 定理/75 变异拦截、`RepairRoute`/`allowOpenToolLoader`、静默发现 `published` 门控、原始输入优先与 `./tmp/` 引导、伪工具文本拦截、整数指纹规范化、首尾预览与 TLC 600s 超时），S01 Round 9 双轨 8/8 轮次全部完成且 8/8 TLC `rc=0`（报告存 `runs/dky3-1223/validation-r9/REPORT.md`）。 | 本地入口 http://127.0.0.1:5174/ |
 | intranet-dev | 全角色源码 `4a638740` | API/worker同镜像1505ca2277ec；native0b6cf818b596；默认模型/网关与数据保留 | App http://192.168.72.63:5173/；健康、真实短任务和文件下载哈希通过；浏览器未验收。[验证](../reports/2026-11-09-intranet-development-update.md) |
-| dky3-dev | 全角色 `c29c0417e` | 浏览器显示 c29c0417e。重启、网关、历史和独立审计通过。 | 开发入口 http://192.168.72.66:5176/ [验证](../reviews/2026-12-22-harness-verification.md) |
-| dky3-canary | 全角色 `8553dee82` | 保留原已验证镜像，App `b77744e69cba`。 | 灰度入口 http://192.168.72.66:5175/ [验证](../reviews/2026-12-21-attachment-delivery.md) |
-| dky3-stable | 全角色 `e812f6d2f` | 文件预览、答复恢复和登录页版本标识。 | 稳定入口 http://192.168.72.66:5173/ [验证](JOURNAL.md) |
+| dky3-dev | 全角色 `767101fea` | 浏览器核验 `Verified dky3-dev · 767101fea`。后端 `2a132a3b2d90`、执行器 `7bc3b434e4cd`、App `faf32902308c`；两次重启、`catalog [47, 102]` 与 Atlas 探针 `attempt_fc42a635524ea871`（10 tools / 5 gateway successes / 8 steps）及历史回读通过；回退备份 `/data/capstone-dky3-dev-5176/runtime.env.before-0a02305f5220427c8a7443a8a7ea470d`。 | 开发入口 http://192.168.72.66:5176/ |
+| dky3-canary | 全角色 `767101fea` | 浏览器核验 `Verified dky3-canary · 767101fea`。共用 `dky3-dev` 验证通过的后端 `2a132a3b2d90` 与执行器 `7bc3b434e4cd`、App `9cee03dbf5e3`；`canary_compatibility_guard` 通过，两次重启、`catalog [47, 102]` 与 Atlas 探针 `attempt_dac66b2a0c03f67e`（9 tools / 6 gateway successes / 4 steps）及历史回读通过；回退备份 `/data/capstone-dky3-canary/runtime.env.before-5b5769c1866f4338bf867a31e46338c6`。 | 灰度入口 http://192.168.72.66:5175/ |
+| dky3-stable | 全角色 `e812f6d2f` | 保持原状未动（`Up 21 hours (healthy)`）；文件预览、答复恢复和登录页版本标识。 | 稳定入口 http://192.168.72.66:5173/ [验证](JOURNAL.md) |
 | local-demo | 后端 `c6cff120`，App `7ea3f08b` | API 与三 Worker 同镜像 `b4e08f3cff7c`；App 已更新，后端仍用数据探索收口版本 | App http://127.0.0.1:15173/；代理就绪，原数据卷保留。cloud-demo 基线为 faa6af9。 |
 | cloud-dev | `24d9a32`，开发试用候选；已推送标签cloud-dev-20261013-1045-24d9a32 | 用户授权的基本功能检查通过：四角色SUCCESS、API就绪、前端来源与真实中文对话；非正式发布或科学解释验收 | App https://capstone-app-production-83ef.up.railway.app/；[部署记录](../reviews/2026-10-13-cloud-dev-autonomous-trial.md)；demo不变 |
 | cloud-demo | App/API/两worker `faa6af9` | 四角色SUCCESS；三后端身份与dev本地529文件验收一致，安装工件与受检候选一致；三用例九轮、报告证据回放通过；local-demo已同源验收；正式标签demo-20261014-2028-faa6af9已推送 | App https://capstone-app-production-975e.up.railway.app/；上一正式标签demo-20261014-0744-bd2a200；双平台完整发布38554987581通过；cloud-dev不动 |
