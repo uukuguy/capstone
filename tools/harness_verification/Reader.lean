@@ -483,6 +483,48 @@ theorem compactGatewayChangesExact (g i : Bool) :
     allowWorkChanges true true g i = true ↔ g = true ∨ i = true := by
   cases g <;> cases i <;> decide
 
+inductive RepairRoute where
+  | toolOnly
+  | directTextOnly
+  | workOrDirectText
+  deriving DecidableEq, Repr
+
+-- Repair guidance distinguishes three states so local-file computations with
+-- verified basis never get told to re-run bash when a final answer tag slips.
+def repairRoute (hasBasis indexed pending draftAdvance : Bool) : RepairRoute :=
+  if !hasBasis || draftAdvance then .toolOnly
+  else if allowWorkDeliver hasBasis indexed pending draftAdvance then .workOrDirectText
+  else .directTextOnly
+
+theorem repairToolOnlyIff (b i p a : Bool) :
+    repairRoute b i p a = .toolOnly ↔ b = false ∨ a = true := by
+  cases b <;> cases i <;> cases p <;> cases a <;> decide
+
+theorem repairWorkDeliverMatchesSchema (b i p a : Bool) :
+    repairRoute b i p a = .workOrDirectText ↔ allowWorkDeliver b i p a = true := by
+  cases b <;> cases i <;> cases p <;> cases a <;> decide
+
+theorem repairDirectTextIff (b i p a : Bool) :
+    repairRoute b i p a = .directTextOnly ↔ b = true ∧ i = false ∧ p = false ∧ a = false := by
+  cases b <;> cases i <;> cases p <;> cases a <;> decide
+
+-- Under silent discovery in compact mode, keep agent_tool_load scoped to
+-- unloaded local tools until an external gateway tool is published or searched.
+def allowOpenToolLoader (compact hasSearch published catalogSearched : Bool) : Bool :=
+  !compact || (hasSearch && (published || catalogSearched))
+
+theorem silentLocalUsesLocalLoader (h : Bool) :
+    allowOpenToolLoader true h false false = false := by
+  cases h <;> rfl
+
+theorem catalogSearchOpensLoader (p : Bool) :
+    allowOpenToolLoader true true p true = true := by
+  cases p <;> rfl
+
+theorem publishedGatewayOpensLoader (s : Bool) :
+    allowOpenToolLoader true true true s = true := by
+  cases s <;> rfl
+
 end Reader
 
 #print axioms Reader.noObjectFallback
@@ -551,6 +593,12 @@ end Reader
 #print axioms Reader.compactLocalOmitsChanges
 #print axioms Reader.nonCompactKeepsChanges
 #print axioms Reader.compactGatewayChangesExact
+#print axioms Reader.repairToolOnlyIff
+#print axioms Reader.repairWorkDeliverMatchesSchema
+#print axioms Reader.repairDirectTextIff
+#print axioms Reader.silentLocalUsesLocalLoader
+#print axioms Reader.catalogSearchOpensLoader
+#print axioms Reader.publishedGatewayOpensLoader
 
 open Reader
 
@@ -631,3 +679,13 @@ def main : IO Unit := do
       for g in [false, true] do
         for idx in [false, true] do
           IO.println s!"{c} {pub} {g} {idx} {allowWorkChanges c pub g idx}"
+  for b in [false, true] do
+    for i in [false, true] do
+      for p in [false, true] do
+        for a in [false, true] do
+          IO.println s!"{b} {i} {p} {a} {repr (repairRoute b i p a)}"
+  for c in [false, true] do
+    for h in [false, true] do
+      for pub in [false, true] do
+        for s in [false, true] do
+          IO.println s!"{c} {h} {pub} {s} {allowOpenToolLoader c h pub s}"

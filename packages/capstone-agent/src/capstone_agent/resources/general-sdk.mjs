@@ -2330,6 +2330,11 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
           const name=String(ref.file_name??''),mime=String(ref.media_type??'').toLowerCase();
           return /\.(?:csv|tsv|txt|dat|log)$/i.test(name)||['text/csv','text/tab-separated-values','text/plain'].includes(mime);
         };
+        const activeToolSet=new Set([...(discovery?.activeToolNames()??[]),...(config.thinToolView?.loadedToolNames()??[])]);
+        const gatewayToolMap=config.dataGateway?.catalog?.tools??{};
+        const gatewayActive=Boolean(config.dataGateway)&&(
+          config.dataGateway?.silentDiscovery!==true||[...activeToolSet].some(name=>Object.hasOwn(gatewayToolMap,name))
+        );
         config.workMenu={compact:compactWork,history:config.context?.messages?.length,
           planned:packet.decision_need.planned===true,
           openQuestions:packet.open?.some(key=>Object.hasOwn(packet.decision_need.questions??{},key))===true,
@@ -2349,10 +2354,11 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
           opened:new Set(files.map(file=>file.id)),
           variables:[...new Set(files.map(file=>file.variable))],
           catalogFailure:packet.decision_need.failed?.some(k=>packet.index[k]?.tool==='agent_tool_search'),
+          catalogSearched:packet.eligible_refs.some(k=>packet.index[k]?.tool==='agent_tool_search'),
           historyAvailable:Object.values(packet.objects).some(row=>row.previous_through),
           recheck:packet.prior_scope,pending:packet.decision_need.pending?.length,
           indexed:Object.keys(packet.index).length||Object.keys(packet.objects).length,
-          grants:packet.grants?.length,published:Boolean(config.dataGateway)};
+          grants:packet.grants?.length,published:gatewayActive};
       },
       bindReferences:(refs,revision,locations)=>{
         config.workReferences=refs;

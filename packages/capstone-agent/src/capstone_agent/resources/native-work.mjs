@@ -185,6 +185,14 @@ export function allowWorkChanges(compact,published,hasGrants,indexed){
   if(!published)return false;
   return Boolean(indexed)||Boolean(hasGrants);
 }
+export function repairRoute(hasBasis,indexed,pending,draftAdvance){
+  if(!Boolean(hasBasis)||Boolean(draftAdvance))return 'toolOnly';
+  if(allowWorkDeliver(hasBasis,indexed,pending,draftAdvance))return 'workOrDirectText';
+  return 'directTextOnly';
+}
+export function allowOpenToolLoader(compact,hasSearch,published,catalogSearched){
+  return !Boolean(compact)||(Boolean(hasSearch)&&(Boolean(published)||Boolean(catalogSearched)));
+}
 
 // Change only the model-facing menu. The dispatcher, authority and exact
 // contracts remain at their original boundaries. No tool is auto-selected.
@@ -195,8 +203,12 @@ export function projectWorkTools(context,isRead,available={},reconsider=false,lo
   if(!saved.length)active=active.filter(t=>t.name!==showName);
   if((!state?.opened?.size||state?.tabularOpened===false)&&!state?.results?.length&&!state?.previousScope)active=active.filter(t=>t.name!==seriesName);
   // The loader only has a role after publication of inactive contracts.
-  // Published catalog searches retain the external loader and its exact schema.
-  const localLoader=state?.compact&&Array.isArray(state.loadable)&&!active.some(t=>t.name==='agent_tool_search');
+  // Under silent discovery without any active gateway or catalog search,
+  // restrict agent_tool_load to unloaded local tools so active tools cannot loop.
+  const hasSearch=active.some(t=>t.name==='agent_tool_search');
+  const localLoader=state?.compact&&Array.isArray(state.loadable)&&!allowOpenToolLoader(
+    true,hasSearch,Boolean(state.published),Boolean(state.catalogSearched)
+  );
   const closed=new Set([...(state?.closedOpens??[]),...(state?.compact?state.opened??[]:[])]);
   const hidden=new Set();
   if(state?.materialCount&&closed.size===state.materialCount||state?.referenced===1&&state.materialCount===1)
@@ -609,11 +621,16 @@ function decisionBrief(view,hasSessionWork=false){
   if(view.reason==='repair'){
     const hasBasis=Boolean(view.eligible_refs?.length||view.diagnostic_refs?.length||Object.keys(view.findings??{}).length);
     const indexed=Object.keys(view.index??{}).length||Object.keys(view.objects??{}).length;
-    const canDeliver=allowWorkDeliver(hasBasis,indexed,need.pending?.length,view.inputs?.draft==='advance');
-    return canDeliver
-      ?'Correct the rejected choice using existing results. Do not repeat completed reads. '+
-        'To report those results, write the final answer directly in <capstone-answer>...</capstone-answer> or use agent_work deliver with current refs in findings or basis.'
-      :'Correct the rejected choice. Call active tools (such as agent_resource_open or bash) directly to open and process the required inputs. Do not call agent_work deliver yet.';
+    const route=repairRoute(hasBasis,indexed,need.pending?.length,view.inputs?.draft==='advance');
+    if(route==='workOrDirectText'){
+      return 'Correct the rejected choice using existing results. Do NOT repeat completed reads, re-run finished computations, or overwrite saved output files. '+
+        'If your work is already complete, write ONLY the clean final answer in <capstone-answer>...</capstone-answer> or use agent_work deliver with current refs in findings or basis.';
+    }
+    if(route==='directTextOnly'){
+      return 'Correct the rejected choice using existing results. Do NOT repeat completed reads, re-run finished computations, or overwrite saved output files. '+
+        'If your work is already complete, write ONLY the clean final reader-facing answer directly in <capstone-answer>...</capstone-answer> without <capstone-work> tags inside the answer body. Do not call agent_work deliver.';
+    }
+    return 'Correct the rejected choice. Call active tools (such as agent_resource_open or bash) directly to open and process the required inputs. Do not call agent_work deliver yet.';
   }
   if(view.reason==='correction')return followupGuidance;
   if(view.reason==='instruction'||view.reason==='handoff'){
@@ -622,6 +639,7 @@ function decisionBrief(view,hasSessionWork=false){
         'Assess whether those verified results already satisfy the current request (considering historical vs live data, prior completeness/limits, and whether the user asked to refresh or change scope). '+
         'Choose the right action: answer directly in <capstone-answer>...</capstone-answer> when reusing already-valid session results (explicitly stating the reuse and offering to re-fetch if needed), '+
         'reuse verified identifiers/handles to run only incremental tools for follow-ups or new calculations, or re-query the source when freshness/gaps require it. '+
+        'When the current request refers to uploaded files or earlier results in this session, work from those files/results directly instead of querying unrelated external catalogs. '+
         'Do not cite prior-attempt node ids in <capstone-work> findings or agent_work basis.';
     }
     const previous=view.historical_work;
@@ -942,7 +960,7 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
       ...(referenced.length?{referenced}:{}),
       read_only:true,
       ...(materials.length||referenced.length?{
-        variables:'The full files are read-only and bound by environment variables (os.environ[variable] in Python through bash). Never extract or write files inside the input directory; write temporary and output files in the current working directory (.). A preview alone does not establish a calculation.'
+        variables:'The full files are read-only and bound by environment variables (os.environ[variable] in Python through bash). Never extract or write files inside the input directory; extract archives and write temporary scratch files under ./tmp/ (excluded from published products), and write only requested final deliverables in the working directory (.) registered in .capstone-products.json. A preview alone does not establish a calculation.'
       }:{}),
       ...(unopened.length?{
         unopened_notice:`${unopened.length} file(s) in inputs.available are not opened yet and do not exist in the working directory (.); call agent_resource_open(resource_id=...) (parallel calls allowed in one turn) for each file you need in bash.`
@@ -1020,8 +1038,21 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
         ...(edits.length===1&&proposal.deliver!==undefined?{delivery_call:edits[0].id}:{}),
         calls:calls.filter(c=>c.name!==workToolName).map(c=>{
           const args=c.arguments??{};
+          const coerceInt=(obj,keys)=>{
+            let changed=false;const out={...obj};
+            for(const k of keys){
+              const v=out[k];
+              if(typeof v==='string'&&/^(?:0|[1-9][0-9]*)$/.test(v)){
+                const n=Number(v);
+                if(Number.isSafeInteger(n)){out[k]=n;changed=true;}
+              }
+            }
+            return changed?out:obj;
+          };
           let selection=c.name==='agent_tool_load'&&args.replace===false?
             Object.fromEntries(Object.entries(args).filter(([k])=>k!=='replace')):args;
+          if(c.name==='agent_resource_read')selection=coerceInt(selection,['offset','length']);
+          if(c.name==='bash')selection=coerceInt(selection,['timeout']);
           if(c.name==='agent_runtime_tools'&&!args.guide&&!args.section&&
              Object.keys(args).every(k=>k==='guide'||k==='include_tools'))selection={};
           const fingerprint=hash(canonicalize(selection)),original=hash(args);

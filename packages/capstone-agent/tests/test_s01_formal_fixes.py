@@ -215,6 +215,7 @@ def test_compact_work_exposes_multi_slot_manifest_and_readonly_file_access():
     assert "tabularOpened" in work_src and "tabularOpened" in sdk_src
     trace_src = (Path(__file__).resolve().parents[3] / "tools/harness_verification/trace_check.py").read_text(encoding="utf-8")
     assert '"-Xmx2g"' in trace_src
+    assert "timeout=600" in trace_src
 
 
 def test_allow_work_deliver_matches_lean_policy():
@@ -234,3 +235,158 @@ def test_allow_work_deliver_matches_lean_policy():
             assert ALLOW_WORK_CHANGES[(True, False, grants, indexed)] is False
             assert ALLOW_WORK_CHANGES[(False, False, grants, indexed)] is True
             assert ALLOW_WORK_CHANGES[(True, True, grants, indexed)] is (grants or indexed)
+
+
+def test_simulated_tool_transcript_rejected_by_commit_gate():
+    from capability_agent.runtime.work_graph import InvalidPlan
+    from capstone_agent.native_work import _enforce_commit_gate, _presentation_admitted
+
+    # Sanitized S01 Track B Turn 5 counterexample: plain-text simulated TOOL(...) transcript.
+    fake_tool = (
+        "I will continue parsing the XML file.\n\n"
+        'TOOL (agent_tool_load, parameters: {"names":["agent_resource_open"]}) -> '
+        '{"work_node":"t107_0","status":"ok","observation_ref":"call_1"}'
+    )
+    assert _presentation_admitted(fake_tool, "formal-and-core/1") is False
+    with pytest.raises(InvalidPlan, match="simulated tool-call transcript"):
+        _enforce_commit_gate({"scope": {}, "nodes": {}}, fake_tool, "formal-and-core/1")
+
+    # Clean reader-facing text still passes.
+    assert _presentation_admitted("已完成解析，共提取 104 个厂站与 126 对互联线路。", "formal-and-core/1") is True
+
+
+def test_materials_available_prioritizes_original_inputs_over_historical_products(tmp_path):
+    from capstone_agent.native_materials import NativeMaterials
+
+    # Simulate 25 historical extracted CSVs listed BEFORE 10 user-uploaded ZIPs + 1 G-file.
+    historical = [_rec(f"hist_{i:016d}", f"station_{i}.csv", f"{i:064x}") for i in range(25)]
+    uploaded = [_rec(f"upload_{i:014d}", f"batch_{i}.zip", f"{100+i:064x}") for i in range(10)]
+    g_file = _rec("upload_gfile_00001", "grid.g", "f" * 64)
+    cfg = {
+        "resourceReferences": [*historical, *uploaded, g_file],
+        "resourceOrigins": [{"resource_id": r["resource_id"]} for r in historical],
+        "resourceInputRoot": str(tmp_path / "inputs" / "pi-order"),
+        "applicationPolicy": {"allowed_tools": ["bash", "agent_resource_open"]},
+    }
+    mat = NativeMaterials(cfg, {"agent_resource_open"}, {"attached": [g_file["resource_id"]]})
+    directory = mat.available()
+    ids = [row["resource_id"] for row in directory["available"]]
+
+    # Attached G-file must be first, followed by ALL 10 original uploaded ZIPs, before historical products.
+    assert ids[0] == g_file["resource_id"]
+    for u in uploaded:
+        assert u["resource_id"] in ids[:11]
+    assert len(ids) == 16
+
+
+def test_silent_discovery_gateway_sets_published_false_until_active():
+    sdk_src = (
+        Path(__file__).resolve().parents[1] / "src/capstone_agent/resources/general-sdk.mjs"
+    ).read_text(encoding="utf-8")
+    work_src = (
+        Path(__file__).resolve().parents[1] / "src/capstone_agent/resources/native-work.mjs"
+    ).read_text(encoding="utf-8")
+
+    assert "const gatewayActive=Boolean(config.dataGateway)&&(" in sdk_src
+    assert "published:gatewayActive" in sdk_src
+    assert "./tmp/ (excluded from published products)" in work_src
+    assert "instead of querying unrelated external catalogs" in work_src
+
+
+def test_repair_route_matches_lean_and_prevents_local_bash_recompute():
+    import subprocess
+    from capstone_agent.reader_policy import ALLOW_WORK_DELIVER, REPAIR_ROUTES
+    from capability_agent.runtime.work_graph import InvalidPlan
+    from capstone_agent.native_work import _enforce_commit_gate
+
+    # Lean policy table invariants:
+    # - Local bash task with completed basis (has_basis=True, indexed=False, pending=False, draft_advance=False)
+    #   must route to directTextOnly (never toolOnly, never workOrDirectText).
+    assert REPAIR_ROUTES[(True, False, False, False)] == "directTextOnly"
+    for has_basis in (False, True):
+        for indexed in (False, True):
+            for pending in (False, True):
+                for draft_adv in (False, True):
+                    route = REPAIR_ROUTES[(has_basis, indexed, pending, draft_adv)]
+                    if not has_basis or draft_adv:
+                        assert route == "toolOnly"
+                    elif ALLOW_WORK_DELIVER[(has_basis, indexed, pending, draft_adv)]:
+                        assert route == "workOrDirectText"
+                    else:
+                        assert route == "directTextOnly"
+
+    # Verify JS repairRoute matches Lean REPAIR_ROUTES on all 16 boolean combinations.
+    work_mjs = Path(__file__).resolve().parents[1] / "src/capstone_agent/resources/native-work.mjs"
+    js_check = (
+        f"import {{ repairRoute }} from {work_mjs.as_uri()!r};\n"
+        "const out = {};\n"
+        "for (const b of [false, true])\n"
+        "  for (const i of [false, true])\n"
+        "    for (const p of [false, true])\n"
+        "      for (const a of [false, true])\n"
+        "        out[`${b},${i},${p},${a}`] = repairRoute(b, i, p, a);\n"
+        "console.log(JSON.stringify(out));\n"
+    )
+    proc = subprocess.run(["node", "--input-type=module", "-e", js_check], capture_output=True, text=True, check=True)
+    js_routes = json.loads(proc.stdout)
+    for (b, i, p, a), expected in REPAIR_ROUTES.items():
+        key = f"{str(b).lower()},{str(i).lower()},{str(p).lower()},{str(a).lower()}"
+        assert js_routes[key] == expected
+
+    # Verify control-tag rejection explicitly warns against re-running completed computations.
+    with pytest.raises(InvalidPlan) as exc_info:
+        _enforce_commit_gate(
+            {"scope": {}, "nodes": {}},
+            "<capstone-work>{}</capstone-work>\n已完成计算。",
+            "formal-and-core/1",
+            check_metadata=False,
+        )
+    assert "Do NOT re-run completed computations" in str(exc_info.value)
+
+
+def test_open_tool_loader_and_bash_head_tail_preview(tmp_path):
+    import subprocess
+    from capstone_agent.reader_policy import ALLOW_OPEN_TOOL_LOADER
+
+    # Silent discovery local session (compact=True, published=False, catalogSearched=False)
+    # MUST keep agent_tool_load restricted to unloaded local tools (allowOpenToolLoader=False).
+    assert ALLOW_OPEN_TOOL_LOADER[(True, True, False, False)] is False
+    assert ALLOW_OPEN_TOOL_LOADER[(True, True, False, True)] is True
+    assert ALLOW_OPEN_TOOL_LOADER[(True, True, True, False)] is True
+
+    work_mjs = Path(__file__).resolve().parents[1] / "src/capstone_agent/resources/native-work.mjs"
+    ctx_mjs = Path(__file__).resolve().parents[1] / "src/capstone_agent/resources/tool-result-context.mjs"
+    js_check = (
+        f"import {{ allowOpenToolLoader }} from {work_mjs.as_uri()!r};\n"
+        f"import {{ boundToolResult }} from {ctx_mjs.as_uri()!r};\n"
+        "const table = {};\n"
+        "for (const c of [false, true])\n"
+        "  for (const h of [false, true])\n"
+        "    for (const p of [false, true])\n"
+        "      for (const s of [false, true])\n"
+        "        table[`${c},${h},${p},${s}`] = allowOpenToolLoader(c, h, p, s);\n"
+        "const big = 'HEAD_MARKER\\n' + 'x'.repeat(14000) + '\\nTAIL_SUMMARY_OK';\n"
+        f"const res = await boundToolResult({{ content: [{{ type: 'text', text: big }}], isError: false }}, "
+        f"{{ cwd: {str(tmp_path)!r}, toolName: 'bash', callId: 'c1', maxChars: 6000, reader: 'agent_observation_read' }});\n"
+        "const parsed = JSON.parse(res.content[0].text);\n"
+        "console.log(JSON.stringify({ table, preview: parsed.preview, truncated: parsed.preview_truncated }));\n"
+    )
+    proc = subprocess.run(["node", "--input-type=module", "-e", js_check], capture_output=True, text=True, check=True)
+    data = json.loads(proc.stdout)
+    for (c, h, p, s), expected in ALLOW_OPEN_TOOL_LOADER.items():
+        key = f"{str(c).lower()},{str(h).lower()},{str(p).lower()},{str(s).lower()}"
+        assert data["table"][key] == expected
+    assert data["truncated"] is True
+    assert "HEAD_MARKER" in data["preview"]
+    assert "TAIL_SUMMARY_OK" in data["preview"]
+
+
+def test_resource_read_and_bash_integer_coercion_fingerprint_alignment():
+    work_src = (
+        Path(__file__).resolve().parents[1] / "src/capstone_agent/resources/native-work.mjs"
+    ).read_text(encoding="utf-8")
+    assert "if(c.name==='agent_resource_read')selection=coerceInt(selection,['offset','length']);" in work_src
+    assert "if(c.name==='bash')selection=coerceInt(selection,['timeout']);" in work_src
+
+
+
