@@ -1,18 +1,18 @@
 # Next-Session Handoff
 
-> Updated: 2026-12-24 20:58 CST
+> Updated: 2026-12-24 21:36 CST
 
-PR #849（`3f95aec16`）已完成**国调总线预计算特征服务接入（阶段 1–3）与 Lean 4 + TLA+ 形式化门禁**并合入 `dev`，同时完成 `local-dev` 重建以及内网三区 `dky3-dev`（`:5176`）与 `dky3-canary`（`:5175`）同源升级与全套验收（`dky3-stable` 维持 `e812f6d2f` 未动）。
+内网暂未连通，已完成全部离线可执行的核心工作：PR #851（`48d819b53`）落地 **Sample 02 多区域需求交付与源绑定 Lean 4 + TLA+ 形式化门禁** 及 `object_id_is_not_measurement_source` 适配器硬拦截（Kernel 零改动），并完成 Sample 02 3,791 事件离线回放审计与 11 组历史候选库形式化覆盖摸底矩阵。现有部署基线未变（`local-dev` `47e3c7ede`、`dky3-dev`/`dky3-canary` `3f95aec16`、`dky3-stable` `e812f6d2f`）。
 
 ## 一、当前状态
 
-- `dev` 与 `origin/dev` 已同步至最新代码基准 `3f95aec16`（PR #849；含 PR #840–#848）。
+- `dev` 与 `origin/dev` 已同步至最新代码基准 `48d819b53`（PR #851；含 PR #840–#850）。
 - `dky3-dev`（`:5176`）与 `dky3-canary`（`:5175`）已同源部署运行 `3f95aec16`（后端 `9cd5be336cfd`、执行器 `6ebcb2fdb924`、App `63dec54507f6` / `d4936f060190`），均通过 `canary_compatibility_guard`、两次重启、浏览器版本核对（`Verified dky3-dev · 3f95aec16` / `Verified dky3-canary · 3f95aec16`）及真实 Atlas 网关探针与历史回读（`attempt_81532a59fdb711b4` / `attempt_02320a079f232c20`）。`dky3-stable`（`:5173`）维持 `e812f6d2f` 未动。
 - `local-dev`（`:5174`）运行 `47e3c7ede`（与 `3f95aec16` 文件树一致，镜像 `4b1c02fc31b7`，8/8 健康，预置 SGAI 算例 `['SGAI-AH4']`）。
 - 实战样本库进展：
   1. **样本 01（S01，`runs/dky3-1223/README.md`）**：**已完成执行链形式化收口与 Round 9 双轨 8/8 轮次盲测验证**（见 `runs/dky3-1223/validation-r9/REPORT.md`）：8/8 轮次全部 `attempt_completed`（0 超时、0 崩溃）、8/8 通过 TLC（`rc=0`，含 513 事件长迹）；Track A 线路有功 119/122（97.5%）`<0.1 MW`，Track B 第 5 轮自主解析 GBK XML `.g` 图产出 104 站/123 对主交付卡 `grid_topology_final.json`（`role=primary`，0 份 CSV 污染）。
-  2. **样本 02（S02，`runs/dky3-offline/02/README.md`）**：离线验包通过（`02 events 3791 prompts 5, 5328 verified points, Offline evidence OK`），**下一阶段直接启动**。
-  3. **11 组历史候选库（`runs/dky3-offline-history/README.md`）**：离线验包通过（11 案例、84 次执行、89,475 事件、1,060 文件引用、457 去重对象、0 缺失），待在 S02 后按优先清单分批转入。
+  2. **样本 02（S02，`runs/dky3-offline/02/README.md`）**：离线验包通过（5,328 点），**已完成 Section 3 全部安全性质的 Lean 4 + TLA+ 形式化证明、`object_id_is_not_measurement_source` 适配器拦截落地及 3,791 事件离线回放审计（`runs/dky3-offline/02/FORMAL-AUDIT.md`）**；待内网连通后执行双场模型盲测。
+  3. **11 组历史候选库（`runs/dky3-offline-history/README.md`）**：离线验包通过（11 案例、84 次执行、89,475 事件、1,060 文件引用、457 去重对象、0 缺失），**已完成全量摸底与形式化覆盖矩阵（`runs/dky3-offline-history/TRIAGE-MATRIX.md`）**，识别出 6 项离线可补强回归（`c84109` / `d22671` / `dbebe5` / `245ae0` / `d55705` / `e7b549`）。
 
 ## 二、部署基准
 
@@ -25,6 +25,10 @@ PR #849（`3f95aec16`）已完成**国调总线预计算特征服务接入（阶
 
 ## 三、本次完成
 
+- **PR #851（`48d819b53`）**：Sample 02 多区域需求交付与源绑定形式化闭环（纯离线，Kernel 零改动）：
+  - **Lean 4 + TLA+ 形式化门禁**：新增 `RequirementDelivery.lean`（12 定理 / 11 变异拒绝 / 126 判定）与 `RequirementDelivery.tla`（RD1–RD6，30 状态，6/6 故障反例回放接入 `check.py`），严格覆盖 A/B/C 最小脱敏反例、重复发布不得抵消缺件、输入 CSV 不计交付、未知可见性不得标记交付、下载摘要与业务因果分离，以及 4 项单变量变异拒绝。
+  - **数据网关硬拦截**：在 `data_gateway_mcp.py`（`declared_object_ids` + `measurement_source_error`）、`data_gateway_relay.py`（单调用与批量预检）及 `general-data-gateway.mjs` 落地 `object_id_is_not_measurement_source`，根治 Sample 02 事件 1739–2765 将对象编号误作量测数据源的问题。
+  - **全套离线验证与摸底**：`tools/harness_verification/check.py` 全 7 个 TLA+ 模型 + `WorkTrace` 全部零错通过，pytest 160/160、Node 21/21 全绿；产出 `runs/dky3-offline/02/FORMAL-AUDIT.md`（核对事件 3458/3542、3459/3543、3688/3779 三组重复发布摘要）与 `runs/dky3-offline-history/TRIAGE-MATRIX.md`（11 案例形式化覆盖与待补强清单）。
 - **PR #849（`3f95aec16`）**：国调总线预计算特征服务形式化接入（阶段 1–3，Kernel 零改动）：
   - **形式化验证**：新增 `NationalFeaturesPolicy.lean`（12 定理 / 12 变异拒绝 / 218 决策）与 `NationalFeatures.tla`（NF1–NF6，182 状态，6/6 故障反例回放接入 `check.py`）。
   - **阶段 1–2 数据网关机械门禁**：在 `national-features-adapter.mjs` / `general-data-gateway.mjs` / `tool-result-context.mjs` 落地日特征覆盖/极值/毫秒→北京时间转换/`source_reported_only` 标注/交流线路双端独立/母线禁电量、`feature_window_empty` 空窗禁分钟回退、远端/限流/超时同批次熔断（`WeakMap(gateway)` 会话隔离）及 `query_national_month_features` 按目录动态显隐与未核实提示。
@@ -50,9 +54,8 @@ PR #849（`3f95aec16`）已完成**国调总线预计算特征服务接入（阶
 
 ## 四、下一阶段
 
-1. **在 `dky3-dev` / `dky3-canary` 或 `local-dev` 上实测国调预计算特征值安徽 2026-12-18 59559.062 MW / 12:38 场景**，并核验旧网关无按月工具兼容表现。
-2. **推进样本 02（`runs/dky3-offline/02/README.md`）形式化验证与双场盲测**。
-3. **分批转化 11 组历史候选库（`runs/dky3-offline-history/README.md`）**。
+1. **离线可继续**：针对 `runs/dky3-offline-history/TRIAGE-MATRIX.md` 中识别的 6 项离线回归缺口（`245ae0` 409 失效引用不凭同摘要推断有效、`d22671` 正文失败保留图表回执、`d55705` 保存后清理异常隔离、`e7b549` 换厂防跨站沿用、`dbebe5` 改指标局部失效、`c84109` 连续 `continue` 进度保留）逐批补齐离线形式化测试与防回退门禁。
+2. **待内网连通后**：在 `dky3-dev` / `dky3-canary` 实测国调预计算特征值安徽 2026-12-18 59559.062 MW / 12:38 场景，并执行 Sample 02 双场真实模型盲测。
 
 ## 五、必须延续的架构原则
 
