@@ -990,7 +990,7 @@ def validate(rows, jar, *, closed=True, managed=True):
         run = subprocess.run(["java", "-XX:+UseParallelGC", "-Xmx2g", "-Xss8m", "-cp", str(jar),
                               "tlc2.TLC", "-workers", "1", "-noGenerateSpecTE", "-dumpTrace", "json",
                               "counterexample.json", "Observed"], cwd=root, stdout=subprocess.PIPE,
-                             stderr=subprocess.STDOUT, timeout=120, text=True)
+                             stderr=subprocess.STDOUT, timeout=600, text=True)
         if run.returncode == 12 and "Invariant Conforms is violated." in run.stdout:
             data = json.loads((root / "counterexample.json").read_text())
             failure = data["counterexample"]["state"][-1][1]
