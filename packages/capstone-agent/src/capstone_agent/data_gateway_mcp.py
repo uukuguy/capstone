@@ -203,10 +203,63 @@ def declared_object_tables(content):
     return {name.strip().casefold() for name in names if 0 < len(name.strip()) <= 256}
 
 
-def measurement_source_error(arguments, tables):
+def declared_object_ids(content):
+    """Collect declared object identifiers from structural receipts, excluding known measurement sources."""
+    data = content.get('data')
+    provenance = content.get('provenance')
+    facts = provenance.get('directory_facts') if isinstance(provenance, dict) else None
+    object_ids = set()
+    declared_sources = set()
+
+    def _add(target, value):
+        if isinstance(value, str):
+            text = value.strip()
+            if 0 < len(text) <= 256:
+                target.add(text.casefold())
+
+    if isinstance(data, dict):
+        _add(declared_sources, data.get('data_source_id'))
+        batch = data.get('business_resolutions')
+        for entry in [data.get('business_resolution'), *(batch[:64] if isinstance(batch, list) else [])]:
+            if not isinstance(entry, dict):
+                continue
+            _add(declared_sources, entry.get('data_source_id'))
+            obj = entry.get('object')
+            if isinstance(obj, dict):
+                for key in ('object_id', 'id', 'object_ref'):
+                    _add(object_ids, obj.get(key))
+    if isinstance(facts, dict) and facts.get('schema') == 'gateway-directory-facts/1':
+        objects = facts.get('objects')
+        if isinstance(objects, list):
+            for row in objects[:200]:
+                if isinstance(row, dict):
+                    for key in ('object_id', 'id', 'object_ref'):
+                        _add(object_ids, row.get(key))
+                    _add(declared_sources, row.get('data_source_id'))
+        sources = facts.get('data_sources')
+        if isinstance(sources, list):
+            for row in sources[:200]:
+                if isinstance(row, dict):
+                    _add(declared_sources, row.get('data_source_id'))
+                    _add(declared_sources, row.get('id'))
+    return object_ids - declared_sources
+
+
+def measurement_source_error(arguments, tables, object_ids=()):
     value = arguments.get('data_source_id')
-    if ('metric_id' in arguments and isinstance(value, str) and value.strip().casefold() in tables):
+    if not isinstance(value, str) or not ({'metric_id', 'measurement_id'} & set(arguments)):
+        return None
+    normalized = value.strip().casefold()
+    if not normalized:
+        return None
+    if normalized in tables:
         return {'path': '/data_source_id', 'rule': 'object_table_is_not_measurement_source', 'actual_type': 'string'}
+    self_object_match = any(
+        isinstance(arguments.get(key), str) and arguments[key].strip().casefold() == normalized
+        for key in ('object_id', 'object_ref', 'device_id')
+    )
+    if self_object_match or normalized in object_ids:
+        return {'path': '/data_source_id', 'rule': 'object_id_is_not_measurement_source', 'actual_type': 'string'}
     return None
 
 

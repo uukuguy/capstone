@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 
 from .application_capacity import limits, require_capacity, CapacityExceeded
 from .data_gateway_mcp import GatewayError, TASK_STOP_ERRORS, encode, fingerprint
-from .data_gateway_mcp import declared_object_tables, measurement_source_error
+from .data_gateway_mcp import declared_object_ids, declared_object_tables, measurement_source_error
 from capability_agent.runtime.execution_queue import ExecutionQueue
 
 
@@ -840,7 +840,9 @@ class DataGatewayAccess:
                 try:
                     exact = record.get('exact_tools', {}).get(name, catalog['tools'][name])
                     validate(exact['inputSchema'], item['arguments'])
-                    problem = measurement_source_error(item['arguments'], record.get('object_tables', ()))
+                    problem = measurement_source_error(
+                        item['arguments'], record.get('object_tables', ()), record.get('object_ids', ())
+                    )
                     if problem:
                         errors.append({'index': index, 'code': 'gateway_arguments_invalid',
                                        'validation_errors': [problem]})
@@ -941,7 +943,9 @@ class DataGatewayAccess:
                 raise GatewayError('gateway_call_already_started')
             if record.get('failure'):
                 raise GatewayError(record['failure'])
-            problem = measurement_source_error(document['arguments'], record.get('object_tables', ()))
+            problem = measurement_source_error(
+                document['arguments'], record.get('object_tables', ()), record.get('object_ids', ())
+            )
             if problem:
                 raise GatewayError('gateway_arguments_invalid', validation_errors=[problem])
             operation_key = fingerprint({'name': name, 'arguments': document['arguments']})
@@ -1159,6 +1163,9 @@ class DataGatewayAccess:
                 tables = record.setdefault('object_tables', set())
                 if len(tables) < 4096:
                     tables.update(declared_object_tables(content))
+                object_ids = record.setdefault('object_ids', set())
+                if len(object_ids) < 4096:
+                    object_ids.update(declared_object_ids(content))
                 # Only explicit operation references at the result's data root
                 # grant access. Business rows and nested objects never do.
                 from .data_gateway_views import view_references

@@ -64,6 +64,15 @@ NATIONAL_FEATURES_FAULTS = {
     "nf6_fuzzy_or_unready_case_load": "NF6_CaseLinkageStrictMatch",
 }
 
+REQUIREMENT_DELIVERY_FAULTS = {
+    "rd1_object_id_as_source": "RD1_SourceBindingValid",
+    "rd2_empty_as_zero": "RD2_EmptyNeverZero",
+    "rd3_stale_revision_receipt": "RD3_CurrentRevisionOnly",
+    "rd4_duplicate_offsets_missing": "RD4_NoDuplicateOffset",
+    "rd5_unknown_visibility_deliver": "RD5_VisibleReloadRequired",
+    "rd6_stale_same_name_download": "RD6_DownloadDigestMatches",
+}
+
 
 def check(jar, directory, fault, expected, *, model="Harness"):
     config = (HERE / f"{model}.cfg").read_text().replace('"none"', json.dumps(fault))
@@ -113,6 +122,8 @@ def main():
     compare_product_delivery(suite(jar, "ProductDelivery", PRODUCT_DELIVERY_FAULTS))
     from national_features_replay import compare_national_features
     compare_national_features(suite(jar, "NationalFeatures", NATIONAL_FEATURES_FAULTS))
+    from requirement_delivery_replay import compare_requirement_delivery
+    compare_requirement_delivery(suite(jar, "RequirementDelivery", REQUIREMENT_DELIVERY_FAULTS))
     from trace_replay import compare_observations
     compare_observations(jar)
 

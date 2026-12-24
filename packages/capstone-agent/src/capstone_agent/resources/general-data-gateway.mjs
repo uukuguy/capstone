@@ -350,6 +350,8 @@ export function createDataGatewayTools(config,{fetchImpl=globalThis.fetch,cwd=co
       ? ' 网关回执确认的执行状态：'+gatewayStatus+'。业务响应体不可用。' : '';
     if(details.some(item=>item.rule==='object_table_is_not_measurement_source'))
       return new Error('本次未执行。data_source_id 误用了对象表名。请分别核对当前对象、指标的源记录或已核实绑定，使用量测数据源编号。无法确认时只报告绑定缺失。');
+    if(details.some(item=>item.rule==='object_id_is_not_measurement_source'))
+      return new Error('本次未执行。data_source_id 误用了对象编号。请分别核对当前对象、指标的源记录或已核实绑定，使用量测数据源编号。无法确认时只报告绑定缺失。');
     const message=(code==='gateway_result_body_unavailable'?'原业务响应不可用，请查回原调用记录。 code='+code:
       code==='gateway_operation_retry_blocked'?'当前操作禁止自动重放；请先核对原失败诊断、连接和源端执行状态。 code='+code:code)+observedStatus+'; do not retry this call'+(details.length?'; not executed; correct arguments using the exact contract: '+JSON.stringify(details):'')+(stop?
       ' or probe other gateway tools in this task. Report this failure only; gateway-wide availability is unverified.':'');
