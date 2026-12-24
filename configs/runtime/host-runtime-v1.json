@@ -43,8 +43,8 @@
     }
   },
   "startup": {
-    "required_families": ["native", "pandapower", "pypsa"],
-    "optional_families": [],
+    "required_families": ["native"],
+    "optional_families": ["pandapower", "pypsa"],
     "timeout_seconds": 180,
     "probe_timeout_seconds": 2,
     "retry_seconds": 1
