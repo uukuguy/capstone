@@ -987,7 +987,7 @@ def validate(rows, jar, *, closed=True, managed=True):
         (root / "Observed.cfg").write_text(
             "CONSTANTS Rows <- Sample\nClosed = " + tla(closed) + "\nManaged = " + tla(managed)
             + "\nINIT Init\nNEXT Next\nINVARIANT Conforms\n")
-        run = subprocess.run(["java", "-XX:+UseParallelGC", "-Xmx512m", "-Xss8m", "-cp", str(jar),
+        run = subprocess.run(["java", "-XX:+UseParallelGC", "-Xmx2g", "-Xss8m", "-cp", str(jar),
                               "tlc2.TLC", "-workers", "1", "-noGenerateSpecTE", "-dumpTrace", "json",
                               "counterexample.json", "Observed"], cwd=root, stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT, timeout=120, text=True)

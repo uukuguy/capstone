@@ -212,6 +212,9 @@ def test_compact_work_exposes_multi_slot_manifest_and_readonly_file_access():
     assert "allowWorkDeliver" in work_src
     assert "unopened_notice" in work_src
     assert "config.workMenu.allowedWorkKeys=Object.keys" in sdk_src
+    assert "tabularOpened" in work_src and "tabularOpened" in sdk_src
+    trace_src = (Path(__file__).resolve().parents[3] / "tools/harness_verification/trace_check.py").read_text(encoding="utf-8")
+    assert '"-Xmx2g"' in trace_src
 
 
 def test_allow_work_deliver_matches_lean_policy():

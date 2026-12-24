@@ -193,7 +193,7 @@ export function projectWorkTools(context,isRead,available={},reconsider=false,lo
   if(!active.some(t=>t.name===workToolName))return context;
   const saved=(state?.results??[]).filter(item=>item.available===true&&item.show===showName).map(item=>item.result_ref);
   if(!saved.length)active=active.filter(t=>t.name!==showName);
-  if(!state?.opened?.size&&!state?.results?.length&&!state?.previousScope)active=active.filter(t=>t.name!==seriesName);
+  if((!state?.opened?.size||state?.tabularOpened===false)&&!state?.results?.length&&!state?.previousScope)active=active.filter(t=>t.name!==seriesName);
   // The loader only has a role after publication of inactive contracts.
   // Published catalog searches retain the external loader and its exact schema.
   const localLoader=state?.compact&&Array.isArray(state.loadable)&&!active.some(t=>t.name==='agent_tool_search');

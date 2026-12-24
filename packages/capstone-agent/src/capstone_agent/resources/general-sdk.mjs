@@ -2322,6 +2322,14 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
         config.workReconsider=reconsider;
         config.workExecutions=executions;
         const files=packet.eligible_refs.map(k=>packet.index[k]?.outline?.material).filter(item=>item?.variable);
+        const refById=new Map((config.resourceReferences??[]).map(r=>[r.resource_id,r]));
+        const isTabularRef=file=>{
+          if(file.clock)return true;
+          const ref=refById.get(file.id);
+          if(!ref)return false;
+          const name=String(ref.file_name??''),mime=String(ref.media_type??'').toLowerCase();
+          return /\.(?:csv|tsv|txt|dat|log)$/i.test(name)||['text/csv','text/tab-separated-values','text/plain'].includes(mime);
+        };
         config.workMenu={compact:compactWork,history:config.context?.messages?.length,
           planned:packet.decision_need.planned===true,
           openQuestions:packet.open?.some(key=>Object.hasOwn(packet.decision_need.questions??{},key))===true,
@@ -2337,6 +2345,7 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
           measurements:packet.eligible_refs.some(k=>packet.index[k]?.outline?.calculation),
           fields:[...new Set(packet.eligible_refs.flatMap(k=>packet.inputs?.measurement_fields?.[k]??[]))],
           timestamped:files.length>0&&files.every(file=>file.clock),
+          tabularOpened:files.some(isTabularRef),
           opened:new Set(files.map(file=>file.id)),
           variables:[...new Set(files.map(file=>file.variable))],
           catalogFailure:packet.decision_need.failed?.some(k=>packet.index[k]?.tool==='agent_tool_search'),
