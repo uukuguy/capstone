@@ -234,3 +234,59 @@ def test_allow_work_deliver_matches_lean_policy():
             assert ALLOW_WORK_CHANGES[(True, False, grants, indexed)] is False
             assert ALLOW_WORK_CHANGES[(False, False, grants, indexed)] is True
             assert ALLOW_WORK_CHANGES[(True, True, grants, indexed)] is (grants or indexed)
+
+
+def test_simulated_tool_transcript_rejected_by_commit_gate():
+    from capability_agent.runtime.work_graph import InvalidPlan
+    from capstone_agent.native_work import _enforce_commit_gate, _presentation_admitted
+
+    # Sanitized S01 Track B Turn 5 counterexample: plain-text simulated TOOL(...) transcript.
+    fake_tool = (
+        "I will continue parsing the XML file.\n\n"
+        'TOOL (agent_tool_load, parameters: {"names":["agent_resource_open"]}) -> '
+        '{"work_node":"t107_0","status":"ok","observation_ref":"call_1"}'
+    )
+    assert _presentation_admitted(fake_tool, "formal-and-core/1") is False
+    with pytest.raises(InvalidPlan, match="simulated tool-call transcript"):
+        _enforce_commit_gate({"scope": {}, "nodes": {}}, fake_tool, "formal-and-core/1")
+
+    # Clean reader-facing text still passes.
+    assert _presentation_admitted("已完成解析，共提取 104 个厂站与 126 对互联线路。", "formal-and-core/1") is True
+
+
+def test_materials_available_prioritizes_original_inputs_over_historical_products(tmp_path):
+    from capstone_agent.native_materials import NativeMaterials
+
+    # Simulate 25 historical extracted CSVs listed BEFORE 10 user-uploaded ZIPs + 1 G-file.
+    historical = [_rec(f"hist_{i:016d}", f"station_{i}.csv", f"{i:064x}") for i in range(25)]
+    uploaded = [_rec(f"upload_{i:014d}", f"batch_{i}.zip", f"{100+i:064x}") for i in range(10)]
+    g_file = _rec("upload_gfile_00001", "grid.g", "f" * 64)
+    cfg = {
+        "resourceReferences": [*historical, *uploaded, g_file],
+        "resourceOrigins": [{"resource_id": r["resource_id"]} for r in historical],
+        "resourceInputRoot": str(tmp_path / "inputs" / "pi-order"),
+        "applicationPolicy": {"allowed_tools": ["bash", "agent_resource_open"]},
+    }
+    mat = NativeMaterials(cfg, {"agent_resource_open"}, {"attached": [g_file["resource_id"]]})
+    directory = mat.available()
+    ids = [row["resource_id"] for row in directory["available"]]
+
+    # Attached G-file must be first, followed by ALL 10 original uploaded ZIPs, before historical products.
+    assert ids[0] == g_file["resource_id"]
+    for u in uploaded:
+        assert u["resource_id"] in ids[:11]
+    assert len(ids) == 32
+
+
+def test_silent_discovery_gateway_sets_published_false_until_active():
+    sdk_src = (
+        Path(__file__).resolve().parents[1] / "src/capstone_agent/resources/general-sdk.mjs"
+    ).read_text(encoding="utf-8")
+    work_src = (
+        Path(__file__).resolve().parents[1] / "src/capstone_agent/resources/native-work.mjs"
+    ).read_text(encoding="utf-8")
+
+    assert "const gatewayActive=Boolean(config.dataGateway)&&(" in sdk_src
+    assert "published:gatewayActive" in sdk_src
+    assert "./tmp/ (excluded from published products)" in work_src
+    assert "instead of querying unrelated external catalogs" in work_src

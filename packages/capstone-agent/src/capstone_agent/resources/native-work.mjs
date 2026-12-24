@@ -622,6 +622,7 @@ function decisionBrief(view,hasSessionWork=false){
         'Assess whether those verified results already satisfy the current request (considering historical vs live data, prior completeness/limits, and whether the user asked to refresh or change scope). '+
         'Choose the right action: answer directly in <capstone-answer>...</capstone-answer> when reusing already-valid session results (explicitly stating the reuse and offering to re-fetch if needed), '+
         'reuse verified identifiers/handles to run only incremental tools for follow-ups or new calculations, or re-query the source when freshness/gaps require it. '+
+        'When the current request refers to uploaded files or earlier results in this session, work from those files/results directly instead of querying unrelated external catalogs. '+
         'Do not cite prior-attempt node ids in <capstone-work> findings or agent_work basis.';
     }
     const previous=view.historical_work;
@@ -942,7 +943,7 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
       ...(referenced.length?{referenced}:{}),
       read_only:true,
       ...(materials.length||referenced.length?{
-        variables:'The full files are read-only and bound by environment variables (os.environ[variable] in Python through bash). Never extract or write files inside the input directory; write temporary and output files in the current working directory (.). A preview alone does not establish a calculation.'
+        variables:'The full files are read-only and bound by environment variables (os.environ[variable] in Python through bash). Never extract or write files inside the input directory; extract archives and write temporary scratch files under ./tmp/ (excluded from published products), and write only requested final deliverables in the working directory (.) registered in .capstone-products.json. A preview alone does not establish a calculation.'
       }:{}),
       ...(unopened.length?{
         unopened_notice:`${unopened.length} file(s) in inputs.available are not opened yet and do not exist in the working directory (.); call agent_resource_open(resource_id=...) (parallel calls allowed in one turn) for each file you need in bash.`

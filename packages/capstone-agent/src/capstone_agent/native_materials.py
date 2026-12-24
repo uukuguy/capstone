@@ -117,10 +117,13 @@ class NativeMaterials:
         if not self.records:
             return None
         rows = []
-        # Preserve variable identities. Prioritize this submission only in
-        # the bounded directory, without selecting any operation or source.
-        ordered = dict.fromkeys([*(self.attached or ()), *self.records])
-        for key in list(ordered)[:16]:
+        # Preserve variable identities. Prioritize this submission first, then
+        # original user-uploaded inputs ahead of previous_product artifacts,
+        # without selecting any operation or source.
+        original_inputs = [k for k in self.records if k not in self.historical]
+        prior_products = [k for k in self.records if k in self.historical]
+        ordered = dict.fromkeys([*(self.attached or ()), *original_inputs, *prior_products])
+        for key in list(ordered)[:32]:
             row = self.records[key]
             summary = {k: row[k] for k in ("resource_id", "file_name", "media_type", "version", "size_bytes") if k in row}
             if self.attached is not None:
