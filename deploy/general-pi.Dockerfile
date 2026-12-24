@@ -125,6 +125,7 @@ COPY packages/capstone-agent/src/capstone_agent/__init__.py \
      packages/capstone-agent/src/capstone_agent/grid_case_execution.py \
      packages/capstone-agent/src/capstone_agent/grid_case_policy_generated.py \
      packages/capstone-agent/src/capstone_agent/national_features_policy_generated.py \
+     packages/capstone-agent/src/capstone_agent/requirement_delivery_policy.py \
      packages/capstone-agent/src/capstone_agent/incremental_artifacts.py \
      packages/capstone-agent/src/capstone_agent/native_llm_pool.py \
      packages/capstone-agent/src/capstone_agent/native_model_request_pool.py \

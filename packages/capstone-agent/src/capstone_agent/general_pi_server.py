@@ -4757,7 +4757,7 @@ def main():
                                  '__init__.py', 'action_proposals.py', 'alignment_memory.py', 'conversation_context.py',
                                  'data_profiling.py', 'debug_commands.py', 'debug_sources.py', 'domain_tool_client.py',
                                  'domain_tool_grant.py', 'gateway_debug_source.py', 'gateway_discovery_map.py',
-                                 'gateway_investigation.py', 'gateway_model_artifact.py', 'gateway_retrieval_plan.py', 'goal_mode.py', 'grid_case_catalog.py', 'grid_case_execution.py', 'grid_case_policy_generated.py', 'national_features_policy_generated.py',
+                                 'gateway_investigation.py', 'gateway_model_artifact.py', 'gateway_retrieval_plan.py', 'goal_mode.py', 'grid_case_catalog.py', 'grid_case_execution.py', 'grid_case_policy_generated.py', 'national_features_policy_generated.py', 'requirement_delivery_policy.py',
                                  'managed_resource_http.py', 'model_context_diagnostics.py', 'model_context_policy.py',
                                  'native_document_types.py', 'native_execution_authority.py', 'native_execution_renewal.py',
                                  'query_delivery.py', 'session_goal_plan.py', 'skill_activity.py', 'task_planning_policy.py',
