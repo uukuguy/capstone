@@ -2505,6 +2505,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 编号 | 工作包 | 来源 | 目标 | 状态 | 交付范围 |
 | --- | --- | --- | --- | --- | --- |
+| 843 | 电网振荡传播推演设计 | docs/grid-oscillation-report | dev | MERGED | `3988f5013` [设计与离线验收条件](../superpowers/specs/2026-12-24-grid-oscillation-report.md)已登记，文档 CI 通过。产品待排期，部署不变。 |
 | 838 | 状态机默认准入、提交前展示门禁与智能确定性摘要 | fix/formal-entry-and-delivery-gate | dev | MERGED | `2c1678b69` 在 `Reader.lean` 新增 `resolveEntryMode`（12 项/5 定理）与 `commitGate`（32 项/3 定理），`thread_input.py` 默认省略 `work_mode` 进入 `aligned` 状态机主链，`native_work.py`/`native-work.mjs` 在提交前强制校验同源展示门禁（零 `capability_agent.application` 依赖）并保留 G-1 脱敏反例回归，新增 `extract_core_summary` 零二次 LLM 智能确定性核心摘要与前端智能折叠阈值；Lean 7/7（56 定理/59 变异）、pytest 714/714、Node 97/97、Vitest 227/227 及 `local-dev` G-1/G-2/`SGAI-L02`–`L06` 实机通过；Kernel 零改动。 |
 | 837 | dev 基准 fe7e1fbea 与按需网关控制台账 | docs/on-demand-gateway-control-1224 | dev | MERGED | `654458117` 同步 `VERSION-CONTROL.md`、`PROJECT-OVERVIEW.html`、`RESUME-NEXT-SESSION.md` 与 `JOURNAL.md`。 |
 | 836 | 缺省网关配置项、会话延迟绑定、按需先验与统一色标 | feat/on-demand-gateway-binding | dev | MERGED | `fe7e1fbea` 将缺省网关改为可清空/可删除配置项（修复已删种子重启复活与空名称表单校验）、实现会话延迟绑定（G1）与任务级按需静默发现/`prior_loaded` 门控（G2）、落地选项 A 左栏全部会话默认视图与绿/橙/紫 7px 统一网关色标；后端 pytest 56+253+485、Node 71/71、前端 Vitest 102/102、Lean 7/7 及 `local-dev` 实机通过；Kernel 零改动。 |
