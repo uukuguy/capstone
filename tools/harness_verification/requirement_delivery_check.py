@@ -24,6 +24,11 @@ THEOREMS = {
     "duplicatePublishNeverOffsetsMissingRegion",
     "readableInputsNeverOffsetMissingDelivery",
     "downloadNeverImpliesCausality",
+    "permanentExpiryNeverRepolled",
+    "checkLimitStopsPolling",
+    "cancelledRefNeverRevivedBySameDigest",
+    "differentObjectNeverReusesData",
+    "affectedScopeInvalidatedAndUnaffectedPreserved",
 }
 
 
@@ -34,6 +39,10 @@ def parse_rows(lines: list[str]) -> dict[str, dict[str, object]]:
         "item": {},
         "coverage": {},
         "causality": {},
+        "recovery_poll": {},
+        "resource_ref": {},
+        "station_reuse": {},
+        "scope_change": {},
     }
     for line in lines:
         key, sep, raw_val = line.partition("=")
@@ -65,6 +74,14 @@ def render_python(tables: dict[str, dict[str, object]]) -> str:
         f"THREE_REGION_COVERAGE_POLICY: dict[str, str] = {fmt(tables['coverage'])}",
         "",
         f"CAUSALITY_CLAIM_POLICY: dict[str, bool] = {fmt(tables['causality'])}",
+        "",
+        f"RECOVERY_POLL_POLICY: dict[str, bool] = {fmt(tables['recovery_poll'])}",
+        "",
+        f"RESOURCE_REF_POLICY: dict[str, str] = {fmt(tables['resource_ref'])}",
+        "",
+        f"STATION_REUSE_POLICY: dict[str, str] = {fmt(tables['station_reuse'])}",
+        "",
+        f"SCOPE_CHANGE_POLICY: dict[str, str] = {fmt(tables['scope_change'])}",
         "",
         "",
         "def _b(flag: bool) -> str:",
@@ -104,6 +121,22 @@ def render_python(tables: dict[str, dict[str, object]]) -> str:
         "",
         "def claim_business_causality(file_delivered: bool, dispatch_evidence_verified: bool) -> bool:",
         '    return bool(CAUSALITY_CLAIM_POLICY.get(f"{_b(file_delivered)}|{_b(dispatch_evidence_verified)}", False))',
+        "",
+        "",
+        "def admit_recovery_poll(status: str, check_limit_reached: bool) -> bool:",
+        '    return bool(RECOVERY_POLL_POLICY.get(f"{status}|{_b(check_limit_reached)}", False))',
+        "",
+        "",
+        "def admit_resource_ref(ref_state: str, sibling_same_digest: bool) -> str:",
+        '    return RESOURCE_REF_POLICY.get(f"{ref_state}|{_b(sibling_same_digest)}", "reject")',
+        "",
+        "",
+        "def admit_station_reuse(same_object: bool, same_window: bool, same_metric: bool) -> str:",
+        '    return STATION_REUSE_POLICY.get(f"{_b(same_object)}|{_b(same_window)}|{_b(same_metric)}", "reject")',
+        "",
+        "",
+        "def evaluate_scope_change(affected_by_change: bool, prior_verified: bool) -> str:",
+        '    return SCOPE_CHANGE_POLICY.get(f"{_b(affected_by_change)}|{_b(prior_verified)}", "invalidated_must_recompute")',
         "",
         "",
         "def evaluate_requirement_set(",
@@ -193,14 +226,20 @@ def main() -> None:
         ("duplicatePublishNeverOffsetsMissingRegion", "if a == .delivered && b == .delivered && c == .delivered then", "if a == .delivered && b == .delivered && (c == .delivered || _dupCount == .two_plus) then"),
         ("readableInputsNeverOffsetMissingDelivery", "if a == .delivered && b == .delivered && c == .delivered then", "if _inputsReadableOnly || (a == .delivered && b == .delivered && c == .delivered) then"),
         ("downloadNeverImpliesCausality", "fileDelivered && dispatchEvidenceVerified", "fileDelivered"),
+        ("permanentExpiryNeverRepolled", "| .retention_expired | .terminal_observed | .recovered | .ineligible => false", "| .retention_expired => !checkLimitReached\n  | .terminal_observed | .recovered | .ineligible => false"),
+        ("checkLimitStopsPolling", "| .transient_unavailable => !checkLimitReached", "| .transient_unavailable => true"),
+        ("cancelledRefNeverRevivedBySameDigest", "| .cancelled_409 | .expired => .reject", "| .cancelled_409 => if _siblingSameDigest then .allow else .reject\n  | .expired => .reject"),
+        ("differentObjectNeverReusesData", "if sameObject && sameWindow && sameMetric then .allow else .reject", "if sameWindow && sameMetric then .allow else .reject"),
+        ("affectedScopeInvalidatedAndUnaffectedPreserved", "if affectedByChange then .invalidated_must_recompute", "if false then .invalidated_must_recompute"),
     ], "RequirementDelivery")
+    mutation_count = 16
 
     py_text = render_python(tables)
     if args.write:
         PY_TABLE.write_text(py_text, encoding="utf-8")
     if not PY_TABLE.exists() or PY_TABLE.read_text(encoding="utf-8") != py_text:
         raise AssertionError("Python requirement_delivery_policy.py differs from Lean")
-    print(f"Verified {len(THEOREMS)} RequirementDelivery theorems, 11 fault mutations, and {total} decisions.")
+    print(f"Verified {len(THEOREMS)} RequirementDelivery theorems, {mutation_count} fault mutations, and {total} decisions.")
 
 
 if __name__ == "__main__":

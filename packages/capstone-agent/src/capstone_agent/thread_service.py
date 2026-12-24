@@ -6214,9 +6214,16 @@ class PostgresThreadService(NativeExecutionOwner):
     ) -> bool:
         return self.rollback_context_if_preparation_failed(claim, error_code=error_code)
 
+    MAX_NATIVE_DELIVERY_RECOVERY_CHECKS = 30
+
     def _native_delivery_recovery_rows(self, connection, attempt_id=None, limit=2):
         return connection.execute(
-            """SELECT a.*, b.payload AS binding, i.payload->'work' AS interrupted_work
+            """SELECT a.*, b.payload AS binding, i.payload->'work' AS interrupted_work,
+                      COALESCE((
+                          SELECT count(*) FROM capstone_thread_events d
+                          WHERE d.thread_id=a.thread_id AND d.attempt_id=a.attempt_id
+                            AND d.event_type='attempt_native_delivery_checked'
+                      ), 0) AS check_count
                FROM capstone_thread_attempts a
                JOIN capstone_thread_events i ON i.attempt_id=a.attempt_id AND i.thread_id=a.thread_id
                  AND i.visibility='public' AND (
@@ -6250,13 +6257,19 @@ class PostgresThreadService(NativeExecutionOwner):
                           OR (d.event_type='attempt_native_delivery_checked'
                               AND (d.payload->>'status'='ineligible'
                                    OR d.occurred_at >= clock_timestamp() - interval '60 seconds'))))
+                 AND (
+                   SELECT count(*) FROM capstone_thread_events d
+                   WHERE d.thread_id=a.thread_id AND d.attempt_id=a.attempt_id
+                     AND d.event_type='attempt_native_delivery_checked'
+                 ) < %s
                ORDER BY (
                    SELECT d.occurred_at FROM capstone_thread_events d
                    WHERE d.thread_id=a.thread_id AND d.attempt_id=a.attempt_id
                      AND d.event_type='attempt_native_delivery_checked'
                    ORDER BY d.event_seq DESC LIMIT 1
                ) NULLS FIRST, i.occurred_at, a.attempt_id LIMIT %s""",
-            (self.execution_lane, self.executor_node_id, self.executor_node_id, attempt_id, attempt_id, limit)).fetchall()
+            (self.execution_lane, self.executor_node_id, self.executor_node_id, attempt_id, attempt_id,
+             self.MAX_NATIVE_DELIVERY_RECOVERY_CHECKS, limit)).fetchall()
 
     def native_delivery_recovery_candidates(self) -> list[dict]:
         with self._connect() as connection:
@@ -6329,8 +6342,20 @@ class PostgresThreadService(NativeExecutionOwner):
                 append('attempt_native_terminal_observed', {'status': payload['status'], **work_payload})
                 append('attempt_native_delivery_checked', payload, 'diagnostic')
             else:
+                from .requirement_delivery_policy import admit_recovery_poll
+                prior_checks = int(original.get('check_count', 0) or 0)
+                if not admit_recovery_poll(
+                    'transient_unavailable' if status == 'unavailable' else status,
+                    prior_checks + 1 >= self.MAX_NATIVE_DELIVERY_RECOVERY_CHECKS,
+                ):
+                    effective_status = 'ineligible'
+                    extra = {'reason': 'check_limit_reached'} if status == 'unavailable' else {}
+                else:
+                    effective_status = status
+                    extra = {}
                 append('attempt_native_delivery_checked',
-                       {'status': status, 'retained_artifact_count': len(artifacts)}, 'diagnostic')
+                       {'status': effective_status, 'retained_artifact_count': len(artifacts), **extra},
+                       'diagnostic')
             settled = connection.execute(
                 'UPDATE capstone_threads SET last_event_seq=%s, works=%s WHERE thread_id=%s RETURNING *',
                 (event_seq, Jsonb(list(snapshot.works)), thread_id)).fetchone()
