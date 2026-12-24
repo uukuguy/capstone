@@ -41,8 +41,9 @@ def recover_exited_native_deliveries(service, executor) -> int:
                 outcome = 'ineligible'
                 if result.status in {'failed', 'cancelled'}:
                     code = (result.failure or {}).get('code')
-                    if code in {'native_execution_outcome_unknown', 'native_process_cleanup_unconfirmed',
-                                'native_result_retention_expired'}:
+                    if code == 'native_result_retention_expired':
+                        outcome = 'ineligible'
+                    elif code in {'native_execution_outcome_unknown', 'native_process_cleanup_unconfirmed'}:
                         outcome = 'unavailable'
                     else:
                         outcome = 'terminal_observed'

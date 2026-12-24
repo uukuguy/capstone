@@ -132,6 +132,38 @@ THREE_REGION_COVERAGE_POLICY: dict[str, str] = {'delivered|delivered|delivered|o
 
 CAUSALITY_CLAIM_POLICY: dict[str, bool] = {'false|false': False, 'false|true': False, 'true|false': False, 'true|true': True}
 
+RECOVERY_POLL_POLICY: dict[str, bool] = {'ineligible|false': False,
+ 'ineligible|true': False,
+ 'recovered|false': False,
+ 'recovered|true': False,
+ 'retention_expired|false': False,
+ 'retention_expired|true': False,
+ 'terminal_observed|false': False,
+ 'terminal_observed|true': False,
+ 'transient_unavailable|false': True,
+ 'transient_unavailable|true': False}
+
+RESOURCE_REF_POLICY: dict[str, str] = {'cancelled_409|false': 'reject',
+ 'cancelled_409|true': 'reject',
+ 'expired|false': 'reject',
+ 'expired|true': 'reject',
+ 'published_active|false': 'allow',
+ 'published_active|true': 'allow'}
+
+STATION_REUSE_POLICY: dict[str, str] = {'false|false|false': 'reject',
+ 'false|false|true': 'reject',
+ 'false|true|false': 'reject',
+ 'false|true|true': 'reject',
+ 'true|false|false': 'reject',
+ 'true|false|true': 'reject',
+ 'true|true|false': 'reject',
+ 'true|true|true': 'allow'}
+
+SCOPE_CHANGE_POLICY: dict[str, str] = {'false|false': 'not_yet_verified',
+ 'false|true': 'preserved_verified',
+ 'true|false': 'invalidated_must_recompute',
+ 'true|true': 'invalidated_must_recompute'}
+
 
 def _b(flag: bool) -> str:
     return "true" if bool(flag) else "false"
@@ -170,6 +202,22 @@ def settle_three_region_coverage(
 
 def claim_business_causality(file_delivered: bool, dispatch_evidence_verified: bool) -> bool:
     return bool(CAUSALITY_CLAIM_POLICY.get(f"{_b(file_delivered)}|{_b(dispatch_evidence_verified)}", False))
+
+
+def admit_recovery_poll(status: str, check_limit_reached: bool) -> bool:
+    return bool(RECOVERY_POLL_POLICY.get(f"{status}|{_b(check_limit_reached)}", False))
+
+
+def admit_resource_ref(ref_state: str, sibling_same_digest: bool) -> str:
+    return RESOURCE_REF_POLICY.get(f"{ref_state}|{_b(sibling_same_digest)}", "reject")
+
+
+def admit_station_reuse(same_object: bool, same_window: bool, same_metric: bool) -> str:
+    return STATION_REUSE_POLICY.get(f"{_b(same_object)}|{_b(same_window)}|{_b(same_metric)}", "reject")
+
+
+def evaluate_scope_change(affected_by_change: bool, prior_verified: bool) -> str:
+    return SCOPE_CHANGE_POLICY.get(f"{_b(affected_by_change)}|{_b(prior_verified)}", "invalidated_must_recompute")
 
 
 def evaluate_requirement_set(

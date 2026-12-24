@@ -35,6 +35,18 @@ inductive CoverageSettlement where
   | all_delivered | partial_limited
   deriving Repr, DecidableEq
 
+inductive RecoveryCheckStatus where
+  | transient_unavailable | retention_expired | terminal_observed | recovered | ineligible
+  deriving Repr, DecidableEq
+
+inductive ResourceRefState where
+  | published_active | cancelled_409 | expired
+  deriving Repr, DecidableEq
+
+inductive ScopeItemState where
+  | invalidated_must_recompute | preserved_verified | not_yet_verified
+  deriving Repr, DecidableEq
+
 def admitSourceBinding (kind : SourceBindingKind) : BindingDecision :=
   match kind with
   | .verified_measurement_source => .allow
@@ -66,6 +78,28 @@ def settleThreeRegionCoverage
 def claimBusinessCausality
     (fileDelivered dispatchEvidenceVerified : Bool) : Bool :=
   fileDelivered && dispatchEvidenceVerified
+
+def admitRecoveryPoll
+    (st : RecoveryCheckStatus) (checkLimitReached : Bool) : Bool :=
+  match st with
+  | .transient_unavailable => !checkLimitReached
+  | .retention_expired | .terminal_observed | .recovered | .ineligible => false
+
+def admitResourceRef
+    (st : ResourceRefState) (_siblingSameDigest : Bool) : BindingDecision :=
+  match st with
+  | .published_active => .allow
+  | .cancelled_409 | .expired => .reject
+
+def admitStationReuse
+    (sameObject sameWindow sameMetric : Bool) : BindingDecision :=
+  if sameObject && sameWindow && sameMetric then .allow else .reject
+
+def evaluateScopeChange
+    (affectedByChange priorVerified : Bool) : ScopeItemState :=
+  if affectedByChange then .invalidated_must_recompute
+  else if priorVerified then .preserved_verified
+  else .not_yet_verified
 
 -- Theorems
 
@@ -128,6 +162,27 @@ theorem downloadNeverImpliesCausality (fileDelivered : Bool) :
     claimBusinessCausality fileDelivered false = false := by
   cases fileDelivered <;> rfl
 
+theorem permanentExpiryNeverRepolled (limitReached : Bool) :
+    admitRecoveryPoll .retention_expired limitReached = false := by
+  cases limitReached <;> rfl
+
+theorem checkLimitStopsPolling (st : RecoveryCheckStatus) :
+    admitRecoveryPoll st true = false := by
+  cases st <;> rfl
+
+theorem cancelledRefNeverRevivedBySameDigest (sameDigest : Bool) :
+    admitResourceRef .cancelled_409 sameDigest = .reject := by
+  cases sameDigest <;> rfl
+
+theorem differentObjectNeverReusesData (sameWindow sameMetric : Bool) :
+    admitStationReuse false sameWindow sameMetric = .reject := by
+  cases sameWindow <;> cases sameMetric <;> rfl
+
+theorem affectedScopeInvalidatedAndUnaffectedPreserved (prior : Bool) :
+    evaluateScopeChange true prior = .invalidated_must_recompute ∧
+    evaluateScopeChange false true = .preserved_verified := by
+  cases prior <;> exact ⟨rfl, rfl⟩
+
 end RequirementDelivery
 
 #print axioms RequirementDelivery.objectIdNeverMeasurementSource
@@ -142,6 +197,11 @@ end RequirementDelivery
 #print axioms RequirementDelivery.duplicatePublishNeverOffsetsMissingRegion
 #print axioms RequirementDelivery.readableInputsNeverOffsetMissingDelivery
 #print axioms RequirementDelivery.downloadNeverImpliesCausality
+#print axioms RequirementDelivery.permanentExpiryNeverRepolled
+#print axioms RequirementDelivery.checkLimitStopsPolling
+#print axioms RequirementDelivery.cancelledRefNeverRevivedBySameDigest
+#print axioms RequirementDelivery.differentObjectNeverReusesData
+#print axioms RequirementDelivery.affectedScopeInvalidatedAndUnaffectedPreserved
 
 def srcName : RequirementDelivery.SourceBindingKind → String
   | .verified_measurement_source => "verified_measurement_source"
@@ -184,6 +244,23 @@ def covName : RequirementDelivery.CoverageSettlement → String
   | .all_delivered => "all_delivered"
   | .partial_limited => "partial_limited"
 
+def recName : RequirementDelivery.RecoveryCheckStatus → String
+  | .transient_unavailable => "transient_unavailable"
+  | .retention_expired => "retention_expired"
+  | .terminal_observed => "terminal_observed"
+  | .recovered => "recovered"
+  | .ineligible => "ineligible"
+
+def resName : RequirementDelivery.ResourceRefState → String
+  | .published_active => "published_active"
+  | .cancelled_409 => "cancelled_409"
+  | .expired => "expired"
+
+def scopeName : RequirementDelivery.ScopeItemState → String
+  | .invalidated_must_recompute => "invalidated_must_recompute"
+  | .preserved_verified => "preserved_verified"
+  | .not_yet_verified => "not_yet_verified"
+
 def main : IO Unit := do
   for k in [RequirementDelivery.SourceBindingKind.verified_measurement_source, .object_table, .object_id, .unverified_guess] do
     IO.println s!"source_binding|{srcName k}={bindDecName (RequirementDelivery.admitSourceBinding k)}"
@@ -204,3 +281,16 @@ def main : IO Unit := do
   for f in [false, true] do
     for ev in [false, true] do
       IO.println s!"causality|{f}|{ev}={RequirementDelivery.claimBusinessCausality f ev}"
+  for st in [RequirementDelivery.RecoveryCheckStatus.transient_unavailable, .retention_expired, .terminal_observed, .recovered, .ineligible] do
+    for lim in [false, true] do
+      IO.println s!"recovery_poll|{recName st}|{lim}={RequirementDelivery.admitRecoveryPoll st lim}"
+  for rs in [RequirementDelivery.ResourceRefState.published_active, .cancelled_409, .expired] do
+    for sd in [false, true] do
+      IO.println s!"resource_ref|{resName rs}|{sd}={bindDecName (RequirementDelivery.admitResourceRef rs sd)}"
+  for so in [false, true] do
+    for sw in [false, true] do
+      for sm in [false, true] do
+        IO.println s!"station_reuse|{so}|{sw}|{sm}={bindDecName (RequirementDelivery.admitStationReuse so sw sm)}"
+  for aff in [false, true] do
+    for pv in [false, true] do
+      IO.println s!"scope_change|{aff}|{pv}={scopeName (RequirementDelivery.evaluateScopeChange aff pv)}"
