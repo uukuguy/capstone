@@ -2354,6 +2354,7 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
           opened:new Set(files.map(file=>file.id)),
           variables:[...new Set(files.map(file=>file.variable))],
           catalogFailure:packet.decision_need.failed?.some(k=>packet.index[k]?.tool==='agent_tool_search'),
+          catalogSearched:packet.eligible_refs.some(k=>packet.index[k]?.tool==='agent_tool_search'),
           historyAvailable:Object.values(packet.objects).some(row=>row.previous_through),
           recheck:packet.prior_scope,pending:packet.decision_need.pending?.length,
           indexed:Object.keys(packet.index).length||Object.keys(packet.objects).length,

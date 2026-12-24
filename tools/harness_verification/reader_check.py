@@ -30,7 +30,8 @@ PROOFS = {"noObjectFallback", "failureHidden", "protocolSeparated", "fragmentHid
           "bindingRequiresExplicitSignal",
           "draftAdvanceBlocksDeliver", "noBasisBlocksDeliver", "repairGuidanceConsistent",
           "compactLocalOmitsChanges", "nonCompactKeepsChanges", "compactGatewayChangesExact",
-          "repairToolOnlyIff", "repairWorkDeliverMatchesSchema", "repairDirectTextIff"}
+          "repairToolOnlyIff", "repairWorkDeliverMatchesSchema", "repairDirectTextIff",
+          "silentLocalUsesLocalLoader", "catalogSearchOpensLoader", "publishedGatewayOpensLoader"}
 FAULTS = [
     ("commitImpliesAdmitted", "&& admitted && draftOk", "&& draftOk"),
     ("unadmittedAlwaysRejected", "&& admitted && draftOk", "&& draftOk"),
@@ -56,6 +57,9 @@ FAULTS = [
     ("repairToolOnlyIff", "if !hasBasis || draftAdvance then .toolOnly", "if !hasBasis then .toolOnly"),
     ("repairWorkDeliverMatchesSchema", "else if allowWorkDeliver hasBasis indexed pending draftAdvance then .workOrDirectText", "else if hasBasis then .workOrDirectText"),
     ("repairDirectTextIff", "else .directTextOnly", "else .toolOnly"),
+    ("silentLocalUsesLocalLoader", "(hasSearch && (published || catalogSearched))", "hasSearch"),
+    ("catalogSearchOpensLoader", "(published || catalogSearched)", "published"),
+    ("publishedGatewayOpensLoader", "(published || catalogSearched)", "catalogSearched"),
     ("viewExact", "readable && same && fields", "same && fields"),
     ("viewExact", "readable && same && fields", "readable && fields"),
     ("viewExact", "readable && same && fields", "readable && same"),
@@ -220,12 +224,18 @@ def routes(lean):
             raise AssertionError(f"Unexpected work changes decision {line}")
         work_changes[tuple(value == "true" for value in flags)] = line == prefix + "true"
     repair_routes = {}
-    for flags, line in zip(product(("false", "true"), repeat=4), values[244:], strict=True):
+    for flags, line in zip(product(("false", "true"), repeat=4), values[244:260], strict=True):
         tag = line.split(".")[-1]
         if tag not in {"toolOnly", "directTextOnly", "workOrDirectText"} or line != f"{' '.join(flags)} Reader.RepairRoute.{tag}":
             raise AssertionError(f"Unexpected repair route decision {line}")
         repair_routes[tuple(value == "true" for value in flags)] = tag
-    return table, materials, drafts, staging, literals, hints, deliverable, progress, assessments, views, commits, entries, mat_bindings, work_deliver, work_changes, repair_routes
+    open_loader = {}
+    for flags, line in zip(product(("false", "true"), repeat=4), values[260:], strict=True):
+        prefix = " ".join(flags) + " "
+        if line not in (prefix + "true", prefix + "false"):
+            raise AssertionError(f"Unexpected open tool loader decision {line}")
+        open_loader[tuple(value == "true" for value in flags)] = line == prefix + "true"
+    return table, materials, drafts, staging, literals, hints, deliverable, progress, assessments, views, commits, entries, mat_bindings, work_deliver, work_changes, repair_routes, open_loader
 
 
 def main():
@@ -234,7 +244,7 @@ def main():
     args = parser.parse_args()
     lean = lean_binary()
     source = checked_source(SPEC)
-    table, materials, drafts, staging, literals, hints, deliverable, progress, assessments, views, commits, entries, mat_bindings, work_deliver, work_changes, repair_routes = routes(lean)
+    table, materials, drafts, staging, literals, hints, deliverable, progress, assessments, views, commits, entries, mat_bindings, work_deliver, work_changes, repair_routes, open_loader = routes(lean)
     reject_mutations(lean, source, FAULTS, "Reader")
     data = json.dumps(table, indent=4) + "\n"
     py = '"""Generated from Reader.lean by reader_check.py --write."""\n\nROUTES = ' + data
@@ -266,6 +276,8 @@ def main():
     py += "".join(f"    {key!r}: {tag!r},\n" for key, tag in work_changes.items()) + "}\n"
     py += "\n# Has basis, indexed observations, pending reads, draft=='advance'.\nREPAIR_ROUTES = {\n"
     py += "".join(f"    {key!r}: {tag!r},\n" for key, tag in repair_routes.items()) + "}\n"
+    py += "\n# Compact mode, agent_tool_search active, gateway published, catalog searched.\nALLOW_OPEN_TOOL_LOADER = {\n"
+    py += "".join(f"    {key!r}: {tag!r},\n" for key, tag in open_loader.items()) + "}\n"
     for path, body in ((CLIENT, data), (PROGRESS, json.dumps(progress, indent=4) + "\n"), (SERVER, py)):
         if args.write:
             path.write_text(body)
@@ -276,7 +288,7 @@ def main():
           f"{len(literals)} literal, {len(hints)} recovery and {len(deliverable)} handoff decisions. "
           f"Server matches {len(assessments)} assessment, {len(views)} view, {len(commits)} commit-gate, "
           f"{len(entries)} entry-mode, {len(mat_bindings)} material-binding, {len(work_deliver)} work-deliver, "
-          f"{len(work_changes)} work-changes and {len(repair_routes)} repair-route decisions. App matches {len(progress)} progress decisions.")
+          f"{len(work_changes)} work-changes, {len(repair_routes)} repair-route and {len(open_loader)} open-loader decisions. App matches {len(progress)} progress decisions.")
 
 
 if __name__ == "__main__":

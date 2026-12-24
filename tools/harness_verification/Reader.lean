@@ -508,6 +508,23 @@ theorem repairDirectTextIff (b i p a : Bool) :
     repairRoute b i p a = .directTextOnly ↔ b = true ∧ i = false ∧ p = false ∧ a = false := by
   cases b <;> cases i <;> cases p <;> cases a <;> decide
 
+-- Under silent discovery in compact mode, keep agent_tool_load scoped to
+-- unloaded local tools until an external gateway tool is published or searched.
+def allowOpenToolLoader (compact hasSearch published catalogSearched : Bool) : Bool :=
+  !compact || (hasSearch && (published || catalogSearched))
+
+theorem silentLocalUsesLocalLoader (h : Bool) :
+    allowOpenToolLoader true h false false = false := by
+  cases h <;> rfl
+
+theorem catalogSearchOpensLoader (p : Bool) :
+    allowOpenToolLoader true true p true = true := by
+  cases p <;> rfl
+
+theorem publishedGatewayOpensLoader (s : Bool) :
+    allowOpenToolLoader true true true s = true := by
+  cases s <;> rfl
+
 end Reader
 
 #print axioms Reader.noObjectFallback
@@ -579,6 +596,9 @@ end Reader
 #print axioms Reader.repairToolOnlyIff
 #print axioms Reader.repairWorkDeliverMatchesSchema
 #print axioms Reader.repairDirectTextIff
+#print axioms Reader.silentLocalUsesLocalLoader
+#print axioms Reader.catalogSearchOpensLoader
+#print axioms Reader.publishedGatewayOpensLoader
 
 open Reader
 
@@ -664,3 +684,8 @@ def main : IO Unit := do
       for p in [false, true] do
         for a in [false, true] do
           IO.println s!"{b} {i} {p} {a} {repr (repairRoute b i p a)}"
+  for c in [false, true] do
+    for h in [false, true] do
+      for pub in [false, true] do
+        for s in [false, true] do
+          IO.println s!"{c} {h} {pub} {s} {allowOpenToolLoader c h pub s}"

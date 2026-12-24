@@ -306,3 +306,23 @@ REPAIR_ROUTES = {
     (True, True, True, False): 'workOrDirectText',
     (True, True, True, True): 'toolOnly',
 }
+
+# Compact mode, agent_tool_search active, gateway published, catalog searched.
+ALLOW_OPEN_TOOL_LOADER = {
+    (False, False, False, False): True,
+    (False, False, False, True): True,
+    (False, False, True, False): True,
+    (False, False, True, True): True,
+    (False, True, False, False): True,
+    (False, True, False, True): True,
+    (False, True, True, False): True,
+    (False, True, True, True): True,
+    (True, False, False, False): False,
+    (True, False, False, True): False,
+    (True, False, True, False): False,
+    (True, False, True, True): False,
+    (True, True, False, False): False,
+    (True, True, False, True): True,
+    (True, True, True, False): True,
+    (True, True, True, True): True,
+}

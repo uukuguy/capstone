@@ -342,3 +342,41 @@ def test_repair_route_matches_lean_and_prevents_local_bash_recompute():
         )
     assert "Do NOT re-run completed computations" in str(exc_info.value)
 
+
+def test_open_tool_loader_and_bash_head_tail_preview(tmp_path):
+    import subprocess
+    from capstone_agent.reader_policy import ALLOW_OPEN_TOOL_LOADER
+
+    # Silent discovery local session (compact=True, published=False, catalogSearched=False)
+    # MUST keep agent_tool_load restricted to unloaded local tools (allowOpenToolLoader=False).
+    assert ALLOW_OPEN_TOOL_LOADER[(True, True, False, False)] is False
+    assert ALLOW_OPEN_TOOL_LOADER[(True, True, False, True)] is True
+    assert ALLOW_OPEN_TOOL_LOADER[(True, True, True, False)] is True
+
+    work_mjs = Path(__file__).resolve().parents[1] / "src/capstone_agent/resources/native-work.mjs"
+    ctx_mjs = Path(__file__).resolve().parents[1] / "src/capstone_agent/resources/tool-result-context.mjs"
+    js_check = (
+        f"import {{ allowOpenToolLoader }} from {work_mjs.as_uri()!r};\n"
+        f"import {{ boundToolResult }} from {ctx_mjs.as_uri()!r};\n"
+        "const table = {};\n"
+        "for (const c of [false, true])\n"
+        "  for (const h of [false, true])\n"
+        "    for (const p of [false, true])\n"
+        "      for (const s of [false, true])\n"
+        "        table[`${c},${h},${p},${s}`] = allowOpenToolLoader(c, h, p, s);\n"
+        "const big = 'HEAD_MARKER\\n' + 'x'.repeat(14000) + '\\nTAIL_SUMMARY_OK';\n"
+        f"const res = await boundToolResult({{ content: [{{ type: 'text', text: big }}], isError: false }}, "
+        f"{{ cwd: {str(tmp_path)!r}, toolName: 'bash', callId: 'c1', maxChars: 6000, reader: 'agent_observation_read' }});\n"
+        "const parsed = JSON.parse(res.content[0].text);\n"
+        "console.log(JSON.stringify({ table, preview: parsed.preview, truncated: parsed.preview_truncated }));\n"
+    )
+    proc = subprocess.run(["node", "--input-type=module", "-e", js_check], capture_output=True, text=True, check=True)
+    data = json.loads(proc.stdout)
+    for (c, h, p, s), expected in ALLOW_OPEN_TOOL_LOADER.items():
+        key = f"{str(c).lower()},{str(h).lower()},{str(p).lower()},{str(s).lower()}"
+        assert data["table"][key] == expected
+    assert data["truncated"] is True
+    assert "HEAD_MARKER" in data["preview"]
+    assert "TAIL_SUMMARY_OK" in data["preview"]
+
+

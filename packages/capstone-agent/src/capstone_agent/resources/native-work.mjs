@@ -190,6 +190,9 @@ export function repairRoute(hasBasis,indexed,pending,draftAdvance){
   if(allowWorkDeliver(hasBasis,indexed,pending,draftAdvance))return 'workOrDirectText';
   return 'directTextOnly';
 }
+export function allowOpenToolLoader(compact,hasSearch,published,catalogSearched){
+  return !Boolean(compact)||(Boolean(hasSearch)&&(Boolean(published)||Boolean(catalogSearched)));
+}
 
 // Change only the model-facing menu. The dispatcher, authority and exact
 // contracts remain at their original boundaries. No tool is auto-selected.
@@ -200,8 +203,12 @@ export function projectWorkTools(context,isRead,available={},reconsider=false,lo
   if(!saved.length)active=active.filter(t=>t.name!==showName);
   if((!state?.opened?.size||state?.tabularOpened===false)&&!state?.results?.length&&!state?.previousScope)active=active.filter(t=>t.name!==seriesName);
   // The loader only has a role after publication of inactive contracts.
-  // Published catalog searches retain the external loader and its exact schema.
-  const localLoader=state?.compact&&Array.isArray(state.loadable)&&!active.some(t=>t.name==='agent_tool_search');
+  // Under silent discovery without any active gateway or catalog search,
+  // restrict agent_tool_load to unloaded local tools so active tools cannot loop.
+  const hasSearch=active.some(t=>t.name==='agent_tool_search');
+  const localLoader=state?.compact&&Array.isArray(state.loadable)&&!allowOpenToolLoader(
+    true,hasSearch,Boolean(state.published),Boolean(state.catalogSearched)
+  );
   const closed=new Set([...(state?.closedOpens??[]),...(state?.compact?state.opened??[]:[])]);
   const hidden=new Set();
   if(state?.materialCount&&closed.size===state.materialCount||state?.referenced===1&&state.materialCount===1)

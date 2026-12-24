@@ -235,8 +235,16 @@ export async function boundToolResult(result,{cwd=process.cwd(),toolName,callId,
     }
   }
   let content;
+  const stringHeadTail=chars=>{
+    if(typeof source!=='string'||source.length<=chars)return null;
+    const sep='\n… [middle omitted; read full_result] …\n';
+    const budget=Math.max(40,chars-sep.length);
+    const head=Math.floor(budget*0.35),tail=budget-head;
+    return source.slice(0,head)+sep+source.slice(-tail);
+  };
   for(const [depth,items,chars,compactHeavy] of [[7,12,400,false],[7,12,400,true],[7,6,180,true],[6,6,180,true],[5,6,160,true],[4,4,120,true],[2,2,80,true],[0,8,80,true]]){
-    content=[{type:'text',text:JSON.stringify({...envelope,preview:preview(source,depth,items,chars,compactHeavy)})}];
+    const sample=stringHeadTail(chars)??preview(source,depth,items,chars,compactHeavy);
+    content=[{type:'text',text:JSON.stringify({...envelope,preview:sample})}];
     if(size(content)<=maxChars)break;
   }
   if(size(content)>maxChars){
