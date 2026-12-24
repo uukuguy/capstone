@@ -66,7 +66,7 @@ test('pinned SDK discovers the shipped native methods and publishes their admitt
   await loader.reload();
   const skills=loader.getSkills().skills;
   assert.deepEqual(skills.map(skill => skill.name).sort(), [
-    'brainstorming', 'data-investigation', 'data-quality-and-comparability',
+    'brainstorming', 'capstone-artifacts', 'data-investigation', 'data-quality-and-comparability',
     'service-contract-investigation', 'systematic-debugging',
     'task-planning-and-tracking', 'verification-before-completion',
   ]);

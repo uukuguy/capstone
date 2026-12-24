@@ -143,13 +143,15 @@ def test_owned_task_expires_without_reads_or_a_live_caller(tmp_path, monkeypatch
     while host.read('owned')['status'] == 'running' and time.monotonic() < deadline:
         time.sleep(.003)
     assert stopped.is_set()
-    assert host.read('owned')['status'] == 'cancelled'
+    expired_read = host.read('owned')
+    assert expired_read['status'] == 'failed'
+    assert expired_read['result']['failure']['code'] == 'native_execution_interrupted'
     with pytest.raises(PermissionError):
         host.renew_execution('owned', {**grant(), 'sequence': 1})
     restarted = GeneralPiHost(root=tmp_path, identity=host.identity,
         run_task=lambda *_: pytest.fail('must not repeat'))
     restarted.submit(request, execution_authority=grant())
-    assert restarted.read('owned')['status'] == 'cancelled'
+    assert restarted.read('owned')['status'] == 'failed'
 
 
 def test_duplicate_admission_cannot_replace_or_extend_the_owner(tmp_path, monkeypatch):
