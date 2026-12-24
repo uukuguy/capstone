@@ -1,30 +1,33 @@
 # Next-Session Handoff
 
-> Updated: 2026-12-24 19:11 CST
+> Updated: 2026-12-24 19:43 CST
 
-设计记录已通过 #843 合入 dev（`3988f5013`）。文档 CI 通过。没有更新应用版本或部署。
-
-待排期设计 · [电网振荡传播推演](../superpowers/specs/2026-12-24-grid-oscillation-report.md)。若启动，先从受限浙江 V4 样本提取脱敏反例，验证断网重建、站名稳定及双制品回读，保留现有执行链优先级。下列代码与环境记录沿用 16:00 快照。
+PR #845（`ae5b8ee91`）已合入 `dev`，完成 S01 全链形式化修复与 Round 9 双轨 8/8 轮次盲测收口；`local-dev` 已同版重建至 `ae5b8ee91`（镜像 `08bcc81e85c5`，8/8 健康）。待排期设计 · [电网振荡传播推演](../superpowers/specs/2026-12-24-grid-oscillation-report.md)（PR #843 `3988f5013`）保持登记，未改产品部署。
 
 ## 一、当前状态
 
-- `dev` 与 `origin/dev` 已同步至最新代码基准 `b789f3a4a`（PR #841；此前含 PR #840 `af06add11`）。
-- `local-dev` 已基于精确提交 `b789f3a4a` 完成规范重建（镜像 `b57966da7ef9`，8/8 容器健康，App/Backend/Executor 同版显示 `Verified local-dev · b789f3a4a`，预置 SGAI 算例为 `['SGAI-AH4']`）。
-- 实战样本库已完整归档并离线验包：
-  1. **样本 01（S01，`runs/dky3-1223/README.md`）**：完成形式化修复与 Round 5 双轨盲测审计（见 `runs/dky3-1223/validation-r5/REPORT.md`）。
-  2. **样本 02（S02，`runs/dky3-offline/02/README.md`）**：离线验包通过（`02 events 3791 prompts 5, 5328 verified points, Offline evidence OK`），待开展状态机形式化建模与盲测。
-  3. **11 组历史候选库（`runs/dky3-offline-history/README.md`）**：离线验包通过（11 案例、84 次执行、89,475 事件、1,060 文件引用、457 去重对象、0 缺失），待按优先清单逐步转入形式化反例与盲测。
+- `dev` 与 `origin/dev` 已同步至最新代码基准 `ae5b8ee91`（PR #845；含此前 PR #840–#844）。
+- `local-dev` 已基于精确提交 `ae5b8ee91` 完成规范重建（镜像 `08bcc81e85c5`，8/8 容器健康，App/Backend/Executor 同版显示 `Verified local-dev · ae5b8ee91`，预置 SGAI 算例为 `['SGAI-AH4']`）。
+- 实战样本库进展：
+  1. **样本 01（S01，`runs/dky3-1223/README.md`）**：**已完成执行链形式化收口与 Round 9 双轨 8/8 轮次盲测验证**（见 `runs/dky3-1223/validation-r9/REPORT.md`）：8/8 轮次全部 `attempt_completed`（0 超时、0 崩溃）、8/8 通过 TLC（`rc=0`，含 513 事件长迹）；Track A 线路有功 119/122（97.5%）`<0.1 MW`，Track B 第 5 轮自主解析 GBK XML `.g` 图产出 104 站/123 对主交付卡 `grid_topology_final.json`（`role=primary`，0 份 CSV 污染）。
+  2. **样本 02（S02，`runs/dky3-offline/02/README.md`）**：离线验包通过（`02 events 3791 prompts 5, 5328 verified points, Offline evidence OK`），**下一阶段直接启动**。
+  3. **11 组历史候选库（`runs/dky3-offline-history/README.md`）**：离线验包通过（11 案例、84 次执行、89,475 事件、1,060 文件引用、457 去重对象、0 缺失），待在 S02 后按优先清单分批转入。
 
 ## 二、部署基准
 
 | 环境 | 源码版本 | 状态 |
 |---|---|---|
-| local-dev | `b789f3a4a` | 已重建同版验证（镜像 `b57966da7ef9`，App 锁定于 `.capstone-agent/local-dev-app`） |
+| local-dev | `ae5b8ee91` | 已重建同版验证（镜像 `08bcc81e85c5`，App 锁定于 `.capstone-agent/local-dev-app`） |
 | dky3-dev | `c29c0417e` | 未更新 |
 | dky3-canary | `8553dee82` | 保持原状 |
 | dky3-stable | `e812f6d2f` | 文件预览和答复恢复已验证，通用修复经 #830 合入 dev |
 
 ## 三、本次完成
+
+- **PR #845（`ae5b8ee91`）**：S01 盲测收口的形式化控制链修复（Kernel 零改动，零样本硬编码）：
+  - **`Reader.lean` 新增 6 条定理（累计 72 条发布定理、75 组守卫变异拦截）**：`RepairRoute` 三分支（3 定理，区分 `toolOnly`/`directTextOnly`/`workOrDirectText`，根治本地 `bash` 完成后误导重算）与 `allowOpenToolLoader`（3 定理，静默发现未检索外部目录前收紧 `agent_tool_load` 至未激活本地工具，空转从 20 次归零）。
+  - **提交门禁、指纹与长输出预览**：`_enforce_commit_gate` 补充防重算诊断并由 `_presentation_admitted` 拦截伪造 `TOOL(...)` 文本；`workMenu.published` 绑定 `gatewayActive`；`NativeMaterials.available()` 16 项窗口按 `attached -> 原始上传 -> 历史产物` 排序并引导解压入 `./tmp/`；`native-work.mjs` 对 `agent_resource_read`/`bash` 字符串整数做安全整数指纹规范化消除 AJV 强转 `InvalidPlan` 崩溃；`tool-result-context.mjs` 零增量预算保留首尾预览；`trace_check.py` TLC 超时升至 600s。
+  - **验证回执**：Lean `reader_check.py` 72 定理/75 变异通过、pytest 509/509、Node 173/173；S01 Round 9 双轨 8/8 轮次完成且 8/8 TLC `rc=0`。
 
 - **PR #840（`af06add11`）**：多节点 SGAI 预置算例清理与数据网关 IEEE 级真实算例交接：
   - `deploy/stage_sgai_presets.py` 增加 `--min-buses 4` 与 `station_equivalent` 自动分页发现，移除 6 个 2 节点局部单线实验（`SGAI-L01`–`L06`），仅保留 `SGAI-AH4`（4 节点/6 线路收敛）。
@@ -40,10 +43,9 @@
 
 ## 四、下一阶段
 
-1. **补齐 S01 Track B 第 5 轮捕获的伪工具文本反例**：在 `COMMIT_GATE`（`Reader.lean` + `_presentation_admitted`）拦截纯文本伪工具调用输出（如 `TOOL (agent_tool_load, parameters: ...)`）。
-2. **推进样本 02（`runs/dky3-offline/02/README.md`）形式化验证与双场盲测**：按其第 3 节状态机规格接入 Lean 4 / TLA+（多地区多槽位覆盖、同修订回执绑定、重复发布去重、来源错填拦截）并在 `local-dev` 隔离离线适配器上跑通两场盲测。
-3. **分批转化 11 组历史候选库（`runs/dky3-offline-history/README.md`）**：按优先表抽提脱敏反例纳入 `tools/harness_verification/` 与回归套件。
-4. 验证稳定后评估向 `dky3-dev` 推广升级（`b789f3a4a` 含 PR #829–#841 全部能力）。
+1. **推进样本 02（`runs/dky3-offline/02/README.md`）形式化验证与双场盲测**：按其第 3 节状态机规格接入 Lean 4 / TLA+（多地区多槽位覆盖、同修订回执绑定、重复发布去重、来源错填拦截）并在 `local-dev` 隔离离线适配器上跑通两场盲测。
+2. **分批转化 11 组历史候选库（`runs/dky3-offline-history/README.md`）**：按优先表抽提脱敏反例纳入 `tools/harness_verification/` 与回归套件。
+3. 验证稳定后评估向 `dky3-dev` 推广升级（`ae5b8ee91` 含 PR #829–#845 全部能力）。
 
 ## 五、必须延续的架构原则
 

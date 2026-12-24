@@ -1579,7 +1579,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 保留原因 |
 | --- | --- |
-| s01-formal-work-fixes-1224 | PR #841 合入 S01 实战暴露的形式化材料绑定、修复/变更 Schema 门控、非表格时序门控与 TLC 修正，及 PR #840 多节点 SGAI 算例清理；`local-dev` 同版部署来源 `b789f3a4a` |
+| s01-full-chain-closure-1224 | PR #845 合入 S01 盲测收口的形式化 `RepairRoute`/`allowOpenToolLoader` 门控、整数指纹规范化与首尾预览修复；`local-dev` 同版部署来源 `ae5b8ee91` |
+| s01-formal-work-fixes-1224 | PR #841 合入 S01 实战暴露的形式化材料绑定、修复/变更 Schema 门控、非表格时序门控与 TLC 修正，及 PR #840 多节点 SGAI 算例清理；历史 `local-dev` 部署来源 `b789f3a4a` |
 | local-dev-gateway-align-1222 | PR #821（local-dev 锁定 App 工作树与旧 Vite 替换）与 PR #822/#824（已连接网关周期版本/契约自动对齐与 progressive 零误触发）合入；`local-dev` 部署来源 `14e419aed` |
 | national-grid-cases-1222 | PR #819 合入数据网关真实电网算例 P0 与 r39 `station_equivalent`（Lean 4 + TLA+ 可验证执行链）；历史本机来源 `18d074f45` |
 | chain-1222 | 状态机和独立验证控制指令、会话、重放与答复。 |
@@ -1626,7 +1627,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 提交 | 通道 | 名称 | 状态 | 功能增量 | 功能包 |
 | --- | --- | --- | --- | --- | --- | --- |
-| s01-formal-work-fixes-1224 | b789f3a4a | main | S01 形式化材料绑定、精简工作 Schema 门控与多主交付修复 | #841 已合入，local-dev 同版重建 `b789f3a4a` 通过 | `Reader.lean` 新增 10 条形式化定理（`MaterialBindMode`/`allowWorkDeliver`/`allowWorkChanges`，合计 66 定理/69 变异拦截，Kernel 零改动）；支持动态 `CAPSTONE_INPUT_` 遍历与精确 `resource_id`/目录绑定；统一修复提示与 `agent_work.deliver` 门控并隐藏纯本地模式图变更字段 `changes`；`compactWork` 注入 `.capstone-products.json` 多 `slot` 主交付卡契约与只读目录/未打开文件提示；非表格文件隐藏 `agent_series_analyze`；`trace_check.py` 锚定最终状态汇总行并将 TLC 堆升至 `-Xmx2g`。S01 Track A 自主产出并校验双 `primary` JSON 交付卡（96/104 站电压 `<0.01 kV`、TLC 61/288 事件通过），Track B 第 1 轮精准去重 104 站、前 5 轮通过 TLC；同步收口 PR #840 多节点 SGAI 预置清理并验包 S02 与 11 组历史候选库 | shared-agent |
+| s01-full-chain-closure-1224 | ae5b8ee91 | main | S01 全链形式化修复路由、静默发现工具加载门控与指纹规范化 | #845 已合入，local-dev 同版重建 `ae5b8ee91` 通过 | `Reader.lean` 新增 `RepairRoute`（3 定理）与 `allowOpenToolLoader`（3 定理），合计 72 发布定理/75 守卫变异拦截，Kernel 零改动；静默发现下 `workMenu.published` 绑定至 `gatewayActive` 且收紧 `agent_tool_load`（消除 20 次空转）；`NativeMaterials.available()` 16 项窗口按 `attached -> 原始上传 -> 历史产物` 排序并引导解压入 `./tmp/`（消除 CSV 产物污染）；`_presentation_admitted` 拦截伪造 `TOOL(...)` 文本并在提交门禁追加防重算诊断；`native-work.mjs` 规范化 `agent_resource_read`/`bash` 字符串整数指纹防止 AJV 强转引发 `InvalidPlan` 崩溃；`tool-result-context.mjs` 零增量预算支持长输出首尾预览；`trace_check.py` TLC 超时升至 600s。S01 Round 9 双轨盲测 8/8 轮次全部 `attempt_completed` 且 8/8 通过 TLC（`rc=0`，含 513 事件大迹），Track A 线路有功 119/122（97.5%）`<0.1 MW`，Track B 第 5 轮自主生成 104 站/123 对 `grid_topology_final.json` 主交付卡 | shared-agent |
+| s01-formal-work-fixes-1224 | b789f3a4a | main | S01 形式化材料绑定、精简工作 Schema 门控与多主交付修复 | #841 已合入，曾用于 local-dev 重建 | `Reader.lean` 新增 10 条形式化定理（`MaterialBindMode`/`allowWorkDeliver`/`allowWorkChanges`，合计 66 定理/69 变异拦截，Kernel 零改动）；支持动态 `CAPSTONE_INPUT_` 遍历与精确 `resource_id`/目录绑定；统一修复提示与 `agent_work.deliver` 门控并隐藏纯本地模式图变更字段 `changes`；`compactWork` 注入 `.capstone-products.json` 多 `slot` 主交付卡契约与只读目录/未打开文件提示；非表格文件隐藏 `agent_series_analyze`；`trace_check.py` 锚定最终状态汇总行并将 TLC 堆升至 `-Xmx2g`。S01 Track A 自主产出并校验双 `primary` JSON 交付卡（96/104 站电压 `<0.01 kV`、TLC 61/288 事件通过），Track B 第 1 轮精准去重 104 站、前 5 轮通过 TLC；同步收口 PR #840 多节点 SGAI 预置清理并验包 S02 与 11 组历史候选库 | shared-agent |
 | sgai-multibus-cleanup-1224 | af06add11 | main | 多节点 SGAI 预置清理与 IEEE 级真实算例交接 | #840 已合入，曾用于 local-dev 重建 | `deploy/stage_sgai_presets.py` 增加 `--min-buses 4` 与 `station_equivalent` 自动分页发现，移除 6 个 2 节点局部单线实验（仅保留 `SGAI-AH4`），并发布数据网关 IEEE-14/39/57/118 级真实算例需求交接单 | national-grid-cases |
 | formal-entry-delivery-gate-1224 | 2c1678b69 | main | 状态机默认准入、提交前展示门禁与智能确定性摘要 | #838 已合入，曾用于 local-dev 重建 | `Reader.lean` 新增 `resolveEntryMode`（12 项决策/5 定理）与 `commitGate`（32 项决策/3 定理），合计 56 定理/59 变异拦截；`thread_input.py` 默认省略 `work_mode` 进入 `aligned` 状态机主链；`native_work.py` 与 `native-work.mjs` 在提交前强制执行与 `delegated_runtime` 同源的展示门禁（隔离容器零 `capability_agent.application` 依赖），关闭 G-1 事后 `answer_presentation_invalid` 清空漏洞；新增零二次 LLM 的确定性智能核心摘要（`extract_core_summary`）及前端智能折叠阈值，长报告生成≤480字核心直答，简明回答直接展开不误折叠；第 2 轮实测 G-1（省 `work_mode`）、G-2 与 `SGAI-L02`–`L06` 全通过 | shared-agent |
 | on-demand-gateway-1224 | fe7e1fbea | main | 缺省网关配置项、会话延迟绑定、按需先验与统一色标 | #836 已合入，曾用于 local-dev 重建 | 缺省数据网关收归配置项（支持设为「无」及删除并修复重启复活与新增表单空名称问题）；普通/本地算例会话保持无数据网关，仅实际访问网关时动态绑定并锁定（G1）；任务级按需静默发现数据网关与延迟发射 `prior_loaded`（G2）；左栏默认展示全部会话并改用绿/橙/紫高区分度 7px 网关色标；`local-dev` 精简保留本机联调/三区试用/内网联调并按真实网关调用历史校准会话绑定 | shared-agent |
@@ -2073,7 +2075,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 全览角色 | 所属分支 | 功能摘要 | 展示状态 |
 | --- | --- | --- | --- | --- |
-| s01-formal-work-fixes-1224 | 本地开发来源 | dev | Lean 4 新增 10 定理（材料绑定/修复交付门控/纯本地隐藏图变更）；多槽位双主交付卡契约、非表格时序门控与 TLC `-Xmx2g`/汇总行修正 | #841 已合入，local-dev 同版运行 `b789f3a4a`（镜像 `b57966da7ef9`）；S01 Track A 双主 JSON 与 TLC 通过、Track B 精准 104 站，S02 与 11 组历史库验包完成。 |
+| s01-full-chain-closure-1224 | 本地开发来源 | dev | Lean 4 新增 `RepairRoute` 与 `allowOpenToolLoader`（72 定理/75 变异）；整数指纹规范化、首尾预览、原始输入优先与伪工具拦截 | #845 已合入，local-dev 同版运行 `ae5b8ee91`（镜像 `08bcc81e85c5`）；S01 Round 9 双轨 8/8 轮次完成且 8/8 TLC `rc=0`，有功 119/122 精确 `<0.1 MW`，Track B 盲恢复 104 站/123 对主拓扑卡。 |
+| s01-formal-work-fixes-1224 | 历史本地开发来源 | dev | Lean 4 新增 10 定理（材料绑定/修复交付门控/纯本地隐藏图变更）；多槽位双主交付卡契约、非表格时序门控与 TLC `-Xmx2g`/汇总行修正 | #841 已合入，local-dev 已升级至 `ae5b8ee91`。 |
 | sgai-multibus-cleanup-1224 | 历史本地开发来源 | dev | 清理 6 个 2 节点单线实验算例仅保留多节点 `SGAI-AH4`；发布数据网关 IEEE-14/39/57/118 级真实算例需求交接单 | #840 已合入，local-dev 已升级至 `b789f3a4a`。 |
 | formal-entry-delivery-gate-1224 | 历史本地开发来源 | dev | Lean 4 验证状态机默认 `aligned` 准入（`ENTRY_MODE`）与提交前展示门禁（`COMMIT_GATE`）；零二次 LLM 确定性智能核心摘要与简明回答免误折叠 | #838 已合入，local-dev 已升级至 `b789f3a4a`。 |
 | on-demand-gateway-1224 | 历史本地开发来源 | dev | 缺省网关配置项（可清空/可删除/重启不复活）与会话延迟绑定（G1）；任务级按需静默发现与先验发射（G2）及绿/橙/紫统一网关色标 | #836 已合入，local-dev 已升级至 `2c1678b69`。 |
@@ -2505,7 +2508,12 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 编号 | 工作包 | 来源 | 目标 | 状态 | 交付范围 |
 | --- | --- | --- | --- | --- | --- |
+| 845 | S01 全链形式化修复路由、静默发现工具加载门控与指纹规范化 | fix/s01-full-chain-closure | dev | MERGED | `ae5b8ee91` 在 `Reader.lean` 新增 `RepairRoute`（3 定理）与 `allowOpenToolLoader`（3 定理），总计 72 发布定理/75 守卫变异拦截；静默发现 `published` 门控与收紧 `agent_tool_load`、原始输入优先排序与 `./tmp/` 解压引导、`_presentation_admitted` 拦截伪造 `TOOL(...)`、规范化 `agent_resource_read`/`bash` 整数指纹、`tool-result-context.mjs` 首尾预览及 `trace_check.py` 600s TLC 超时；pytest 509/509、Node 173/173 及 S01 Round 9 双轨 8/8 轮次完成与 8/8 TLC `rc=0` 通过；Kernel 零改动。 |
+| 844 | 同步 #843 振荡汇报设计合入记录和总览 | docs/grid-oscillation-report-control | dev | MERGED | `d3f3aa1d9` 同步 `VERSION-CONTROL.md`、`PROJECT-OVERVIEW.html`、`RESUME-NEXT-SESSION.md` 与 `JOURNAL.md`。 |
 | 843 | 电网振荡传播推演设计 | docs/grid-oscillation-report | dev | MERGED | `3988f5013` [设计与离线验收条件](../superpowers/specs/2026-12-24-grid-oscillation-report.md)已登记，文档 CI 通过。产品待排期，部署不变。 |
+| 842 | dev 基准 b789f3a4a 与 S01 控制台账 | docs/s01-control-sync-1224 | dev | MERGED | `0b02b8155` 同步 PR #840–#841 台账、总览与 S02/11 组历史库离线验包记录。 |
+| 841 | S01 形式化材料绑定、修复/变更 Schema 门控与多主交付修复 | fix/s01-formal-work-fixes | dev | MERGED | `b789f3a4a` 在 `Reader.lean` 新增 10 条定理（`MaterialBindMode`/`allowWorkDeliver`/`allowWorkChanges`，合计 66 定理/69 变异拦截）、多槽位 `.capstone-products.json` 主卡契约、非表格 `agent_series_analyze` 门控与 TLC `-Xmx2g`/汇总行修复；S01 Track A 双主 JSON 交付卡与 TLC 通过；Kernel 零改动。 |
+| 840 | 多节点 SGAI 预置清理与 IEEE 级真实算例交接 | fix/sgai-multibus-presets-1224 | dev | MERGED | `af06add11` 清理 6 个 2 节点实验算例仅保留多节点 `SGAI-AH4`，发布数据网关 IEEE 级真实算例需求交接单。 |
 | 838 | 状态机默认准入、提交前展示门禁与智能确定性摘要 | fix/formal-entry-and-delivery-gate | dev | MERGED | `2c1678b69` 在 `Reader.lean` 新增 `resolveEntryMode`（12 项/5 定理）与 `commitGate`（32 项/3 定理），`thread_input.py` 默认省略 `work_mode` 进入 `aligned` 状态机主链，`native_work.py`/`native-work.mjs` 在提交前强制校验同源展示门禁（零 `capability_agent.application` 依赖）并保留 G-1 脱敏反例回归，新增 `extract_core_summary` 零二次 LLM 智能确定性核心摘要与前端智能折叠阈值；Lean 7/7（56 定理/59 变异）、pytest 714/714、Node 97/97、Vitest 227/227 及 `local-dev` G-1/G-2/`SGAI-L02`–`L06` 实机通过；Kernel 零改动。 |
 | 837 | dev 基准 fe7e1fbea 与按需网关控制台账 | docs/on-demand-gateway-control-1224 | dev | MERGED | `654458117` 同步 `VERSION-CONTROL.md`、`PROJECT-OVERVIEW.html`、`RESUME-NEXT-SESSION.md` 与 `JOURNAL.md`。 |
 | 836 | 缺省网关配置项、会话延迟绑定、按需先验与统一色标 | feat/on-demand-gateway-binding | dev | MERGED | `fe7e1fbea` 将缺省网关改为可清空/可删除配置项（修复已删种子重启复活与空名称表单校验）、实现会话延迟绑定（G1）与任务级按需静默发现/`prior_loaded` 门控（G2）、落地选项 A 左栏全部会话默认视图与绿/橙/紫 7px 统一网关色标；后端 pytest 56+253+485、Node 71/71、前端 Vitest 102/102、Lean 7/7 及 `local-dev` 实机通过；Kernel 零改动。 |
@@ -3323,7 +3331,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 环境 | 最近记录的来源 | 状态 | 入口或证据 |
 | --- | --- | --- | --- |
-| local-dev | 全角色 `b789f3a4a` | 浏览器显示 `local-dev · b789f3a4a`。API、三 Worker 与执行器同源重建通过（镜像 `b57966da7ef9`，8/8 健康）；Vite 运行于锁定工作树 `.capstone-agent/local-dev-app`，已合入 PR #840（多节点 SGAI 预置清理，保留 `SGAI-AH4`）与 PR #841（`Reader.lean` 66 定理/69 变异拦截、动态材料绑定、`allowWorkDeliver`/`allowWorkChanges`、多主交付槽位与非表格 `agent_series_analyze` 门控、TLC `-Xmx2g` 与汇总行锚定），完成 S01 双轨盲测审计并验包 S02 与 11 组历史候选库。 | 本地入口 http://127.0.0.1:5174/ |
+| local-dev | 全角色 `ae5b8ee91` | 浏览器显示 `local-dev · ae5b8ee91`。API、三 Worker 与执行器同源重建通过（镜像 `08bcc81e85c5`，8/8 健康）；Vite 运行于锁定工作树 `.capstone-agent/local-dev-app`，已合入 PR #845（`Reader.lean` 72 定理/75 变异拦截、`RepairRoute`/`allowOpenToolLoader`、静默发现 `published` 门控、原始输入优先与 `./tmp/` 引导、伪工具文本拦截、整数指纹规范化、首尾预览与 TLC 600s 超时），S01 Round 9 双轨 8/8 轮次全部完成且 8/8 TLC `rc=0`（报告存 `runs/dky3-1223/validation-r9/REPORT.md`）。 | 本地入口 http://127.0.0.1:5174/ |
 | intranet-dev | 全角色源码 `4a638740` | API/worker同镜像1505ca2277ec；native0b6cf818b596；默认模型/网关与数据保留 | App http://192.168.72.63:5173/；健康、真实短任务和文件下载哈希通过；浏览器未验收。[验证](../reports/2026-11-09-intranet-development-update.md) |
 | dky3-dev | 全角色 `c29c0417e` | 浏览器显示 c29c0417e。重启、网关、历史和独立审计通过。 | 开发入口 http://192.168.72.66:5176/ [验证](../reviews/2026-12-22-harness-verification.md) |
 | dky3-canary | 全角色 `8553dee82` | 保留原已验证镜像，App `b77744e69cba`。 | 灰度入口 http://192.168.72.66:5175/ [验证](../reviews/2026-12-21-attachment-delivery.md) |

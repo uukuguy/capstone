@@ -3087,3 +3087,4 @@ check passed. No CI, integration or remote deployment performed.
 ## 2026-12-24
 
 - 19:11 #843 合入振荡汇报设计，明确演示准入和双制品验收，文档 CI 通过。ff6924825 → 3988f5013
+- 19:41 PR #845 合入 dev（ae5b8ee91），以形式化验证收口 S01 盲测暴露的四项通用执行链缺陷（Kernel 零改动，零样本硬编码）：`Reader.lean` 新增 `RepairRoute`（3 定理）与 `allowOpenToolLoader`（3 定理），合计 72 发布定理/75 守卫变异拦截；静默发现 `published` 门控与收紧 `agent_tool_load`（消除 20 次空转）、原始输入优先排序与 `./tmp/` 解压引导、`_presentation_admitted` 拦截伪造 `TOOL(...)` 文本并在提交门禁追加防重算诊断、`native-work.mjs` 对 `agent_resource_read`/`bash` 整数参数做指纹规范化消除 AJV 强转 `InvalidPlan` 崩溃、`tool-result-context.mjs` 零增量首尾预览及 `trace_check.py` 600s TLC 超时；pytest 509/509、Node 173/173 全绿；S01 Round 9 双轨盲测 8/8 轮次全部 `attempt_completed` 且 8/8 通过 TLC（`rc=0`，含 513 事件大迹），Track A 线路有功 119/122（97.5%）`<0.1 MW`，Track B 第 5 轮盲恢复 104 站/123 对 `grid_topology_final.json` 主交付卡（报告存 `runs/dky3-1223/validation-r9/REPORT.md`）；`local-dev` 已基于 `ae5b8ee91` 同版重建就绪（镜像 `08bcc81e85c5`，8/8 健康） [ae5b8ee91]
