@@ -2049,7 +2049,11 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
       'Check sources, units, coverage and limits. Preserve saved work. Report unverified or missing results. Omit private paths and internal reasoning.',
       config.thinExternalAccess===false?'External network access is disabled.':'',
       config.applicationPolicy.allowed_tools.includes('bash')?nativeShellGuidance:'',
-      config.applicationPolicy.allowed_tools.includes('agent_runtime_tools')?'':savedProductGuidance,
+      config.applicationPolicy.allowed_tools.includes('agent_runtime_tools')
+        ?(config.applicationPolicy.allowed_tools.some(name=>name==='write'||name==='bash')
+          ?'When saving user-requested files in the working directory (.), write .capstone-products.json ({"schema":"capstone-workspace-products/1","products":[{"path":"<rel>","role":"primary","slot":"<id>"}]}) with a distinct slot string per independent deliverable so each renders as a visible download card.'
+          :'')
+        :savedProductGuidance,
       workAnswerGuidance,
     ].filter(Boolean).join(' '):thin?
       'You are Capstone. Answer the current request directly when the supplied information is sufficient. '+

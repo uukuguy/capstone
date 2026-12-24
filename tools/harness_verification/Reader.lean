@@ -419,6 +419,34 @@ theorem nonTextNeverUpgrades (c : Bool) :
     resolveEntryMode c false .omitted = .standard := by
   cases c <;> rfl
 
+-- Material input binding for isolated bash commands.
+-- An unrelated command must bind no resources; explicit variable/ID references
+-- stay specific; dynamic CAPSTONE_INPUT_ iteration or task resources/ root
+-- scans select bulk binding (still intersected with opened resources by host).
+inductive MaterialBindMode where
+  | none | specific | bulk
+  deriving DecidableEq, Repr
+
+def resolveMaterialBinding (hasLiteral hasResourceId hasDynamicPrefix hasInputRoot : Bool) : MaterialBindMode :=
+  if hasDynamicPrefix || hasInputRoot then .bulk
+  else if hasLiteral || hasResourceId then .specific
+  else .none
+
+theorem unrelatedCommandBindsNone :
+    resolveMaterialBinding false false false false = .none := rfl
+
+theorem specificNeverBulk (l r : Bool) (h : l = true ∨ r = true) :
+    resolveMaterialBinding l r false false = .specific := by
+  cases l <;> cases r <;> simp_all [resolveMaterialBinding]
+
+theorem bulkOverridesSpecific (l r d p : Bool) (h : d = true ∨ p = true) :
+    resolveMaterialBinding l r d p = .bulk := by
+  cases l <;> cases r <;> cases d <;> cases p <;> simp_all [resolveMaterialBinding]
+
+theorem bindingRequiresExplicitSignal (l r d p : Bool) :
+    resolveMaterialBinding l r d p ≠ .none ↔ l = true ∨ r = true ∨ d = true ∨ p = true := by
+  cases l <;> cases r <;> cases d <;> cases p <;> decide
+
 end Reader
 
 #print axioms Reader.noObjectFallback
@@ -477,6 +505,10 @@ end Reader
 #print axioms Reader.explicitAlignedPreserved
 #print axioms Reader.nonCapstoneNeverUpgrades
 #print axioms Reader.nonTextNeverUpgrades
+#print axioms Reader.unrelatedCommandBindsNone
+#print axioms Reader.specificNeverBulk
+#print axioms Reader.bulkOverridesSpecific
+#print axioms Reader.bindingRequiresExplicitSignal
 
 open Reader
 
@@ -542,3 +574,8 @@ def main : IO Unit := do
     for t in [false, true] do
       for req in [RequestedMode.omitted, .aligned, .standard] do
         IO.println s!"{c} {t} {repr req} {repr (resolveEntryMode c t req)}"
+  for l in [false, true] do
+    for r in [false, true] do
+      for d in [false, true] do
+        for p in [false, true] do
+          IO.println s!"{l} {r} {d} {p} {repr (resolveMaterialBinding l r d p)}"

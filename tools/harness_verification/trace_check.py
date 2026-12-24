@@ -995,7 +995,10 @@ def validate(rows, jar, *, closed=True, managed=True):
             data = json.loads((root / "counterexample.json").read_text())
             failure = data["counterexample"]["state"][-1][1]
             raise TraceError(failure["pos"], failure["fault"])
-        count = re.search(r"([\d,]+) distinct states found", run.stdout)
+        count = re.search(
+            r"(?m)^[\d,]+ states generated, ([\d,]+) distinct states found, 0 states left on queue\.$",
+            run.stdout,
+        )
         if (run.returncode or "No error has been found" not in run.stdout or not count
                 or int(count[1].replace(",", "")) != len(rows)):
             raise RuntimeError(f"TLC did not visit all {len(rows)} positions. {run.stdout[-1700:]}")

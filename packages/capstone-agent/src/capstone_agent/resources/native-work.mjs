@@ -53,8 +53,10 @@ export function bindWorkInputs(config,tool){
     const exports=[];
     for(const material of config.workInputs??[]){
       if(material.deferred){
-        const variables=String(args.command??'').match(/\bCAPSTONE_INPUT_[1-9][0-9]*\b/g)??[];
-        if(!variables.includes(material.variable))continue;
+        const commandText=String(args.command??'');
+        const variables=commandText.match(/\bCAPSTONE_INPUT_[1-9][0-9]*\b/g)??[];
+        const dynamicPrefix=/(?<![A-Za-z0-9_])CAPSTONE_INPUT_(?![1-9][0-9]*\b)/.test(commandText);
+        if(!variables.includes(material.variable)&&!dynamicPrefix)continue;
         await bindCalculationSource(config,id,material,rest[0]);
       }
       const index=config.resourceReferences.findIndex(r=>r.resource_id===material.id&&
@@ -917,7 +919,8 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
     bindInputs?.([...materials,...referenced.map(item=>({...item,deferred:true}))]);
     if(materials.length||referenced.length)packet.file_access={opened:materials,
       ...(referenced.length?{referenced}:{}),
-      variables:'The full files are available by variable. Use os.environ[variable] in Python through bash. A preview alone does not establish a calculation.'};
+      read_only:true,
+      variables:'The full files are read-only and bound by environment variables (os.environ[variable] in Python through bash). Never extract or write files inside the input directory; write temporary and output files in the current working directory (.). A preview alone does not establish a calculation.'};
     const task=acceptedRequest?[{type:'text',text:JSON.stringify({original_request:acceptedRequest,
       current_user_selection_and_updates:instruction})}]:[{type:'text',text:instruction}];
     // The publication describes alternatives, not granted actions or evidence.
@@ -1025,9 +1028,13 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
       if(!calls.length)continuation={actionId:claim.request,prompt:'Apply the pending instruction.'};
     }else if(calls.length&&!accepted){
       // The SDK can reject malformed calls before beforeToolCall runs.
+      // Strip echoed argument payloads so rejected drafts never re-enter diagnostics.
+      const rawToolError=String(toolResults?.[0]?.content?.[0]?.text??'').split(/\n\s*Received arguments:/)[0].trim();
       const diagnostic=calls.some(c=>c.name===workToolName)
-        ?'Invalid work decision. Check the schema. Use one deliver with basis or findings. Each finding needs current refs and either text or an offered field.'
-        :String(toolResults?.[0]?.content?.[0]?.text??'No selected action passed validation').slice(0,512);
+        ?(rawToolError
+          ?`Invalid agent_work arguments: ${rawToolError.slice(0,320)}. Call active tools (bash/read/write/agent_resource_open) directly; use agent_work only for published schema fields.`
+          :'Invalid work decision. Check the schema. Use one deliver with basis or findings. Each finding needs current refs and either text or an offered field.')
+        :(rawToolError||'No selected action passed validation').slice(0,512);
       await request('invalid',{request:claim.request,diagnostic});
     }else if(!calls.length&&Object.values(claim.view.limits).some(row=>row.status==='running')){
       await request('yield',{request:claim.request});
