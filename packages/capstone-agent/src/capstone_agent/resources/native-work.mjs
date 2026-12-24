@@ -1038,8 +1038,21 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
         ...(edits.length===1&&proposal.deliver!==undefined?{delivery_call:edits[0].id}:{}),
         calls:calls.filter(c=>c.name!==workToolName).map(c=>{
           const args=c.arguments??{};
+          const coerceInt=(obj,keys)=>{
+            let changed=false;const out={...obj};
+            for(const k of keys){
+              const v=out[k];
+              if(typeof v==='string'&&/^(?:0|[1-9][0-9]*)$/.test(v)){
+                const n=Number(v);
+                if(Number.isSafeInteger(n)){out[k]=n;changed=true;}
+              }
+            }
+            return changed?out:obj;
+          };
           let selection=c.name==='agent_tool_load'&&args.replace===false?
             Object.fromEntries(Object.entries(args).filter(([k])=>k!=='replace')):args;
+          if(c.name==='agent_resource_read')selection=coerceInt(selection,['offset','length']);
+          if(c.name==='bash')selection=coerceInt(selection,['timeout']);
           if(c.name==='agent_runtime_tools'&&!args.guide&&!args.section&&
              Object.keys(args).every(k=>k==='guide'||k==='include_tools'))selection={};
           const fingerprint=hash(canonicalize(selection)),original=hash(args);

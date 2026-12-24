@@ -380,3 +380,12 @@ def test_open_tool_loader_and_bash_head_tail_preview(tmp_path):
     assert "TAIL_SUMMARY_OK" in data["preview"]
 
 
+def test_resource_read_and_bash_integer_coercion_fingerprint_alignment():
+    work_src = (
+        Path(__file__).resolve().parents[1] / "src/capstone_agent/resources/native-work.mjs"
+    ).read_text(encoding="utf-8")
+    assert "if(c.name==='agent_resource_read')selection=coerceInt(selection,['offset','length']);" in work_src
+    assert "if(c.name==='bash')selection=coerceInt(selection,['timeout']);" in work_src
+
+
+
