@@ -1750,6 +1750,8 @@ class NativeWork:
                 for item in changes), "Use inspect for stored fields")
         edits = [measurement_assessment({"version": 0, **item}, self.index, self.input, self.fields)
                  for item in changes]
+        allowed_read_fields = {"id", "version", "tool", "arguments", "bind", "depends", "after",
+                               "scope", "when", "purpose", "targets", "follow", "repeat", "from_request"}
         for edit in edits:
             if "tool" not in edit:
                 continue
@@ -1761,6 +1763,12 @@ class NativeWork:
                 edit.pop("status")
             if "text" in edit and "purpose" not in edit:
                 edit["purpose"] = edit.pop("text")
+            extra_fields = sorted(set(edit) - allowed_read_fields)
+            require(
+                not extra_fields,
+                f"Unexpected action field(s) in changes: {', '.join(extra_fields)}. "
+                "For active tools (such as bash, read, write, agent_resource_open), call the tool directly instead of putting it in agent_work.changes.",
+            )
         prefix = str(self.through)
         questions = proposal.pop("questions", [])
         require(isinstance(questions, list) and len(questions) <= 8, "Invalid questions")
@@ -1956,10 +1964,17 @@ class NativeWork:
             intent = proposal.pop("reader")
             if "reader" not in payload:
                 payload = dict(payload, reader=intent)
-        require(isinstance(proposal, dict) and not proposal.keys() - {"changes", "wait", "focus", "history",
-                                                                      "decision", "basis", "findings", "inspect", "advance",
-                                                                      "execute", "recheck", "questions", "addresses"}
-                and isinstance(calls, list) and len(calls) <= 128, "Invalid work response")
+        allowed_proposal_keys = {"changes", "wait", "focus", "history",
+                                 "decision", "basis", "findings", "inspect", "advance",
+                                 "execute", "recheck", "questions", "addresses"}
+        if isinstance(proposal, dict):
+            extra_proposal_keys = sorted(set(proposal) - allowed_proposal_keys)
+            require(
+                not extra_proposal_keys,
+                f"Invalid work response: unexpected field(s) {', '.join(extra_proposal_keys)}. "
+                "Call active tools directly; use agent_work only for its published schema fields.",
+            )
+        require(isinstance(proposal, dict) and isinstance(calls, list) and len(calls) <= 128, "Invalid work response")
         if proposal and calls:
             access = self.access()
             together = {"agent_tool_search", "agent_tool_load", INSPECT, SERIES, "agent_gateway_guide", "agent_runtime_tools",
@@ -1967,9 +1982,21 @@ class NativeWork:
             together.update(name for name, grant in self.resources.items() if grant.reusable)
             if access:
                 together.update(self.gateway_names.intersection(access.grants))
-            require(not proposal.keys() & {"focus", "history", "wait"} and all(
-                isinstance(c, dict) and isinstance(c.get("tool"), str) and c["tool"] in together
-                for c in calls), "Only discovery, inspection and granted reads can accompany a work decision")
+            disallowed_tools = [
+                c.get("tool") for c in calls
+                if not (isinstance(c, dict) and isinstance(c.get("tool"), str) and c["tool"] in together)
+            ]
+            require(
+                not proposal.keys() & {"focus", "history", "wait"} and not disallowed_tools,
+                (
+                    "Only discovery, inspection and granted reads can accompany a work decision"
+                    + (
+                        f" (disallowed alongside agent_work: {', '.join(str(t) for t in disallowed_tools[:4])}; call them without agent_work)."
+                        if disallowed_tools else
+                        " (do not combine focus/history/wait with tool calls)."
+                    )
+                ),
+            )
         proposal = dict(proposal)
         step_decision_text = None
         if isinstance(payload.get("record"), dict) and isinstance(payload["record"].get("decision"), str):

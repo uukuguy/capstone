@@ -226,3 +226,63 @@ ENTRY_MODE = {
     (True, True, 'aligned'): 'aligned',
     (True, True, 'standard'): 'standard',
 }
+
+# Explicit variable, explicit resource id, dynamic CAPSTONE_INPUT_ prefix, task resources root.
+MATERIAL_BINDING_ROUTES = {
+    (False, False, False, False): 'none',
+    (False, False, False, True): 'bulk',
+    (False, False, True, False): 'bulk',
+    (False, False, True, True): 'bulk',
+    (False, True, False, False): 'specific',
+    (False, True, False, True): 'bulk',
+    (False, True, True, False): 'bulk',
+    (False, True, True, True): 'bulk',
+    (True, False, False, False): 'specific',
+    (True, False, False, True): 'bulk',
+    (True, False, True, False): 'bulk',
+    (True, False, True, True): 'bulk',
+    (True, True, False, False): 'specific',
+    (True, True, False, True): 'bulk',
+    (True, True, True, False): 'bulk',
+    (True, True, True, True): 'bulk',
+}
+
+# Has basis, indexed observations, pending reads, draft=='advance'.
+ALLOW_WORK_DELIVER = {
+    (False, False, False, False): False,
+    (False, False, False, True): False,
+    (False, False, True, False): False,
+    (False, False, True, True): False,
+    (False, True, False, False): False,
+    (False, True, False, True): False,
+    (False, True, True, False): False,
+    (False, True, True, True): False,
+    (True, False, False, False): False,
+    (True, False, False, True): False,
+    (True, False, True, False): True,
+    (True, False, True, True): False,
+    (True, True, False, False): True,
+    (True, True, False, True): False,
+    (True, True, True, False): True,
+    (True, True, True, True): False,
+}
+
+# Compact mode, published gateway, has grants, indexed observations.
+ALLOW_WORK_CHANGES = {
+    (False, False, False, False): True,
+    (False, False, False, True): True,
+    (False, False, True, False): True,
+    (False, False, True, True): True,
+    (False, True, False, False): True,
+    (False, True, False, True): True,
+    (False, True, True, False): True,
+    (False, True, True, True): True,
+    (True, False, False, False): False,
+    (True, False, False, True): False,
+    (True, False, True, False): False,
+    (True, False, True, True): False,
+    (True, True, False, False): False,
+    (True, True, False, True): True,
+    (True, True, True, False): True,
+    (True, True, True, True): True,
+}

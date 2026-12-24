@@ -987,7 +987,7 @@ def validate(rows, jar, *, closed=True, managed=True):
         (root / "Observed.cfg").write_text(
             "CONSTANTS Rows <- Sample\nClosed = " + tla(closed) + "\nManaged = " + tla(managed)
             + "\nINIT Init\nNEXT Next\nINVARIANT Conforms\n")
-        run = subprocess.run(["java", "-XX:+UseParallelGC", "-Xmx512m", "-Xss8m", "-cp", str(jar),
+        run = subprocess.run(["java", "-XX:+UseParallelGC", "-Xmx2g", "-Xss8m", "-cp", str(jar),
                               "tlc2.TLC", "-workers", "1", "-noGenerateSpecTE", "-dumpTrace", "json",
                               "counterexample.json", "Observed"], cwd=root, stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT, timeout=120, text=True)
@@ -995,7 +995,10 @@ def validate(rows, jar, *, closed=True, managed=True):
             data = json.loads((root / "counterexample.json").read_text())
             failure = data["counterexample"]["state"][-1][1]
             raise TraceError(failure["pos"], failure["fault"])
-        count = re.search(r"([\d,]+) distinct states found", run.stdout)
+        count = re.search(
+            r"(?m)^[\d,]+ states generated, ([\d,]+) distinct states found, 0 states left on queue\.$",
+            run.stdout,
+        )
         if (run.returncode or "No error has been found" not in run.stdout or not count
                 or int(count[1].replace(",", "")) != len(rows)):
             raise RuntimeError(f"TLC did not visit all {len(rows)} positions. {run.stdout[-1700:]}")

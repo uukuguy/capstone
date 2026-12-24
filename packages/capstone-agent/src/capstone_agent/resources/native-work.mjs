@@ -53,8 +53,10 @@ export function bindWorkInputs(config,tool){
     const exports=[];
     for(const material of config.workInputs??[]){
       if(material.deferred){
-        const variables=String(args.command??'').match(/\bCAPSTONE_INPUT_[1-9][0-9]*\b/g)??[];
-        if(!variables.includes(material.variable))continue;
+        const commandText=String(args.command??'');
+        const variables=commandText.match(/\bCAPSTONE_INPUT_[1-9][0-9]*\b/g)??[];
+        const dynamicPrefix=/(?<![A-Za-z0-9_])CAPSTONE_INPUT_(?![1-9][0-9]*\b)/.test(commandText);
+        if(!variables.includes(material.variable)&&!dynamicPrefix)continue;
         await bindCalculationSource(config,id,material,rest[0]);
       }
       const index=config.resourceReferences.findIndex(r=>r.resource_id===material.id&&
@@ -174,6 +176,16 @@ export function seriesTool(config,bash){
   };
 }
 
+// Shared predicates proven in Reader.lean (allowWorkDeliver, allowWorkChanges).
+export function allowWorkDeliver(hasBasis,indexed,pending,draftAdvance){
+  return Boolean(hasBasis)&&(Boolean(indexed)||Boolean(pending))&&!Boolean(draftAdvance);
+}
+export function allowWorkChanges(compact,published,hasGrants,indexed){
+  if(!compact)return true;
+  if(!published)return false;
+  return Boolean(indexed)||Boolean(hasGrants);
+}
+
 // Change only the model-facing menu. The dispatcher, authority and exact
 // contracts remain at their original boundaries. No tool is auto-selected.
 export function projectWorkTools(context,isRead,available={},reconsider=false,locations,executions={},state){
@@ -181,7 +193,7 @@ export function projectWorkTools(context,isRead,available={},reconsider=false,lo
   if(!active.some(t=>t.name===workToolName))return context;
   const saved=(state?.results??[]).filter(item=>item.available===true&&item.show===showName).map(item=>item.result_ref);
   if(!saved.length)active=active.filter(t=>t.name!==showName);
-  if(!state?.opened?.size&&!state?.results?.length&&!state?.previousScope)active=active.filter(t=>t.name!==seriesName);
+  if((!state?.opened?.size||state?.tabularOpened===false)&&!state?.results?.length&&!state?.previousScope)active=active.filter(t=>t.name!==seriesName);
   // The loader only has a role after publication of inactive contracts.
   // Published catalog searches retain the external loader and its exact schema.
   const localLoader=state?.compact&&Array.isArray(state.loadable)&&!active.some(t=>t.name==='agent_tool_search');
@@ -330,20 +342,22 @@ export function projectWorkTools(context,isRead,available={},reconsider=false,lo
       if(!state.recheck)delete properties.recheck;
       if(!state.pending)delete properties.wait;
       if(!state.indexed)delete properties.focus;
-      const noBasis=state.hasBasis===false||!state.indexed&&!state.pending||state.draft==='advance';
+      const noBasis=!allowWorkDeliver(state.hasBasis!==false,state.indexed,state.pending,state.draft==='advance');
       if(noBasis){
         delete properties.deliver;
         delete properties.basis;
         delete properties.findings;
       }
-      if(!state.indexed&&(!state.grants||state.referenced===1&&!state.published))delete properties.changes;
+      if(!allowWorkChanges(true,Boolean(state.published),Boolean(state.grants),Boolean(state.indexed)))delete properties.changes;
+      if(state)state.allowedWorkKeys=Object.keys(properties);
       if(!state.grants||!state.published){
-        const description=noBasis?'Record questions with selected reads.':
-          'Record questions with selected reads. To finish, send deliver with the answer and its basis or findings, alone.';
+        const description=noBasis?'Optional: record questions. Call active tools (agent_resource_open, bash, write) directly to process files.':
+          'Optional: record findings or finish with deliver and basis/findings. Prefer calling active tools directly and writing <capstone-answer>...</capstone-answer> to deliver.';
         return {...tool,description,
           parameters:{...tool.parameters,properties}};
       }
     }
+    if(state)state.allowedWorkKeys=Object.keys(properties);
     return {...tool,parameters:{...tool.parameters,properties}};
   });
   // A second plan alone cannot advance this state. Keep direct answers,
@@ -592,8 +606,15 @@ function decisionBrief(view,hasSessionWork=false){
   // The live choices already appear in inputs. Generic history and planning
   // prompts can point to operations absent from this decision.
   if(view.inputs?.results?.some(item=>item.show===showName)||view.inputs?.previous_scope)return '';
-  if(view.reason==='repair')return 'Correct the rejected choice using existing results. Do not repeat completed reads. '+
-    'To report those results, use agent_work deliver with current refs in findings or basis.';
+  if(view.reason==='repair'){
+    const hasBasis=Boolean(view.eligible_refs?.length||view.diagnostic_refs?.length||Object.keys(view.findings??{}).length);
+    const indexed=Object.keys(view.index??{}).length||Object.keys(view.objects??{}).length;
+    const canDeliver=allowWorkDeliver(hasBasis,indexed,need.pending?.length,view.inputs?.draft==='advance');
+    return canDeliver
+      ?'Correct the rejected choice using existing results. Do not repeat completed reads. '+
+        'To report those results, write the final answer directly in <capstone-answer>...</capstone-answer> or use agent_work deliver with current refs in findings or basis.'
+      :'Correct the rejected choice. Call active tools (such as agent_resource_open or bash) directly to open and process the required inputs. Do not call agent_work deliver yet.';
+  }
   if(view.reason==='correction')return followupGuidance;
   if(view.reason==='instruction'||view.reason==='handoff'){
     if(view.reason==='instruction'&&hasSessionWork){
@@ -725,7 +746,7 @@ function projectCausalTurns(packet,messages,model){
   return {turns,matchedImageRefs,newSet,expandedSet};
 }
 
-export function installWorkLoop(session,{request,invoke,prepare,steering,emit,project,bindReferences,options,activeTools,canonicalize,gatewayKnowledge,gatewayTools,gatewayOnDemandContext,bindInputs,bindRechecks}){
+export function installWorkLoop(session,{request,invoke,prepare,steering,emit,project,bindReferences,options,activeTools,canonicalize,gatewayKnowledge,gatewayTools,gatewayOnDemandContext,bindInputs,bindRechecks,workKeys}){
   const agent=session.agent;
   const {transformContext:transform,beforeToolCall:before,shouldStopAfterTurn:stop}=agent;
   const running=new Map();
@@ -915,9 +936,17 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
     const referenced=(packet.inputs?.referenced??[]).filter(r=>!materials.some(m=>m.id===r.id));
     if(packet.inputs?.referenced)delete packet.inputs.referenced;
     bindInputs?.([...materials,...referenced.map(item=>({...item,deferred:true}))]);
-    if(materials.length||referenced.length)packet.file_access={opened:materials,
+    const unopened=(packet.inputs?.available??[]).filter(entry=>!entry.opened_as);
+    if(materials.length||referenced.length||unopened.length)packet.file_access={
+      ...(materials.length?{opened:materials}:{}),
       ...(referenced.length?{referenced}:{}),
-      variables:'The full files are available by variable. Use os.environ[variable] in Python through bash. A preview alone does not establish a calculation.'};
+      read_only:true,
+      ...(materials.length||referenced.length?{
+        variables:'The full files are read-only and bound by environment variables (os.environ[variable] in Python through bash). Never extract or write files inside the input directory; write temporary and output files in the current working directory (.). A preview alone does not establish a calculation.'
+      }:{}),
+      ...(unopened.length?{
+        unopened_notice:`${unopened.length} file(s) in inputs.available are not opened yet and do not exist in the working directory (.); call agent_resource_open(resource_id=...) (parallel calls allowed in one turn) for each file you need in bash.`
+      }:{})};
     const task=acceptedRequest?[{type:'text',text:JSON.stringify({original_request:acceptedRequest,
       current_user_selection_and_updates:instruction})}]:[{type:'text',text:instruction}];
     // The publication describes alternatives, not granted actions or evidence.
@@ -1025,9 +1054,21 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
       if(!calls.length)continuation={actionId:claim.request,prompt:'Apply the pending instruction.'};
     }else if(calls.length&&!accepted){
       // The SDK can reject malformed calls before beforeToolCall runs.
-      const diagnostic=calls.some(c=>c.name===workToolName)
-        ?'Invalid work decision. Check the schema. Use one deliver with basis or findings. Each finding needs current refs and either text or an offered field.'
-        :String(toolResults?.[0]?.content?.[0]?.text??'No selected action passed validation').slice(0,512);
+      // Strip echoed argument payloads so rejected drafts never re-enter diagnostics.
+      const rawToolError=String(toolResults?.[0]?.content?.[0]?.text??'').split(/\n\s*Received arguments:/)[0].trim();
+      const workCall=calls.find(c=>c.name===workToolName);
+      const sentKeys=workCall?.arguments&&typeof workCall.arguments==='object'&&!Array.isArray(workCall.arguments)
+        ?Object.keys(workCall.arguments):[];
+      const allowedKeys=Array.isArray(workKeys?.())?workKeys():[];
+      const disallowedKeys=allowedKeys.length?sentKeys.filter(k=>!allowedKeys.includes(k)):[];
+      const keyHint=disallowedKeys.length
+        ?` Disallowed key(s): ${disallowedKeys.join(', ')}. Allowed keys right now: ${allowedKeys.join(', ')}.`
+        :(allowedKeys.length?` Allowed keys right now: ${allowedKeys.join(', ')}.`:'');
+      const diagnostic=workCall
+        ?(rawToolError
+          ?`Invalid agent_work arguments: ${rawToolError.slice(0,240)}.${keyHint} Call active tools directly or write <capstone-answer>...</capstone-answer> when ready.`
+          :'Invalid work decision. Check the schema. Use one deliver with basis or findings. Each finding needs current refs and either text or an offered field.')
+        :(rawToolError||'No selected action passed validation').slice(0,512);
       await request('invalid',{request:claim.request,diagnostic});
     }else if(!calls.length&&Object.values(claim.view.limits).some(row=>row.status==='running')){
       await request('yield',{request:claim.request});

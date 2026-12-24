@@ -15,7 +15,7 @@ from typing import TypedDict
 from capability_agent.runtime import work_reference
 from capability_agent.runtime.work_graph import digest, require
 
-from .reader_policy import STAGING_ROUTES
+from .reader_policy import MATERIAL_BINDING_ROUTES, STAGING_ROUTES
 
 
 OPEN = "agent_resource_open"
@@ -179,7 +179,27 @@ class NativeMaterials:
         if not self.records or not isinstance(command, str):
             return []
         names = set(re.findall(r"\bCAPSTONE_INPUT_[1-9][0-9]*\b", command))
-        return [_identity(self.records[key]) for key, variable in self.variables.items() if variable in names][:16]
+        matched_ids = {
+            key for key in self.records
+            if (f"resources/{key}" in command
+                or (len(key) >= 12 and re.search(rf"(?<![A-Za-z0-9_-]){re.escape(key)}(?![A-Za-z0-9_-])", command)))
+        }
+        has_dynamic_prefix = bool(re.search(r"(?<![A-Za-z0-9_])CAPSTONE_INPUT_(?![1-9][0-9]*\b)", command))
+        resources_root = str(self.root / "resources")
+        stripped_specific = command
+        for key in matched_ids:
+            stripped_specific = stripped_specific.replace(f"{resources_root}/{key}", "")
+        has_input_root = len(self.root.parts) >= 2 and resources_root in stripped_specific
+        mode = MATERIAL_BINDING_ROUTES[bool(names), bool(matched_ids), has_dynamic_prefix, has_input_root]
+        if mode == "none":
+            return []
+        if mode == "bulk":
+            return [_identity(row) for row in self.records.values()][:32]
+        return [
+            _identity(self.records[key])
+            for key, variable in self.variables.items()
+            if variable in names or key in matched_ids
+        ][:32]
 
     def current_bytes(self, source):
         """The new owner must verify its own staged bytes, even on a cache hit."""

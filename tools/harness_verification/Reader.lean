@@ -419,6 +419,70 @@ theorem nonTextNeverUpgrades (c : Bool) :
     resolveEntryMode c false .omitted = .standard := by
   cases c <;> rfl
 
+-- Material input binding for isolated bash commands.
+-- An unrelated command must bind no resources; explicit variable/ID references
+-- stay specific; dynamic CAPSTONE_INPUT_ iteration or task resources/ root
+-- scans select bulk binding (still intersected with opened resources by host).
+inductive MaterialBindMode where
+  | none | specific | bulk
+  deriving DecidableEq, Repr
+
+def resolveMaterialBinding (hasLiteral hasResourceId hasDynamicPrefix hasInputRoot : Bool) : MaterialBindMode :=
+  if hasDynamicPrefix || hasInputRoot then .bulk
+  else if hasLiteral || hasResourceId then .specific
+  else .none
+
+theorem unrelatedCommandBindsNone :
+    resolveMaterialBinding false false false false = .none := rfl
+
+theorem specificNeverBulk (l r : Bool) (h : l = true ∨ r = true) :
+    resolveMaterialBinding l r false false = .specific := by
+  cases l <;> cases r <;> simp_all [resolveMaterialBinding]
+
+theorem bulkOverridesSpecific (l r d p : Bool) (h : d = true ∨ p = true) :
+    resolveMaterialBinding l r d p = .bulk := by
+  cases l <;> cases r <;> cases d <;> cases p <;> simp_all [resolveMaterialBinding]
+
+theorem bindingRequiresExplicitSignal (l r d p : Bool) :
+    resolveMaterialBinding l r d p ≠ .none ↔ l = true ∨ r = true ∨ d = true ∨ p = true := by
+  cases l <;> cases r <;> cases d <;> cases p <;> decide
+
+-- Work-tool delivery schema and repair guidance must share one predicate so
+-- repair prompts never suggest agent_work.deliver when the schema omits it.
+def allowWorkDeliver (hasBasis indexed pending draftAdvance : Bool) : Bool :=
+  hasBasis && (indexed || pending) && !draftAdvance
+
+theorem draftAdvanceBlocksDeliver (b i p : Bool) :
+    allowWorkDeliver b i p true = false := by
+  cases b <;> cases i <;> cases p <;> rfl
+
+theorem noBasisBlocksDeliver (i p a : Bool) :
+    allowWorkDeliver false i p a = false := by
+  cases i <;> cases p <;> cases a <;> rfl
+
+theorem repairGuidanceConsistent (b i p a : Bool) :
+    allowWorkDeliver b i p a = true ↔ b = true ∧ (i = true ∨ p = true) ∧ a = false := by
+  cases b <;> cases i <;> cases p <;> cases a <;> decide
+
+-- Pure local-file compact sessions (no published gateway read graph) omit the
+-- multi-field graph-mutation changes schema (op/reason/bind/follow/repeat).
+def allowWorkChanges (compact published hasGrants indexed : Bool) : Bool :=
+  if !compact then true
+  else if !published then false
+  else indexed || hasGrants
+
+theorem compactLocalOmitsChanges (g i : Bool) :
+    allowWorkChanges true false g i = false := by
+  cases g <;> cases i <;> rfl
+
+theorem nonCompactKeepsChanges (p g i : Bool) :
+    allowWorkChanges false p g i = true := by
+  cases p <;> cases g <;> cases i <;> rfl
+
+theorem compactGatewayChangesExact (g i : Bool) :
+    allowWorkChanges true true g i = true ↔ g = true ∨ i = true := by
+  cases g <;> cases i <;> decide
+
 end Reader
 
 #print axioms Reader.noObjectFallback
@@ -477,6 +541,16 @@ end Reader
 #print axioms Reader.explicitAlignedPreserved
 #print axioms Reader.nonCapstoneNeverUpgrades
 #print axioms Reader.nonTextNeverUpgrades
+#print axioms Reader.unrelatedCommandBindsNone
+#print axioms Reader.specificNeverBulk
+#print axioms Reader.bulkOverridesSpecific
+#print axioms Reader.bindingRequiresExplicitSignal
+#print axioms Reader.draftAdvanceBlocksDeliver
+#print axioms Reader.noBasisBlocksDeliver
+#print axioms Reader.repairGuidanceConsistent
+#print axioms Reader.compactLocalOmitsChanges
+#print axioms Reader.nonCompactKeepsChanges
+#print axioms Reader.compactGatewayChangesExact
 
 open Reader
 
@@ -542,3 +616,18 @@ def main : IO Unit := do
     for t in [false, true] do
       for req in [RequestedMode.omitted, .aligned, .standard] do
         IO.println s!"{c} {t} {repr req} {repr (resolveEntryMode c t req)}"
+  for l in [false, true] do
+    for r in [false, true] do
+      for d in [false, true] do
+        for p in [false, true] do
+          IO.println s!"{l} {r} {d} {p} {repr (resolveMaterialBinding l r d p)}"
+  for b in [false, true] do
+    for i in [false, true] do
+      for p in [false, true] do
+        for a in [false, true] do
+          IO.println s!"{b} {i} {p} {a} {allowWorkDeliver b i p a}"
+  for c in [false, true] do
+    for pub in [false, true] do
+      for g in [false, true] do
+        for idx in [false, true] do
+          IO.println s!"{c} {pub} {g} {idx} {allowWorkChanges c pub g idx}"

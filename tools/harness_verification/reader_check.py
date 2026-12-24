@@ -25,7 +25,11 @@ PROOFS = {"noObjectFallback", "failureHidden", "protocolSeparated", "fragmentHid
           "viewExact", "independentBody", "visibleView",
           "commitImpliesAdmitted", "unadmittedAlwaysRejected", "validCommitAccepted",
           "defaultEntersAligned", "explicitStandardFallback", "explicitAlignedPreserved",
-          "nonCapstoneNeverUpgrades", "nonTextNeverUpgrades"}
+          "nonCapstoneNeverUpgrades", "nonTextNeverUpgrades",
+          "unrelatedCommandBindsNone", "specificNeverBulk", "bulkOverridesSpecific",
+          "bindingRequiresExplicitSignal",
+          "draftAdvanceBlocksDeliver", "noBasisBlocksDeliver", "repairGuidanceConsistent",
+          "compactLocalOmitsChanges", "nonCompactKeepsChanges", "compactGatewayChangesExact"}
 FAULTS = [
     ("commitImpliesAdmitted", "&& admitted && draftOk", "&& draftOk"),
     ("unadmittedAlwaysRejected", "&& admitted && draftOk", "&& draftOk"),
@@ -38,6 +42,16 @@ FAULTS = [
     ("explicitAlignedPreserved", "| .aligned => .aligned", "| .aligned => .standard"),
     ("nonCapstoneNeverUpgrades", "if isCapstone && isText then .aligned", "if isText then .aligned"),
     ("nonTextNeverUpgrades", "if isCapstone && isText then .aligned", "if isCapstone then .aligned"),
+    ("unrelatedCommandBindsNone", "else .none", "else .specific"),
+    ("specificNeverBulk", "else if hasLiteral || hasResourceId then .specific", "else if hasLiteral || hasResourceId then .bulk"),
+    ("bulkOverridesSpecific", "if hasDynamicPrefix || hasInputRoot then .bulk", "if hasInputRoot then .bulk"),
+    ("bindingRequiresExplicitSignal", "else if hasLiteral || hasResourceId then .specific", "else if hasLiteral then .specific"),
+    ("draftAdvanceBlocksDeliver", "&& !draftAdvance", "&& true"),
+    ("noBasisBlocksDeliver", "hasBasis && (indexed || pending)", "(indexed || pending)"),
+    ("repairGuidanceConsistent", "(indexed || pending)", "indexed"),
+    ("compactLocalOmitsChanges", "else if !published then false", "else if !published then true"),
+    ("nonCompactKeepsChanges", "if !compact then true", "if !compact then false"),
+    ("compactGatewayChangesExact", "else indexed || hasGrants", "else indexed"),
     ("viewExact", "readable && same && fields", "same && fields"),
     ("viewExact", "readable && same && fields", "readable && fields"),
     ("viewExact", "readable && same && fields", "readable && same"),
@@ -178,12 +192,30 @@ def routes(lean):
             raise AssertionError(f"Unexpected commit gate decision {line}")
         commits[tuple(value == "true" for value in flags)] = tag
     entries = {}
-    for (c, t, req), line in zip(product(("false", "true"), ("false", "true"), ("omitted", "aligned", "standard")), values[184:], strict=True):
+    for (c, t, req), line in zip(product(("false", "true"), ("false", "true"), ("omitted", "aligned", "standard")), values[184:196], strict=True):
         tag = line.split(".")[-1]
         if tag not in {"aligned", "standard"} or line != f"{c} {t} Reader.RequestedMode.{req} Reader.AdmittedMode.{tag}":
             raise AssertionError(f"Unexpected entry mode decision {line}")
         entries[(c == "true", t == "true", req)] = tag
-    return table, materials, drafts, staging, literals, hints, deliverable, progress, assessments, views, commits, entries
+    mat_bindings = {}
+    for flags, line in zip(product(("false", "true"), repeat=4), values[196:212], strict=True):
+        tag = line.split(".")[-1]
+        if tag not in {"none", "specific", "bulk"} or line != f"{' '.join(flags)} Reader.MaterialBindMode.{tag}":
+            raise AssertionError(f"Unexpected material binding decision {line}")
+        mat_bindings[tuple(value == "true" for value in flags)] = tag
+    work_deliver = {}
+    for flags, line in zip(product(("false", "true"), repeat=4), values[212:228], strict=True):
+        prefix = " ".join(flags) + " "
+        if line not in (prefix + "true", prefix + "false"):
+            raise AssertionError(f"Unexpected work deliver decision {line}")
+        work_deliver[tuple(value == "true" for value in flags)] = line == prefix + "true"
+    work_changes = {}
+    for flags, line in zip(product(("false", "true"), repeat=4), values[228:], strict=True):
+        prefix = " ".join(flags) + " "
+        if line not in (prefix + "true", prefix + "false"):
+            raise AssertionError(f"Unexpected work changes decision {line}")
+        work_changes[tuple(value == "true" for value in flags)] = line == prefix + "true"
+    return table, materials, drafts, staging, literals, hints, deliverable, progress, assessments, views, commits, entries, mat_bindings, work_deliver, work_changes
 
 
 def main():
@@ -192,7 +224,7 @@ def main():
     args = parser.parse_args()
     lean = lean_binary()
     source = checked_source(SPEC)
-    table, materials, drafts, staging, literals, hints, deliverable, progress, assessments, views, commits, entries = routes(lean)
+    table, materials, drafts, staging, literals, hints, deliverable, progress, assessments, views, commits, entries, mat_bindings, work_deliver, work_changes = routes(lean)
     reject_mutations(lean, source, FAULTS, "Reader")
     data = json.dumps(table, indent=4) + "\n"
     py = '"""Generated from Reader.lean by reader_check.py --write."""\n\nROUTES = ' + data
@@ -216,6 +248,12 @@ def main():
     py += "".join(f"    {key!r}: {tag!r},\n" for key, tag in commits.items()) + "}\n"
     py += "\n# Capstone runtime, plain text input, requested work_mode (omitted/aligned/standard).\nENTRY_MODE = {\n"
     py += "".join(f"    {key!r}: {tag!r},\n" for key, tag in entries.items()) + "}\n"
+    py += "\n# Explicit variable, explicit resource id, dynamic CAPSTONE_INPUT_ prefix, task resources root.\nMATERIAL_BINDING_ROUTES = {\n"
+    py += "".join(f"    {key!r}: {tag!r},\n" for key, tag in mat_bindings.items()) + "}\n"
+    py += "\n# Has basis, indexed observations, pending reads, draft=='advance'.\nALLOW_WORK_DELIVER = {\n"
+    py += "".join(f"    {key!r}: {tag!r},\n" for key, tag in work_deliver.items()) + "}\n"
+    py += "\n# Compact mode, published gateway, has grants, indexed observations.\nALLOW_WORK_CHANGES = {\n"
+    py += "".join(f"    {key!r}: {tag!r},\n" for key, tag in work_changes.items()) + "}\n"
     for path, body in ((CLIENT, data), (PROGRESS, json.dumps(progress, indent=4) + "\n"), (SERVER, py)):
         if args.write:
             path.write_text(body)
@@ -224,8 +262,8 @@ def main():
     print(f"Lean verified {len(PROOFS)} publication theorems. Server and App match {len(table)} routes. "
           f"Server matches {len(materials)} material, {len(drafts)} draft, {len(staging)} staging, "
           f"{len(literals)} literal, {len(hints)} recovery and {len(deliverable)} handoff decisions. "
-          f"Server matches {len(assessments)} assessment, {len(views)} view, {len(commits)} commit-gate "
-          f"and {len(entries)} entry-mode decisions. App matches {len(progress)} progress decisions.")
+          f"Server matches {len(assessments)} assessment, {len(views)} view, {len(commits)} commit-gate, "
+          f"{len(entries)} entry-mode, {len(mat_bindings)} material-binding, {len(work_deliver)} work-deliver and {len(work_changes)} work-changes decisions. App matches {len(progress)} progress decisions.")
 
 
 if __name__ == "__main__":
