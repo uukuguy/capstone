@@ -3083,3 +3083,7 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-24 15:58 PR #841 合入 dev（b789f3a4a），以形式化验证优先收口 S01 实战暴露的四类通用执行链缺陷（Kernel 零改动，零样本硬编码）：`Reader.lean` 新增 `MaterialBindMode`/`allowWorkDeliver`/`allowWorkChanges` 共 10 条定理（合计 66 定理、69 组变异拦截）；`NativeMaterials.bindings` 支持字面变量、精确 `resource_id`、动态 `CAPSTONE_INPUT_` 与任务 `resources/` 扫描并保持无关命令零绑定；统一 `projectWorkTools` 与 `decisionBrief` 修复提示门控并隐藏纯本地模式图变更 `changes`；`compactWork` 注入 `.capstone-products.json` 多 `slot` 主交付卡契约与只读目录/未打开文件提示；非表格文件隐藏 `agent_series_analyze`；`trace_check.py` 锚定 TLC 汇总行正则并升至 `-Xmx2g`。Lean 7/7、pytest 与 Node 97/97 全绿；S01 Round 5 盲测 Track A（`thr_4446b7bdc837a91218b5`）自主产出双 `primary` JSON 交付卡且 HTTP 下载 SHA-256 一致（电压 96/104 站 `<0.01 kV`，TLC 61 & 288 事件 `rc=0`），Track B（`thr_ee79b06ee2485d9244f3`）第 1 轮精准去重 104 站且前 5 轮通过 TLC（`rc=0`），报告存 `runs/dky3-1223/validation-r5/REPORT.md`；同步完成样本 02（`runs/dky3-offline/02/README.md`，5,328 点）与 11 组历史候选库（`runs/dky3-offline-history/README.md`，89,475 事件/457 文件/0 缺失）离线验包；`local-dev` 已基于 `b789f3a4a` 同版重建就绪（镜像 `b57966da7ef9`，8/8 容器健康） [b789f3a4a]
 
 - 2026-12-24 · [电网振荡传播推演](../superpowers/specs/2026-12-24-grid-oscillation-report.md)登记为待排期提案，文档分支 `docs/grid-oscillation-report` 面向 dev。浙江 V4 样本与产品验收分开记录，下一步为授权范围内的脱敏夹具和断网复算。GitHub 通过进程级本地代理读取 dev。未改运行时或部署。
+
+## 2026-12-24
+
+- 19:11 #843 合入振荡汇报设计，明确演示准入和双制品验收，文档 CI 通过。ff6924825 → 3988f5013
