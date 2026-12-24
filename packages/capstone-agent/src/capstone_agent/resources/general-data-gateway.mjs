@@ -6,6 +6,12 @@ import {gatewayUseLedger,gatewayToolDescription} from './gateway-tool-use.mjs';
 import {setTimeout as wait} from 'node:timers/promises';
 import {observedAction} from './observed-action.mjs';
 import {createToolIdentityResolver} from './tool-identity.mjs';
+import {
+  checkNationalFeatureBatch,
+  checkNationalFeatureCall,
+  inspectNationalFeatureReceipt,
+  recordNationalFeatureFailure,
+} from './national-features-adapter.mjs';
 
 export function createHistoricalGatewayFollow(observations,catalog,admittedNames,invoke,deadlineAt=Infinity){
   const identities=createToolIdentityResolver(catalog,admittedNames);
@@ -167,6 +173,7 @@ function checkMappingReference(config,name,args){
 export async function validateGatewayBatch(config,calls,{signal,fetchImpl=globalThis.fetch}={}){
   const gateway=config.dataGateway;
   if(!gateway)throw Error('Batch preflight unavailable; no calls executed');
+  checkNationalFeatureBatch(gateway,calls);
   for(const call of calls)checkMappingReference(config,call?.name,call?.arguments);
   const remaining=Math.min(1800000,config.deadlineAt-Date.now());
   if(remaining<=0)throw Error('gateway task deadline exceeded');
@@ -326,6 +333,8 @@ function decisionContext(config,name,args,source,ref){
     context.gap_pointers=missing?['/gaps',...children]:children;
     context.stop_rule='Confirmed physical partition missing. Stop reads, shorter windows, alternative interfaces and repeated searches on that same partition for affected years. Reuse across mappings only with shared physical partition evidence. Check unresolved mappings separately. Continue only for a distinct unanswered question or an independently supported authorized source. Explain gaps without replacing inputs or inventing values.';
   }
+  const featureProjection=inspectNationalFeatureReceipt(gateway,name,args,source,ref);
+  if(featureProjection)context.national_features_projection=featureProjection;
   return context;
 }
 
@@ -352,6 +361,7 @@ export function createDataGatewayTools(config,{fetchImpl=globalThis.fetch,cwd=co
     async execute(callId,args,signal,_onUpdate,context){
       await resolveGatewayContracts(config,[name],{signal,fetchImpl});
       const observationPolicy=context?.[gatewayInvocationOptions];
+      checkNationalFeatureCall(gateway,name,args);
       checkMappingReference(config,name,args);
       signal?.throwIfAborted();
       if(stopped)throw new Error(stopped);
@@ -380,6 +390,9 @@ export function createDataGatewayTools(config,{fetchImpl=globalThis.fetch,cwd=co
         if(code==='gateway_transport_failed'&&executed===false&&retryable===true){
           throw new Error('gateway_transport_failed; not executed (transient gateway connection interruption); you may retry after a brief pause or continue other work.');
         }
+        if(code==='gateway_timeout'||response.status===429){
+          recordNationalFeatureFailure(gateway,name,args,{errorCode:response.status===429?'rate_limit':code});
+        }
         throw failure(code,resourceErrors.has(code)||response.status>=500,code==='gateway_arguments_invalid'?validation:[],gatewayStatus);
       }
       const value=await response.json(),receipt=value.observation;
@@ -394,7 +407,9 @@ export function createDataGatewayTools(config,{fetchImpl=globalThis.fetch,cwd=co
       const saved=savedToolObservation(result);
       let raw;try{raw=JSON.parse(value.result_json);}catch{}
       const source=raw?.structuredContent??raw;
-      const decision=saved&&value.is_error!==true?decisionContext(config,name,args,source,callId):{};
+      const decision=saved&&value.is_error!==true
+        ? decisionContext(config,name,args,source,callId)
+        : (()=>{const f=recordNationalFeatureFailure(gateway,name,args,{source,ref:callId});return f?{national_features_projection:{failure:f}}:{};})();
       const observation=saved&&{...saved,receipt,...(Object.keys(decision).length?{decision}:{}),
         observedAt:receipt.observed_at?Date.parse(receipt.observed_at):Date.now(),
         ok:value.is_error!==true&&!['error','failed','denied'].includes(source?.status)};

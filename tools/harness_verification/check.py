@@ -55,6 +55,15 @@ PRODUCT_DELIVERY_FAULTS = {
     "duplicate_receipt_padding": "PD8_DistinctMultiSlotDelivery",
 }
 
+NATIONAL_FEATURES_FAULTS = {
+    "nf1_unresolved_choice": "NF1_SerialDiscoveryToRead",
+    "nf2_retry_after_error": "NF2_StopOnFeatureError",
+    "nf3_minute_fallback_on_empty": "NF3_EmptyWindowNoMinuteFallback",
+    "nf4_old_gateway_month_call": "NF4_MonthlyCatalogGate",
+    "nf5_cross_gateway_reuse": "NF5_GatewaySessionIsolation",
+    "nf6_fuzzy_or_unready_case_load": "NF6_CaseLinkageStrictMatch",
+}
+
 
 def check(jar, directory, fault, expected, *, model="Harness"):
     config = (HERE / f"{model}.cfg").read_text().replace('"none"', json.dumps(fault))
@@ -102,6 +111,8 @@ def main():
     compare_grid_case(suite(jar, "GridCase", GRID_CASE_FAULTS))
     from product_delivery_replay import compare_product_delivery
     compare_product_delivery(suite(jar, "ProductDelivery", PRODUCT_DELIVERY_FAULTS))
+    from national_features_replay import compare_national_features
+    compare_national_features(suite(jar, "NationalFeatures", NATIONAL_FEATURES_FAULTS))
     from trace_replay import compare_observations
     compare_observations(jar)
 

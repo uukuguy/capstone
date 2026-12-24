@@ -35,6 +35,7 @@ from .gateway_model_artifact import (
 from .grid_case_catalog import ALL_ACTIONS, CASE_KINDS, KNOWN_ENGINES, _tool_input_schema_properties
 from .grid_case_policy_generated import admit_case_action
 from .grid_source_topology import EXCHANGE_SECONDS
+from .national_features_policy_generated import admit_feature_case_linkage
 
 EXECUTION_SCHEMA = "capstone-grid-case-execution/1"
 READ_PLAN_SCHEMA = "capstone-grid-case-read-plan/1"
@@ -551,6 +552,11 @@ def _projection_from_receipt(
         sanitized_review = _sanitize_metrics(receipt.get("baseline_review"))
         if sanitized_review:
             out["baseline_review"] = sanitized_review
+    for qkey in ("injection_verified", "thermal_rating_verified"):
+        if type(receipt.get(qkey)) is bool:
+            out[qkey] = receipt[qkey]
+    if "overload_claim_allowed" in receipt and type(receipt["overload_claim_allowed"]) is bool:
+        out["overload_claim_allowed"] = receipt["overload_claim_allowed"]
     if "section_recalc" in receipt and receipt["section_recalc"] is not None:
         out["section_recalc"] = deepcopy(receipt["section_recalc"])
     if "model_ref" in receipt and receipt["model_ref"] is not None:
@@ -873,6 +879,7 @@ def execute_national_case_action(
     expected_revision: int | None = None,
     admitted_engines: tuple[str, ...] = KNOWN_ENGINES,
     allow_demo: bool = False,
+    require_real_power_flow_ready: bool = False,
 ) -> dict[str, Any]:
     """Execute or recall a Lean-admitted national grid case action with zero model wakes."""
     receipts = _read_journal_receipts(work_journal)
@@ -952,6 +959,26 @@ def execute_national_case_action(
         engine_admitted = any(item in admitted_tuple for item in engines_list)
 
     # GC2: Enforce Lean GridCasePolicy table FIRST.
+    if require_real_power_flow_ready and not real_power_flow_ready:
+        offers = _legal_offers_for_case(
+            kind=kind,
+            demo_only=demo_only,
+            power_flow_ready=power_flow_ready,
+            real_power_flow_ready=real_power_flow_ready,
+            allow_demo=allow_demo,
+            engines=engines_list,
+            admitted_engines=admitted_tuple,
+        )
+        return _blocked_response(
+            revision=current_rev,
+            case_id=case_id,
+            observation_time=observation_time,
+            action=action,
+            engine=effective_engine,
+            gap="case_not_real_power_flow_ready",
+            next_offers=offers,
+        )
+
     if action not in EXECUTABLE_ACTIONS or not admit_case_action(
         True,
         kind,
@@ -1316,6 +1343,27 @@ def execute_national_case_action(
         evidence_ref = _clean_text(solve_out.get("evidence_ref"))
 
         authority_ok = _authority_matches_engine(authority_ref, effective_engine)
+        grant_quality = grant.get("quality") if isinstance(grant.get("quality"), Mapping) else {}
+        case_quality = case_item.get("quality") if isinstance(case_item.get("quality"), Mapping) else {}
+        raw_inj = grant_quality.get(
+            "injection_verified",
+            case_item.get("injection_verified", case_quality.get("injection_verified")),
+        )
+        raw_therm = grant_quality.get(
+            "thermal_rating_verified",
+            case_item.get("thermal_rating_verified", case_quality.get("thermal_rating_verified")),
+        )
+        injection_verified = raw_inj if type(raw_inj) is bool else None
+        thermal_rating_verified = raw_therm if type(raw_therm) is bool else None
+        overload_claim_allowed = admit_feature_case_linkage(
+            True,
+            True,
+            demo_only,
+            power_flow_ready,
+            real_power_flow_ready,
+            thermal_rating_verified is True,
+            "claim_overload",
+        )
         if raw_status == "converged" and artifact_ref and authority_ref and authority_ok and run_ref:
             delivered_offers = ["inspect_results", "open_topology"] if can_open_topo else ["inspect_results"]
             receipt = {
@@ -1342,6 +1390,9 @@ def execute_national_case_action(
                 "converged": True,
                 "overlay_allowed": True,
                 "claim_full_operating_case": can_claim_full,
+                "overload_claim_allowed": overload_claim_allowed,
+                **({"injection_verified": injection_verified} if injection_verified is not None else {}),
+                **({"thermal_rating_verified": thermal_rating_verified} if thermal_rating_verified is not None else {}),
                 "metrics": _sanitize_metrics(solve_out.get("metrics")),
                 "diagnostic_ref": diagnostic_ref,
                 "evidence_ref": evidence_ref,

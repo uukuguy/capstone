@@ -27,6 +27,8 @@ type GridCaseBase = {
   demo_only: boolean
   power_flow_ready: boolean
   real_power_flow_ready: boolean
+  injection_verified?: boolean
+  thermal_rating_verified?: boolean
   engines: string[]
   capability_tier: CapabilityTier
   allowed_actions: CaseAction[]
@@ -1163,6 +1165,21 @@ export default function GridCaseWorkspace({
                   {item.grid} · 北京时间 {formatBeijingMinute(item.observation_time)} · 算例{' '}
                   <code>{item.case_id.slice(0, 12)}</code>
                 </p>
+                {(item.injection_verified !== undefined || item.thermal_rating_verified !== undefined) && (
+                  <p className="gc-hint" data-testid="gc-quality-flags" role="status">
+                    {item.injection_verified !== undefined && (
+                      <span>{item.injection_verified ? '注入已核实' : '注入未核实'}</span>
+                    )}
+                    {item.injection_verified !== undefined && item.thermal_rating_verified !== undefined && ' · '}
+                    {item.thermal_rating_verified !== undefined && (
+                      <span>
+                        {item.thermal_rating_verified
+                          ? '热稳定限额已核实'
+                          : '热稳定限额未核实（不可据此判定设备过载）'}
+                      </span>
+                    )}
+                  </p>
+                )}
 
                 {item.kind === 'topology' && (
                   <section className="gc-card" aria-label="拓扑模型摘要">
