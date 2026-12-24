@@ -266,6 +266,7 @@ check-harness-lean:
 	uv run --project packages/capstone-agent python tools/harness_verification/product_delivery_check.py
 	uv run --project packages/capstone-agent python tools/harness_verification/national_features_check.py
 	uv run --project packages/capstone-agent python tools/harness_verification/requirement_delivery_check.py
+	uv run --project packages/capstone-agent python tools/harness_verification/oscillation_policy_check.py
 
 check-harness-handoff:
 	uv run --project packages/capstone-agent python tools/harness_verification/reader_check.py

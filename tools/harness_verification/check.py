@@ -73,6 +73,15 @@ REQUIREMENT_DELIVERY_FAULTS = {
     "rd6_stale_same_name_download": "RD6_DownloadDigestMatches",
 }
 
+OSCILLATION_DELIVERY_FAULTS = {
+    "od1_pmu_fallback_synthetic": "OD1_NoSyntheticUpgradeOrFallback",
+    "od2_silent_source_substitute": "OD2_ExplicitSourceNoSilentSubstitute",
+    "od3_stale_scenario_publish": "OD3_CurrentModelScenarioRevision",
+    "od4_disconnected_zero_filled": "OD4_DisconnectedNeverZeroFilled",
+    "od5_corrupt_zip_digest_deliver": "OD5_DualArtifactDigestMatch",
+    "od6_dynamic_frame_label_jump": "OD6_StaticFixedCameraLabels",
+}
+
 
 def check(jar, directory, fault, expected, *, model="Harness"):
     config = (HERE / f"{model}.cfg").read_text().replace('"none"', json.dumps(fault))
@@ -124,6 +133,8 @@ def main():
     compare_national_features(suite(jar, "NationalFeatures", NATIONAL_FEATURES_FAULTS))
     from requirement_delivery_replay import compare_requirement_delivery
     compare_requirement_delivery(suite(jar, "RequirementDelivery", REQUIREMENT_DELIVERY_FAULTS))
+    from oscillation_delivery_replay import compare_oscillation_delivery
+    compare_oscillation_delivery(suite(jar, "OscillationDelivery", OSCILLATION_DELIVERY_FAULTS))
     from trace_replay import compare_observations
     compare_observations(jar)
 
