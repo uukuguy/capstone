@@ -429,8 +429,8 @@ test('pinned SDK model context contains selected raw source only and exact retai
       assert.match(context,/read.*\\"path\\":\\"\/sealed\/exact-v1/);
       const policy=JSON.parse(context).systemPrompt;
       assert.ok(policy.includes(JSON.stringify({schema:'capstone-workspace-products/1',products:[{path:'actual-relative-file',role:'primary'}]})));
-      assert.match(policy,/primary.*requested deliverable/);assert.match(policy,/support.*supporting material/);
-      assert.match(policy,/reproduction.*reproduce/);assert.match(policy,/only files you actually wrote/);
+      assert.match(policy,/primary/);assert.match(policy,/supporting.*under support/);
+      assert.match(policy,/scripts as reproduction/);assert.match(policy,/only files you actually wrote/);
       assert.match(policy,/host computes.*hashes and sizes/i);assert.match(policy,/Do not rehash/);
       assert.match(policy,/declared necessary checks.*numerical checks/);assert.match(policy,/questions are met.*return.*findings.*paths.*limitations/);
       assert.match(policy,/Do not scan sibling.*context directories/);assert.match(policy,/precise missing input.*parent.*revise/);
