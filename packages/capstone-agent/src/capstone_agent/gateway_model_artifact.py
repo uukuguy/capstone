@@ -25,6 +25,7 @@ PUBLIC_QUALITY_KEYS = frozenset({
     'demo_only', 'power_flow_ready', 'real_power_flow_ready',
     'source_parameters_verified', 'switch_positions_verified',
     'operating_scenario_verified',
+    'injection_verified', 'thermal_rating_verified',
 })
 VALID_AUTHORITIES = frozenset({'grid-simulator', 'pypsa-model-authority'})
 ENGINE_AUTHORITIES = {'pandapower': 'grid-simulator', 'pypsa': 'pypsa-model-authority'}
@@ -377,7 +378,8 @@ class GatewayModelArtifactBroker:
         _digest(mapping.get('scenario_revision'))
         return mapping
 
-    def _national_metadata(self, data, validated_query, engine, allow_demo):
+    def _national_metadata(self, data, validated_query, engine, allow_demo, *,
+                           require_real_power_flow_ready=False):
         case_id = _digest(data.get('case_id'))
         if 'expected_case_id' in validated_query:
             _require(case_id == validated_query['expected_case_id'])
@@ -428,6 +430,8 @@ class GatewayModelArtifactBroker:
         _require(not (quality['real_power_flow_ready']
                       and (quality['demo_only'] or not quality['power_flow_ready'])))
         _require(allow_demo or not quality['demo_only'], 'model_artifact_demo_not_authorized')
+        if require_real_power_flow_ready:
+            _require(quality['real_power_flow_ready'] is True, 'model_artifact_real_power_flow_not_ready')
         _require(isinstance(data.get('source_gaps', []), list))
         for ref_key in ('selection_ref', 'source_snapshot_ref'):
             if data.get(ref_key) is not None:
@@ -649,11 +653,13 @@ class GatewayModelArtifactBroker:
                 temporary.unlink(missing_ok=True)
 
     async def stage_national_case(self, case_query, workspace, task_id, attempt_id, *,
-                                  engine, allow_demo=False, expires_at):
+                                  engine, allow_demo=False, require_real_power_flow_ready=False,
+                                  expires_at):
         """Stream a national grid case artifact and commit an authority-bound grant."""
         temporary = None
         try:
             _require(isinstance(engine, str) and engine in ENGINE_AUTHORITIES)
+            _require(type(require_real_power_flow_ready) is bool)
             authority = ENGINE_AUTHORITIES[engine]
             validated_query = _validate_case_query(case_query)
             _require(type(allow_demo) is bool)
@@ -661,7 +667,13 @@ class GatewayModelArtifactBroker:
             workspace, binding = _prepare_workspace(workspace, task_id, attempt_id, authority=authority)
             response = await self._call('get_national_grid_case', {**validated_query, 'engine': engine})
             metadata = response['data']
-            length = self._national_metadata(metadata, validated_query, engine, allow_demo)
+            length = self._national_metadata(
+                metadata,
+                validated_query,
+                engine,
+                allow_demo,
+                require_real_power_flow_ready=require_real_power_flow_ready,
+            )
             artifact_ref = metadata['artifact_ref']
             temporary, partial, observations = await self._stream_chunks_to_part(
                 workspace, response, metadata, artifact_ref, length,

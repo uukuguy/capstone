@@ -1445,6 +1445,8 @@ function parseGridCasePage(value: unknown): import('./GridCaseWorkspace').GridCa
       typeof row.demo_only !== 'boolean' ||
       typeof row.power_flow_ready !== 'boolean' ||
       typeof row.real_power_flow_ready !== 'boolean' ||
+      (row.injection_verified !== undefined && typeof row.injection_verified !== 'boolean') ||
+      (row.thermal_rating_verified !== undefined && typeof row.thermal_rating_verified !== 'boolean') ||
       !Array.isArray(row.engines) ||
       !row.engines.every(engine => typeof engine === 'string') ||
       typeof row.capability_tier !== 'string' ||

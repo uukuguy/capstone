@@ -124,6 +124,7 @@ COPY packages/capstone-agent/src/capstone_agent/__init__.py \
      packages/capstone-agent/src/capstone_agent/grid_case_catalog.py \
      packages/capstone-agent/src/capstone_agent/grid_case_execution.py \
      packages/capstone-agent/src/capstone_agent/grid_case_policy_generated.py \
+     packages/capstone-agent/src/capstone_agent/national_features_policy_generated.py \
      packages/capstone-agent/src/capstone_agent/incremental_artifacts.py \
      packages/capstone-agent/src/capstone_agent/native_llm_pool.py \
      packages/capstone-agent/src/capstone_agent/native_model_request_pool.py \
@@ -169,6 +170,8 @@ COPY configs/runtime/application-capacity.json \
      packages/capstone-agent/src/capstone_agent/resources/gateway-electrical-view-v1.schema.json \
      packages/capstone-agent/src/capstone_agent/resources/gateway-electrical-view-v2.schema.json \
      packages/capstone-agent/src/capstone_agent/resources/general-data-gateway.mjs \
+     packages/capstone-agent/src/capstone_agent/resources/national-features-adapter.mjs \
+     packages/capstone-agent/src/capstone_agent/resources/national-features-policy-generated.mjs \
      packages/capstone-agent/src/capstone_agent/resources/general-domain-tools.mjs \
      packages/capstone-agent/src/capstone_agent/resources/mission-tools.mjs \
      packages/capstone-agent/src/capstone_agent/resources/resource-reference-tools.mjs \

@@ -63,6 +63,10 @@ const PREVIEW_PRIORITY_KEYS=new Set([
   'query_options','metric_ref','mapping_id','measurement_id','measurement_object_type','object_ref',
   'source_instance','source_revision','revision','missing_tables','missing_years','reason','scope',
   'data_source_id','non_empty','total_points','point_count','job_id','completed_shards','total_shards',
+  'daily_features','coverage','extrema_semantics','source_extrema','maximum','minimum',
+  'maximum_times','minimum_times','average','integral_power','missing_days','issues','warnings',
+  'choice_points','binding','method','timezone','bucket_duration_verified','month_coverage_verified',
+  'injection_verified','thermal_rating_verified','real_power_flow_ready',
 ]);
 const PREVIEW_HEAVY_ARRAY_KEYS=new Set([
   'points','rows','records','values','samples','recent_attempts','codes','windows',
@@ -172,6 +176,7 @@ function resolutionPreview(source,callId){
     source_fingerprint:data.source_fingerprint??provenance.source_fingerprint,
     source_instance:provenance.source_instance,snapshot_revision:data.snapshot?.revision??provenance.metadata_snapshot,
     source_accessed:data.source_accessed,
+    ...(Array.isArray(data.choice_points)&&data.choice_points.length?{choice_point_count:data.choice_points.length,choice_points_pointer:'/data/choice_points'}:{}),
     gap_reasons:Array.isArray(source.gaps)?source.gaps.slice(0,8).map(g=>g?.reason):[],
     actions_pointer:provenance.next_actions?.length?'/provenance/next_actions':undefined}};
 }

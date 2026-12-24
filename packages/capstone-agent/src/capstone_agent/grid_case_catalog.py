@@ -9,6 +9,7 @@ import re
 from .data_gateway_mcp import GatewayError
 from .grid_case_policy_generated import admit_case_action
 from .grid_source_topology import EXCHANGE_SECONDS
+from .national_features_policy_generated import admit_feature_case_linkage
 
 CASE_KINDS = ("topology", "branch", "section", "station_equivalent", "full")
 DEFAULT_SUPPORTED_CASE_KINDS = ("topology", "branch", "section", "full")
@@ -153,6 +154,12 @@ def project_case(row: object, kind: str, *, admitted_engines: tuple[str, ...] = 
         "engines": list(engines),
         "capability_tier": _capability_tier(kind, pf_ready, real_pf_ready),
     }
+    raw_quality = row.get("quality") if isinstance(row.get("quality"), dict) else {}
+    for qkey in ("injection_verified", "thermal_rating_verified"):
+        raw_flag = row[qkey] if qkey in row else raw_quality.get(qkey)
+        if raw_flag is not None:
+            _require(type(raw_flag) is bool)
+            out[qkey] = raw_flag
 
     if kind == "branch":
         _require(pf_ready is True and len(engines) >= 1)
@@ -409,4 +416,101 @@ async def case_page(access, args, *, admitted_engines: tuple[str, ...] = KNOWN_E
         "more": next_page is not None,
         "server_filtered": set(filtered_call) == set(call_args),
         "supported_case_kinds": _supported_case_kinds(schema_props, args["kind"]),
+    }
+
+
+def match_feature_timestamp_to_cases(
+    target_timestamp: str,
+    cases: list[dict],
+    *,
+    gateway_bound: bool = True,
+) -> dict:
+    """Strictly match a verified daily-feature timestamp to historical SGAI cases.
+
+    Never silently substitutes a nearby timestamp. Only admits loading when an
+    exact timestamp match exists and ``real_power_flow_ready`` is True.
+    """
+    target_iso = _iso_timestamp(target_timestamp)
+    target_dt = datetime.fromisoformat(target_iso)
+    candidates: list[dict] = []
+    exact_matches: list[dict] = []
+
+    for row in cases:
+        if not isinstance(row, dict) or not isinstance(row.get("observation_time"), str):
+            continue
+        try:
+            cand_iso = _iso_timestamp(row["observation_time"])
+            cand_dt = datetime.fromisoformat(cand_iso)
+        except (GatewayError, ValueError):
+            continue
+        delta_minutes = round((cand_dt - target_dt).total_seconds() / 60.0, 3)
+        raw_quality = row.get("quality") if isinstance(row.get("quality"), dict) else {}
+        injection_verified = row.get("injection_verified", raw_quality.get("injection_verified"))
+        thermal_rating_verified = row.get("thermal_rating_verified", raw_quality.get("thermal_rating_verified"))
+        entry = {
+            "case_id": row.get("case_id"),
+            "name": row.get("name"),
+            "grid": row.get("grid"),
+            "kind": row.get("kind"),
+            "observation_time": cand_iso,
+            "delta_minutes": delta_minutes,
+            "real_power_flow_ready": row.get("real_power_flow_ready") is True,
+            "injection_verified": injection_verified if type(injection_verified) is bool else None,
+            "thermal_rating_verified": thermal_rating_verified if type(thermal_rating_verified) is bool else None,
+        }
+        candidates.append(entry)
+        if delta_minutes == 0.0:
+            exact_matches.append((row, entry))
+
+    candidates.sort(key=lambda item: (abs(item["delta_minutes"]), item["observation_time"]))
+    if not exact_matches:
+        return {
+            "admitted": False,
+            "reason": "no_exact_timestamp_match",
+            "target_timestamp": target_iso,
+            "case": None,
+            "overload_claim_allowed": False,
+            "injection_verified": None,
+            "thermal_rating_verified": None,
+            "candidates": candidates[:16],
+        }
+
+    # Prefer an exact match that is real_power_flow_ready if multiple kinds share the timestamp.
+    exact_matches.sort(key=lambda pair: (0 if pair[1]["real_power_flow_ready"] else 1))
+    matched_row, matched_entry = exact_matches[0]
+    demo_only = matched_row.get("demo_only") is True
+    pf_ready = matched_row.get("power_flow_ready") is True
+    real_pf_ready = matched_row.get("real_power_flow_ready") is True
+    thermal_verified = matched_entry["thermal_rating_verified"] is True
+
+    can_read = admit_feature_case_linkage(
+        gateway_bound,
+        True,
+        demo_only,
+        pf_ready,
+        real_pf_ready,
+        thermal_verified,
+        "read_case_for_real_powerflow",
+    )
+    can_claim_overload = admit_feature_case_linkage(
+        gateway_bound,
+        True,
+        demo_only,
+        pf_ready,
+        real_pf_ready,
+        thermal_verified,
+        "claim_overload",
+    )
+    return {
+        "admitted": can_read,
+        "reason": "exact_match_ready" if can_read else (
+            "gateway_unbound" if not gateway_bound else "case_not_real_power_flow_ready"
+        ),
+        "target_timestamp": target_iso,
+        "case": matched_row if can_read else None,
+        "matched_case_id": matched_entry["case_id"],
+        "overload_claim_allowed": can_claim_overload,
+        "injection_verified": matched_entry["injection_verified"],
+        "thermal_rating_verified": matched_entry["thermal_rating_verified"],
+        "candidates": candidates[:16],
     }

@@ -1177,3 +1177,42 @@ it('does not re-hydrate stale controlled executionResult revision on transport s
   const secondExecArgs = (transportB.executeGridCase as ReturnType<typeof vi.fn>).mock.calls[1][0]
   expect(secondExecArgs.expected_revision).toBe(1)
 })
+
+it('displays injection_verified and thermal_rating_verified quality flags with overload notice', async () => {
+  const fullWithFlags = {
+    case_id: '7'.repeat(64),
+    grid: '安徽电网',
+    kind: 'full' as const,
+    name: '安徽电网峰值运行断面',
+    observation_time: '2026-12-18T12:38:00+08:00',
+    demo_only: false,
+    power_flow_ready: true,
+    real_power_flow_ready: true,
+    injection_verified: true,
+    thermal_rating_verified: false,
+    engines: ['pandapower'],
+    capability_tier: 'full_operating_case' as const,
+    allowed_actions: ['open_topology' as const, 'run_ac_powerflow' as const, 'claim_full_operating_case' as const],
+    bus_count: 200,
+    branch_count: 320,
+  }
+  const transport = {
+    gatewayBound: true,
+    gridCasePage: vi.fn().mockResolvedValue({
+      cases: [fullWithFlags],
+      more: false,
+      server_filtered: true,
+      supported_case_kinds: ['topology', 'branch', 'section', 'full'],
+    }),
+  } as unknown as HttpThreadTransport
+
+  render(<GridCaseWorkspace transport={transport} back={vi.fn()} draft={vi.fn()} />)
+  const kindSelect = await screen.findByRole('combobox', { name: /算例类别/ })
+  fireEvent.change(kindSelect, { target: { value: 'full' } })
+  const caseSelect = await screen.findByRole('combobox', { name: /选择历史算例/ })
+  fireEvent.change(caseSelect, { target: { value: fullWithFlags.case_id } })
+
+  const flags = await screen.findByTestId('gc-quality-flags')
+  expect(flags.textContent).toContain('注入已核实')
+  expect(flags.textContent).toContain('热稳定限额未核实（不可据此判定设备过载）')
+})
