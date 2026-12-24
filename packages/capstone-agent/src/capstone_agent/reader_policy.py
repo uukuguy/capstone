@@ -286,3 +286,23 @@ ALLOW_WORK_CHANGES = {
     (True, True, True, False): True,
     (True, True, True, True): True,
 }
+
+# Has basis, indexed observations, pending reads, draft=='advance'.
+REPAIR_ROUTES = {
+    (False, False, False, False): 'toolOnly',
+    (False, False, False, True): 'toolOnly',
+    (False, False, True, False): 'toolOnly',
+    (False, False, True, True): 'toolOnly',
+    (False, True, False, False): 'toolOnly',
+    (False, True, False, True): 'toolOnly',
+    (False, True, True, False): 'toolOnly',
+    (False, True, True, True): 'toolOnly',
+    (True, False, False, False): 'directTextOnly',
+    (True, False, False, True): 'toolOnly',
+    (True, False, True, False): 'workOrDirectText',
+    (True, False, True, True): 'toolOnly',
+    (True, True, False, False): 'workOrDirectText',
+    (True, True, False, True): 'toolOnly',
+    (True, True, True, False): 'workOrDirectText',
+    (True, True, True, True): 'toolOnly',
+}

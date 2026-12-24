@@ -185,6 +185,11 @@ export function allowWorkChanges(compact,published,hasGrants,indexed){
   if(!published)return false;
   return Boolean(indexed)||Boolean(hasGrants);
 }
+export function repairRoute(hasBasis,indexed,pending,draftAdvance){
+  if(!Boolean(hasBasis)||Boolean(draftAdvance))return 'toolOnly';
+  if(allowWorkDeliver(hasBasis,indexed,pending,draftAdvance))return 'workOrDirectText';
+  return 'directTextOnly';
+}
 
 // Change only the model-facing menu. The dispatcher, authority and exact
 // contracts remain at their original boundaries. No tool is auto-selected.
@@ -609,11 +614,16 @@ function decisionBrief(view,hasSessionWork=false){
   if(view.reason==='repair'){
     const hasBasis=Boolean(view.eligible_refs?.length||view.diagnostic_refs?.length||Object.keys(view.findings??{}).length);
     const indexed=Object.keys(view.index??{}).length||Object.keys(view.objects??{}).length;
-    const canDeliver=allowWorkDeliver(hasBasis,indexed,need.pending?.length,view.inputs?.draft==='advance');
-    return canDeliver
-      ?'Correct the rejected choice using existing results. Do not repeat completed reads. '+
-        'To report those results, write the final answer directly in <capstone-answer>...</capstone-answer> or use agent_work deliver with current refs in findings or basis.'
-      :'Correct the rejected choice. Call active tools (such as agent_resource_open or bash) directly to open and process the required inputs. Do not call agent_work deliver yet.';
+    const route=repairRoute(hasBasis,indexed,need.pending?.length,view.inputs?.draft==='advance');
+    if(route==='workOrDirectText'){
+      return 'Correct the rejected choice using existing results. Do NOT repeat completed reads, re-run finished computations, or overwrite saved output files. '+
+        'If your work is already complete, write ONLY the clean final answer in <capstone-answer>...</capstone-answer> or use agent_work deliver with current refs in findings or basis.';
+    }
+    if(route==='directTextOnly'){
+      return 'Correct the rejected choice using existing results. Do NOT repeat completed reads, re-run finished computations, or overwrite saved output files. '+
+        'If your work is already complete, write ONLY the clean final reader-facing answer directly in <capstone-answer>...</capstone-answer> without <capstone-work> tags inside the answer body. Do not call agent_work deliver.';
+    }
+    return 'Correct the rejected choice. Call active tools (such as agent_resource_open or bash) directly to open and process the required inputs. Do not call agent_work deliver yet.';
   }
   if(view.reason==='correction')return followupGuidance;
   if(view.reason==='instruction'||view.reason==='handoff'){

@@ -275,7 +275,7 @@ def test_materials_available_prioritizes_original_inputs_over_historical_product
     assert ids[0] == g_file["resource_id"]
     for u in uploaded:
         assert u["resource_id"] in ids[:11]
-    assert len(ids) == 32
+    assert len(ids) == 16
 
 
 def test_silent_discovery_gateway_sets_published_false_until_active():
@@ -290,3 +290,55 @@ def test_silent_discovery_gateway_sets_published_false_until_active():
     assert "published:gatewayActive" in sdk_src
     assert "./tmp/ (excluded from published products)" in work_src
     assert "instead of querying unrelated external catalogs" in work_src
+
+
+def test_repair_route_matches_lean_and_prevents_local_bash_recompute():
+    import subprocess
+    from capstone_agent.reader_policy import ALLOW_WORK_DELIVER, REPAIR_ROUTES
+    from capability_agent.runtime.work_graph import InvalidPlan
+    from capstone_agent.native_work import _enforce_commit_gate
+
+    # Lean policy table invariants:
+    # - Local bash task with completed basis (has_basis=True, indexed=False, pending=False, draft_advance=False)
+    #   must route to directTextOnly (never toolOnly, never workOrDirectText).
+    assert REPAIR_ROUTES[(True, False, False, False)] == "directTextOnly"
+    for has_basis in (False, True):
+        for indexed in (False, True):
+            for pending in (False, True):
+                for draft_adv in (False, True):
+                    route = REPAIR_ROUTES[(has_basis, indexed, pending, draft_adv)]
+                    if not has_basis or draft_adv:
+                        assert route == "toolOnly"
+                    elif ALLOW_WORK_DELIVER[(has_basis, indexed, pending, draft_adv)]:
+                        assert route == "workOrDirectText"
+                    else:
+                        assert route == "directTextOnly"
+
+    # Verify JS repairRoute matches Lean REPAIR_ROUTES on all 16 boolean combinations.
+    work_mjs = Path(__file__).resolve().parents[1] / "src/capstone_agent/resources/native-work.mjs"
+    js_check = (
+        f"import {{ repairRoute }} from {work_mjs.as_uri()!r};\n"
+        "const out = {};\n"
+        "for (const b of [false, true])\n"
+        "  for (const i of [false, true])\n"
+        "    for (const p of [false, true])\n"
+        "      for (const a of [false, true])\n"
+        "        out[`${b},${i},${p},${a}`] = repairRoute(b, i, p, a);\n"
+        "console.log(JSON.stringify(out));\n"
+    )
+    proc = subprocess.run(["node", "--input-type=module", "-e", js_check], capture_output=True, text=True, check=True)
+    js_routes = json.loads(proc.stdout)
+    for (b, i, p, a), expected in REPAIR_ROUTES.items():
+        key = f"{str(b).lower()},{str(i).lower()},{str(p).lower()},{str(a).lower()}"
+        assert js_routes[key] == expected
+
+    # Verify control-tag rejection explicitly warns against re-running completed computations.
+    with pytest.raises(InvalidPlan) as exc_info:
+        _enforce_commit_gate(
+            {"scope": {}, "nodes": {}},
+            "<capstone-work>{}</capstone-work>\n已完成计算。",
+            "formal-and-core/1",
+            check_metadata=False,
+        )
+    assert "Do NOT re-run completed computations" in str(exc_info.value)
+

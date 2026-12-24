@@ -183,20 +183,26 @@ def _presentation_rejection_diagnostic(answer: str, answer_format: str | None) -
         return (
             "Answer rejected by presentation gate: it contains reserved protocol markers or "
             "JSON keys (such as metrics, summary, findings, verdict, answer, decision) inside "
-            "a Markdown code block or unwrapped JSON. Reformat as clean Markdown prose/tables "
-            "without reserved protocol JSON blocks, or return a valid capstone-answer-view/1 object."
+            "a Markdown code block or unwrapped JSON. Do NOT re-run completed computations or "
+            "rewrite saved files; reformat as clean Markdown prose/tables without reserved "
+            "protocol JSON blocks, or return a valid capstone-answer-view/1 object."
         )
     if kind == "invalid":
         return (
             "Answer rejected by presentation gate: malformed JSON, unclosed fence, or invalid control "
-            "characters detected. Fix the formatting and resubmit a clean reader-facing answer."
+            "characters detected. Do NOT re-run completed computations or rewrite saved files; "
+            "fix the formatting and resubmit a clean reader-facing answer."
         )
     if answer_format == "formal-and-core/1":
         return (
             "Answer rejected by presentation gate: output must be clean reader-facing Markdown or a "
-            "valid capstone-answer-view/1 JSON object."
+            "valid capstone-answer-view/1 JSON object. Do NOT re-run completed computations or "
+            "rewrite saved files; resend only the clean reader-facing answer."
         )
-    return "Answer rejected by presentation gate: provide a clean reader-facing answer."
+    return (
+        "Answer rejected by presentation gate: provide a clean reader-facing answer. "
+        "Do NOT re-run completed computations or rewrite saved files."
+    )
 
 
 def _enforce_commit_gate(state, answer: str, answer_format: str | None, *, check_metadata: bool = True) -> None:
@@ -218,11 +224,16 @@ def _enforce_commit_gate(state, answer: str, answer_format: str | None, *, check
     if not has_body:
         raise InvalidPlan("Give one complete answer")
     if has_tag:
-        raise InvalidPlan("Give the answer without control tags")
+        raise InvalidPlan(
+            "Answer rejected: control tags (<capstone-work> or <capstone-answer>) appeared inside the answer body. "
+            "Do NOT re-run completed computations or rewrite saved files; resend ONLY the clean reader-facing answer "
+            "wrapped once in <capstone-answer>...</capstone-answer> without <capstone-work> or nested tags inside the answer."
+        )
     if is_meta:
         raise InvalidPlan(
             'deliver must contain the reader-facing answer text in the user language, '
-            'not JSON metadata such as {"basis": [...]}; put node ids in basis or findings.'
+            'not JSON metadata such as {"basis": [...]}; put node ids in basis or findings. '
+            'Do NOT re-run completed computations or rewrite saved files; resend only the clean answer.'
         )
     if not draft_ok and draft_error:
         raise InvalidPlan(draft_error)

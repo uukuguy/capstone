@@ -123,7 +123,7 @@ class NativeMaterials:
         original_inputs = [k for k in self.records if k not in self.historical]
         prior_products = [k for k in self.records if k in self.historical]
         ordered = dict.fromkeys([*(self.attached or ()), *original_inputs, *prior_products])
-        for key in list(ordered)[:32]:
+        for key in list(ordered)[:16]:
             row = self.records[key]
             summary = {k: row[k] for k in ("resource_id", "file_name", "media_type", "version", "size_bytes") if k in row}
             if self.attached is not None:
