@@ -447,6 +447,23 @@ theorem bindingRequiresExplicitSignal (l r d p : Bool) :
     resolveMaterialBinding l r d p ≠ .none ↔ l = true ∨ r = true ∨ d = true ∨ p = true := by
   cases l <;> cases r <;> cases d <;> cases p <;> decide
 
+-- Work-tool delivery schema and repair guidance must share one predicate so
+-- repair prompts never suggest agent_work.deliver when the schema omits it.
+def allowWorkDeliver (hasBasis indexed pending draftAdvance : Bool) : Bool :=
+  hasBasis && (indexed || pending) && !draftAdvance
+
+theorem draftAdvanceBlocksDeliver (b i p : Bool) :
+    allowWorkDeliver b i p true = false := by
+  cases b <;> cases i <;> cases p <;> rfl
+
+theorem noBasisBlocksDeliver (i p a : Bool) :
+    allowWorkDeliver false i p a = false := by
+  cases i <;> cases p <;> cases a <;> rfl
+
+theorem repairGuidanceConsistent (b i p a : Bool) :
+    allowWorkDeliver b i p a = true ↔ b = true ∧ (i = true ∨ p = true) ∧ a = false := by
+  cases b <;> cases i <;> cases p <;> cases a <;> decide
+
 end Reader
 
 #print axioms Reader.noObjectFallback
@@ -509,6 +526,9 @@ end Reader
 #print axioms Reader.specificNeverBulk
 #print axioms Reader.bulkOverridesSpecific
 #print axioms Reader.bindingRequiresExplicitSignal
+#print axioms Reader.draftAdvanceBlocksDeliver
+#print axioms Reader.noBasisBlocksDeliver
+#print axioms Reader.repairGuidanceConsistent
 
 open Reader
 
@@ -579,3 +599,8 @@ def main : IO Unit := do
       for d in [false, true] do
         for p in [false, true] do
           IO.println s!"{l} {r} {d} {p} {repr (resolveMaterialBinding l r d p)}"
+  for b in [false, true] do
+    for i in [false, true] do
+      for p in [false, true] do
+        for a in [false, true] do
+          IO.println s!"{b} {i} {p} {a} {allowWorkDeliver b i p a}"

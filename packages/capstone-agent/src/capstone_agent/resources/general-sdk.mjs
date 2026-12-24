@@ -2306,6 +2306,7 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
       invoke:config.invokeWorkRead,prepare:config.prepareWorkReads,steering,emit,project:workEvent,
       gatewayKnowledge:config.gatewayKnowledge??(config.alignment?.prior?{prior:config.alignment.prior,catalog_revision:''}:undefined),
       activeTools:()=>[...new Set([...(discovery?.activeToolNames()??[]),...(config.thinToolView?.loadedToolNames()??[])])].sort(),
+      workKeys:()=>config.workMenu?.allowedWorkKeys,
       bindInputs:items=>{config.workInputs=items;},
       bindRechecks:items=>{
         config.workCalculations??=new Map();

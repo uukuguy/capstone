@@ -209,3 +209,17 @@ def test_compact_work_exposes_multi_slot_manifest_and_readonly_file_access():
     assert "read_only:true" in work_src
     assert "Never extract or write files inside the input directory" in work_src
     assert "Invalid agent_work arguments:" in work_src
+    assert "allowWorkDeliver" in work_src
+    assert "unopened_notice" in work_src
+
+
+def test_allow_work_deliver_matches_lean_policy():
+    from capstone_agent.reader_policy import ALLOW_WORK_DELIVER
+
+    # Draft advance ALWAYS blocks agent_work.deliver (prevents repair-prompt contradiction).
+    for has_basis in (False, True):
+        for indexed in (False, True):
+            for pending in (False, True):
+                assert ALLOW_WORK_DELIVER[(has_basis, indexed, pending, True)] is False
+                expected = has_basis and (indexed or pending)
+                assert ALLOW_WORK_DELIVER[(has_basis, indexed, pending, False)] is expected
