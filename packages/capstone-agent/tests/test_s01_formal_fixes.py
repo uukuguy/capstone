@@ -211,6 +211,7 @@ def test_compact_work_exposes_multi_slot_manifest_and_readonly_file_access():
     assert "Invalid agent_work arguments:" in work_src
     assert "allowWorkDeliver" in work_src
     assert "unopened_notice" in work_src
+    assert "config.workMenu.allowedWorkKeys=Object.keys" in sdk_src
 
 
 def test_allow_work_deliver_matches_lean_policy():
