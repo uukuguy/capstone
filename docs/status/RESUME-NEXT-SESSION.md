@@ -1,8 +1,10 @@
 # Next-Session Handoff
 
-> Updated: 2026-12-25 13:39 CST end of session.
+> Updated: 2026-12-25 14:31 CST.
 
 ## TL;DR
+
+- #861 已合入 dev（`4936239b0`）。浙江低频振荡专题样页与通用地图独立，复用地理资产，入口见下方设计。无服务部署变更。
 
 - 2026-12-25 补充 · [全国总览和首批八个区域](../superpowers/specs/2026-12-25-grid-geography.md)已完成离线构建。打开 `data/grid-twin/geography/atlas/index.html`。P1 从 `national/index.json` 核对坐标和线路穿越，另验授权模型接入，不改变以下部署状态。
 
