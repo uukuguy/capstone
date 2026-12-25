@@ -2520,6 +2520,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 编号 | 工作包 | 来源 | 目标 | 状态 | 交付范围 |
 | --- | --- | --- | --- | --- | --- |
+| 861 | 电网地理底图 P0-G | feat/grid-geography-p0g | dev | MERGED | `4936239b0` [全国分块与八区域导航](../superpowers/specs/2026-12-25-grid-geography.md)离线工具通过 12 项测试及双层裁剪校验。跨区域业务模型与产品入口待 P1。 |
 | 858 | 电网振荡传播推演 P0 离线基准（Lean 4 + TLA+ + 线性化摇摆求解 + 静态站名布局 + UTF-8 HTML/ZIP 打包回读） | feat/grid-oscillation-p0-offline-1224 | dev | MERGED | `63a8f01c1` 按 [设计](../superpowers/specs/2026-12-24-grid-oscillation-report.md) 落地 P0 离线基准（Kernel 零改动，零省份/样本硬编码）：新增 Lean 4 `OscillationPolicy.lean` + `oscillation_policy_check.py`（14 定理/0 公理/14 故障变异拒绝/569 决策，接入 `Makefile` `check-harness-lean` 达 10 项 Lean 门禁）与 TLA+ `OscillationDelivery.tla`（`OD1`–`OD6` 6/6 反例与 Python 策略回放接入 `check.py`，全部 8 个 TLA+ 模型 + `WorkTrace` 零错通过）；新增 `tools/grid_oscillation/`（`model_bundle.py` / `swing_solver.py` / `static_layout.py` / `delivery_packager.py`）实现并列双回与独立邻站区分、显式源消歧、RK4 线性化摇摆方程与半步收敛/衰减核查、非连通站禁补零（`unknown_uncomputed`）、固定视角时间无关站名布局与零外联独立 HTML + UTF-8 ZIP 打包回读；脱敏合成单测与 `test_image_layer_order.py` 13/13 通过，Chrome 1380×850 离线独立 HTML 实测 201 帧布局改变 0 次、0 报错；部署版本未变。 |
 | 857 | local-dev 离线全角色重建 b56b4cd19 控制台账 | docs/local-dev-b56b4cd19-control-1224 | dev | MERGED | `585b772c7` 记录 `local-dev` 全角色重建至 `b56b4cd19`（共享后端 `d8155007e68d`、`general-pi` `5862238f3f36`，8/8 健康）并同步总览图。 |
 | 856 | dev 基准 407126bbc 与全 9 项 Lean 门禁及离线回放控制台账 | docs/offline-gates-replay-control-1224 | dev | MERGED | `b56b4cd19` 同步 PR #855 控制台账与总览，并作为 `local-dev` 离线全角色重建精确来源（后端 `d8155007e68d`、执行器 `5862238f3f36`，8/8 健康）。 |
