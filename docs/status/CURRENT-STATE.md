@@ -2,6 +2,8 @@
 
 ## Project Snapshot
 
+- 2026-12-25 · [P0-G 地理底图](../superpowers/specs/2026-12-25-grid-geography.md)完成离线构建与检查。全国两档各 154 个分块，首批八个省级入口。工具位于 `tools/grid_geography/`，数据在忽略目录 `data/grid-twin/geography/`。尚未加载全国业务网架或接入产品。
+
 - 2026-12-25 · [电网振荡传播推演](../superpowers/specs/2026-12-24-grid-oscillation-report.md)为电网算例扩展方向；P0 离线基准（Lean 4 / TLA+ 门禁、线性化摇摆求解、静态布局与零外联 HTML/UTF-8 ZIP 打包回读）位于 `tools/grid_oscillation/`，尚未接入产品入口或部署。
 
 - Project: Capstone Agent Framework

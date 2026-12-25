@@ -4,6 +4,8 @@
 
 ## TL;DR
 
+- 2026-12-25 补充 · [全国总览和首批八个区域](../superpowers/specs/2026-12-25-grid-geography.md)已完成离线构建。打开 `data/grid-twin/geography/atlas/index.html`。P1 从 `national/index.json` 核对坐标和线路穿越，另验授权模型接入，不改变以下部署状态。
+
 - 离线阶段全部五项交付已合入 `dev`（`6a0d9f908`，PR #849–#859，Kernel 零改动）：国调预计算特征形式化接入、Sample 02 多区域需求交付与 `object_id` 源编号拦截、历史案例 `d55705` 23,880 次轮询风暴根治与 6 组历史候选回归、全 10 项 Lean 门禁 / Node 699/699 基线清零与通用 5,328 点离线量测回放评测、以及电网振荡传播推演 P0 离线基准。
 - `local-dev`（`:5174` / `:8767`）已全角色重建并核验至 `b56b4cd19`（8/8 健康）；内网 `dky3-dev` / `dky3-canary` 运行 `3f95aec16`、`dky3-stable` 维持 `e812f6d2f` 未动。
 - 下一会话优先（待内网连通后）：在 `dky3-dev` / `dky3-canary` 实测国调预计算特征值，按需将最新 `dev`（`6a0d9f908`）滚动更新至 `dky3-dev` / `dky3-canary`，并启动 Sample 02 双场真实模型盲测与振荡推演 P1 多电网接入。

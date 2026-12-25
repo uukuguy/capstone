@@ -1,0 +1,122 @@
+{
+  "ETOPO_2022_v1_15s_N15E060_surface.tif": {
+    "url": "https://www.ngdc.noaa.gov/mgg/global/relief/ETOPO2022/data/15s/15s_surface_elev_gtif/ETOPO_2022_v1_15s_N15E060_surface.tif",
+    "sha256": "e017c961673fdcaeb361eaed185e7a644971ce3dac340ea6f08653fcaf9fb50a"
+  },
+  "ETOPO_2022_v1_15s_N15E075_surface.tif": {
+    "url": "https://www.ngdc.noaa.gov/mgg/global/relief/ETOPO2022/data/15s/15s_surface_elev_gtif/ETOPO_2022_v1_15s_N15E075_surface.tif",
+    "sha256": "784b8e820e77574a2efebd219bf9d6b4945511678cbe48cc41cbbe44d23de142"
+  },
+  "ETOPO_2022_v1_15s_N15E090_surface.tif": {
+    "url": "https://www.ngdc.noaa.gov/mgg/global/relief/ETOPO2022/data/15s/15s_surface_elev_gtif/ETOPO_2022_v1_15s_N15E090_surface.tif",
+    "sha256": "75795dd4a787b996698fe8efa717cd0d06b869dde4cf3c99e9ff3abb58457125"
+  },
+  "ETOPO_2022_v1_15s_N15E105_surface.tif": {
+    "url": "https://www.ngdc.noaa.gov/mgg/global/relief/ETOPO2022/data/15s/15s_surface_elev_gtif/ETOPO_2022_v1_15s_N15E105_surface.tif",
+    "sha256": "d2cb7e439d3d85805ea9f55f5c873286e73c63dcb8de6e2b3e16fb6e8882cbd0"
+  },
+  "ETOPO_2022_v1_15s_N15E120_surface.tif": {
+    "url": "https://www.ngdc.noaa.gov/mgg/global/relief/ETOPO2022/data/15s/15s_surface_elev_gtif/ETOPO_2022_v1_15s_N15E120_surface.tif",
+    "sha256": "219d5232373f911caac573fa82c1f39f7277041ad89cc547ab5cba193aa5b495"
+  },
+  "ETOPO_2022_v1_15s_N15E135_surface.tif": {
+    "url": "https://www.ngdc.noaa.gov/mgg/global/relief/ETOPO2022/data/15s/15s_surface_elev_gtif/ETOPO_2022_v1_15s_N15E135_surface.tif",
+    "sha256": "5b0a7c77c5333ebb65148a0b746bacc149f362a15964cafbbfcde62f79a1aee4"
+  },
+  "ETOPO_2022_v1_15s_N30E060_surface.tif": {
+    "url": "https://www.ngdc.noaa.gov/mgg/global/relief/ETOPO2022/data/15s/15s_surface_elev_gtif/ETOPO_2022_v1_15s_N30E060_surface.tif",
+    "sha256": "1ef4242fb2369ed6e20db6b4d3e02eba7a76cb3f1c2573f0b9b7daf27fad9182"
+  },
+  "ETOPO_2022_v1_15s_N30E075_surface.tif": {
+    "url": "https://www.ngdc.noaa.gov/mgg/global/relief/ETOPO2022/data/15s/15s_surface_elev_gtif/ETOPO_2022_v1_15s_N30E075_surface.tif",
+    "sha256": "cbb763175d331ed0222da35f357d3837aa8218aeda72e586974ef2a53f9027d4"
+  },
+  "ETOPO_2022_v1_15s_N30E090_surface.tif": {
+    "url": "https://www.ngdc.noaa.gov/mgg/global/relief/ETOPO2022/data/15s/15s_surface_elev_gtif/ETOPO_2022_v1_15s_N30E090_surface.tif",
+    "sha256": "1137f43b1420917ed5771aa8cd9acbf9060efa73393d4bc422b7aaca84499df5"
+  },
+  "ETOPO_2022_v1_15s_N30E105_surface.tif": {
+    "url": "https://www.ngdc.noaa.gov/mgg/global/relief/ETOPO2022/data/15s/15s_surface_elev_gtif/ETOPO_2022_v1_15s_N30E105_surface.tif",
+    "sha256": "00c261fe202e85fa20946c40f113024101784d3c555a2112774d54b404d5f0ea"
+  },
+  "ETOPO_2022_v1_15s_N30E120_surface.tif": {
+    "url": "https://www.ngdc.noaa.gov/mgg/global/relief/ETOPO2022/data/15s/15s_surface_elev_gtif/ETOPO_2022_v1_15s_N30E120_surface.tif",
+    "sha256": "5b46d290694fb0b5019b800334c6eb42157fe4fea0bc0b253c54424db924bb70"
+  },
+  "ETOPO_2022_v1_15s_N30E135_surface.tif": {
+    "url": "https://www.ngdc.noaa.gov/mgg/global/relief/ETOPO2022/data/15s/15s_surface_elev_gtif/ETOPO_2022_v1_15s_N30E135_surface.tif",
+    "sha256": "8df93492a06905657dc8041e73aa8c26422b0fbc957ea99e36168056cabbbd0d"
+  },
+  "ETOPO_2022_v1_15s_N45E060_surface.tif": {
+    "url": "https://www.ngdc.noaa.gov/mgg/global/relief/ETOPO2022/data/15s/15s_surface_elev_gtif/ETOPO_2022_v1_15s_N45E060_surface.tif",
+    "sha256": "ee60a106e40b40f744159519b4bac90df53d718cfda0e731d936842833695586"
+  },
+  "ETOPO_2022_v1_15s_N45E075_surface.tif": {
+    "url": "https://www.ngdc.noaa.gov/mgg/global/relief/ETOPO2022/data/15s/15s_surface_elev_gtif/ETOPO_2022_v1_15s_N45E075_surface.tif",
+    "sha256": "27cdc5ae5b0851f25de45902a86145c7f22ab49435a79cf1f6ae5f8fdb62be1c"
+  },
+  "ETOPO_2022_v1_15s_N45E090_surface.tif": {
+    "url": "https://www.ngdc.noaa.gov/mgg/global/relief/ETOPO2022/data/15s/15s_surface_elev_gtif/ETOPO_2022_v1_15s_N45E090_surface.tif",
+    "sha256": "4dd4fd30cd8ee5e7a1608f75e76a8a545c595c45812db5329934e4e1018b97ad"
+  },
+  "ETOPO_2022_v1_15s_N45E105_surface.tif": {
+    "url": "https://www.ngdc.noaa.gov/mgg/global/relief/ETOPO2022/data/15s/15s_surface_elev_gtif/ETOPO_2022_v1_15s_N45E105_surface.tif",
+    "sha256": "0054f4d258a9678ba55988b408a936d05de95e6e6d430c2a7ea123efc2cec7e0"
+  },
+  "ETOPO_2022_v1_15s_N45E120_surface.tif": {
+    "url": "https://www.ngdc.noaa.gov/mgg/global/relief/ETOPO2022/data/15s/15s_surface_elev_gtif/ETOPO_2022_v1_15s_N45E120_surface.tif",
+    "sha256": "6468864758e6eab87a6d5349280d5eab1764a1e239d8e944159b6eeb2396bf9a"
+  },
+  "ETOPO_2022_v1_15s_N45E135_surface.tif": {
+    "url": "https://www.ngdc.noaa.gov/mgg/global/relief/ETOPO2022/data/15s/15s_surface_elev_gtif/ETOPO_2022_v1_15s_N45E135_surface.tif",
+    "sha256": "3bc9f9dd2d6403b20e8d2b9e0142ef41c6d0c8ed2c79bdbac4531bb09862308e"
+  },
+  "ETOPO_2022_v1_15s_N60E060_surface.tif": {
+    "url": "https://www.ngdc.noaa.gov/mgg/global/relief/ETOPO2022/data/15s/15s_surface_elev_gtif/ETOPO_2022_v1_15s_N60E060_surface.tif",
+    "sha256": "600cb8b867b522e33240b63cdbb10d3537ae9f9f0e36c87f454cb2e9b7464605"
+  },
+  "ETOPO_2022_v1_15s_N60E075_surface.tif": {
+    "url": "https://www.ngdc.noaa.gov/mgg/global/relief/ETOPO2022/data/15s/15s_surface_elev_gtif/ETOPO_2022_v1_15s_N60E075_surface.tif",
+    "sha256": "7ee573dbcb1fbdd1a57df85ac833e0a27c451da844fc77c3cddb1e991094dfa8"
+  },
+  "ETOPO_2022_v1_15s_N60E090_surface.tif": {
+    "url": "https://www.ngdc.noaa.gov/mgg/global/relief/ETOPO2022/data/15s/15s_surface_elev_gtif/ETOPO_2022_v1_15s_N60E090_surface.tif",
+    "sha256": "1e8cbd05b3ca00164f78c9ca1032e82318e2253acca04f68a0997fcf0637a540"
+  },
+  "ETOPO_2022_v1_15s_N60E105_surface.tif": {
+    "url": "https://www.ngdc.noaa.gov/mgg/global/relief/ETOPO2022/data/15s/15s_surface_elev_gtif/ETOPO_2022_v1_15s_N60E105_surface.tif",
+    "sha256": "fb76fee09f9b921c1423eb7f74a50824890fd09ed923f35c9b2938bb2fc6a87f"
+  },
+  "ETOPO_2022_v1_15s_N60E120_surface.tif": {
+    "url": "https://www.ngdc.noaa.gov/mgg/global/relief/ETOPO2022/data/15s/15s_surface_elev_gtif/ETOPO_2022_v1_15s_N60E120_surface.tif",
+    "sha256": "065ee90ba10d2f1809e7f3de65acea561ba826c9dff06e7976d81aa5e776aea2"
+  },
+  "ETOPO_2022_v1_15s_N60E135_surface.tif": {
+    "url": "https://www.ngdc.noaa.gov/mgg/global/relief/ETOPO2022/data/15s/15s_surface_elev_gtif/ETOPO_2022_v1_15s_N60E135_surface.tif",
+    "sha256": "53730a0d400bad3b09f5210874a1364f82086a6324db597de4d094fe9ab9e6b6"
+  },
+  "ETOPO_2022_v1_60s_N90W180_surface.tif": {
+    "url": "https://www.ngdc.noaa.gov/mgg/global/relief/ETOPO2022/data/60s/60s_surface_elev_gtif/ETOPO_2022_v1_60s_N90W180_surface.tif",
+    "sha256": "9d27d4b8ea8e76977e2988bca667d7c8fa68b927355feffcddd6b4875a7fd08e"
+  },
+  "ne_10m_admin_1_states_provinces.zip": {
+    "url": "https://naturalearth.s3.amazonaws.com/10m_cultural/ne_10m_admin_1_states_provinces.zip",
+    "sha256": "efc59726337323058f9446210adc96673179cd344e053666ee3d28cb58ba2b05"
+  },
+  "ne_10m_populated_places.zip": {
+    "url": "https://naturalearth.s3.amazonaws.com/10m_cultural/ne_10m_populated_places.zip",
+    "sha256": "cd149186f03d2603e0410da399b980a4357d0ac32d3a2305a49ed3dffcc41d7b"
+  },
+  "world.200408.3x21600x10800.jpg": {
+    "url": "https://assets.science.nasa.gov/content/dam/science/esd/eo/images/bmng/bmng-base/august/world.200408.3x21600x10800.jpg",
+    "sha256": "926be7253be90a1fd57071a33afbfe7a712a2dfe0d5b5b4602bc5dfbcfdc2c89"
+  },
+  "world.200408.3x21600x21600.C1.jpg": {
+    "url": "https://assets.science.nasa.gov/content/dam/science/esd/eo/images/bmng/bmng-base/august/world.200408.3x21600x21600.C1.jpg",
+    "sha256": "3d7fe4fa9bb2c56d233e6e01e9212348604d9b6490f472710745a3b9ea4cd5cc"
+  },
+  "world.200408.3x21600x21600.D1.jpg": {
+    "url": "https://assets.science.nasa.gov/content/dam/science/esd/eo/images/bmng/bmng-base/august/world.200408.3x21600x21600.D1.jpg",
+    "sha256": "20f5b09793b0bdb949e9a3a996efa6eb6eacf8c98e40c646ea1f3be3059def5b"
+  }
+}
