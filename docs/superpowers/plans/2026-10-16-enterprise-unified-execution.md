@@ -1,9 +1,9 @@
 # Unified Enterprise Execution Implementation Plan
 
-## 2026-12-24 · 电网振荡传播推演与汇报网页（待排期）
+## 2026-12-25 · 电网振荡传播推演与汇报网页
 
-- 归属 national-grid-cases 专业扩展，见[设计与分阶段验收](../specs/2026-12-24-grid-oscillation-report.md)。本轮 `docs/grid-oscillation-report` → `dev` 只登记设计及项目状态，验收文档互链、待推进条目及总览图。未启动产品开发，不替换当前执行链工作。
-- 拟由应用、电网振荡专业包、注册计算服务与执行验证工具协作。浙江 V4 为受限离线样本。下一步先建立脱敏夹具，从输入断网复算，检查来源、标签稳定性和 HTML、ZIP 双制品可用性。
+- 归属 national-grid-cases 专业扩展，见[设计与分阶段验收](../specs/2026-12-24-grid-oscillation-report.md)。P0 工具基准已合入 #858。浙江 V4 为受限离线样本。
+- [P0-G 全国底图](../specs/2026-12-25-grid-geography.md)由离线地理工具负责，`feat/grid-geography-p0g` → `dev`。验收全国双层分块、跨省裁剪和浙江、江西、安徽、宁夏、四川、河北、辽宁、北京离线浏览。后续 P1 核对真实模型覆盖、轨迹裁剪与三维联动。
 - 后续用另一省网验证指定及缺省扰动源，再验收原会话恢复、汇报与对比。文件服务、专业动态计算及 PMU 分别准入，不阻挡合成演示基准。
 
 ## 2026-12-22 · national-grid-cases 数据网关真实电网算例专业分析能力（长期建设）

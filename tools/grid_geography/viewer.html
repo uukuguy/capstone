@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';img-src data:;script-src 'unsafe-inline';style-src 'unsafe-inline'">
+<title>全国地形总览 · Capstone</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#071925;color:#eef9ff;font:15px/1.5 system-ui,"PingFang SC",sans-serif}
+main{display:grid;grid-template-columns:278px minmax(0,1fr);min-height:100dvh}
+aside{background:#0c2331;padding:28px 22px;display:flex;flex-direction:column;border-right:1px solid #284452}
+.brand{letter-spacing:3px;font-weight:700;font-size:13px;color:#78dfce;display:flex;align-items:center;gap:10px}
+h1{margin:22px 0 6px;font-size:27px;letter-spacing:1px}p{color:#aec7d5;font-size:14px;margin:0 0 20px}
+button{border:1px solid #335364;color:#e3f3fb;background:#102e3f;cursor:pointer;font:inherit;min-height:44px;border-radius:7px;padding:8px 14px}
+button:hover{border-color:#82ead7}button:focus-visible,canvas:focus-visible{outline:3px solid #ffc469;outline-offset:2px}
+button[aria-pressed=true]{background:#95ebd5;border-color:#95ebd5;color:#092a31;font-weight:700}
+#home{text-align:left}#home span{float:right;font-size:12px;margin-top:3px}
+nav{display:grid;grid-template-columns:1fr 1fr;gap:9px}nav button{text-align:left}nav small{display:block;font-size:12px;opacity:.82}
+h2{font-size:14px;font-weight:500;letter-spacing:1px;color:#b2cad5;margin:22px 0 10px}
+footer{margin-top:auto;padding-top:28px;font-size:12px;color:#9cb9c9}
+section{min-width:0;display:flex;flex-direction:column;min-height:580px}
+header,.bottom{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:14px 22px;flex-wrap:wrap}
+header{border-bottom:1px solid #254151}strong{font-size:19px} #meta{color:#abc6d4;font-size:13px;display:block}
+#map{position:relative;flex:1;overflow:hidden;background:#051621;min-height:440px}
+canvas{width:100%;height:100%;position:absolute;inset:0;touch-action:none;cursor:grab}
+#pins{pointer-events:none;position:absolute;inset:0}
+#pins button{position:absolute;pointer-events:auto;min-height:32px;padding:3px 11px;letter-spacing:1px;background:#082333f5;color:#f3fcff;border:1px solid #93dccc;box-shadow:0 2px 8px #03142188}
+#pins button:hover{background:#146567}
+#zoom{position:absolute;right:16px;bottom:18px;display:grid;gap:6px}#zoom button{width:46px;padding:0;background:#082333ed;font-size:22px}
+.bottom{border-top:1px solid #254151;color:#bfd5df;font-size:13px;min-height:58px;font-variant-numeric:tabular-nums}
+#ramp{display:inline-block;width:95px;height:8px;margin:0 6px;background:linear-gradient(90deg,#134e57,#3c8489,#6c94b2,#e0e9e5)}
+@media(max-width:850px){main{display:flex;flex-direction:column}aside{padding:12px}h1{font-size:21px;margin:4px 0 9px}aside p,h2,nav small,.brand{display:none}nav{grid-template-columns:repeat(4,1fr);margin-top:7px;gap:5px}nav button{text-align:center;padding:4px}footer{padding-top:8px}header,.bottom{padding:9px 12px}section{min-height:72dvh}header button{padding:5px 9px}#zoom{right:6px;bottom:6px}}
+</style>
+<main>
+<aside><div class="brand"><svg width="29" height="27" viewBox="0 0 30 28" aria-hidden="true"><path d="M1 21L10 6 16 15 21 9 29 21Z M6 21L11 14 16 21" fill="none" stroke="currentColor" stroke-width="2"/></svg>CAPSTONE</div>
+<h1>全国地形导航</h1><p>选择省级区域查看地形与影像。<br>标记为导航位置，不代表厂站。</p>
+<button id="home">全国总览 <span>60″</span></button><h2>首批省级区域 · 8</h2><nav aria-label="区域"></nav>
+<label style="margin-top:14px;color:#bcd3df;font-size:14px"><input id="motion" type="checkbox"> 平滑切换</label>
+<footer>NOAA ETOPO 2022 · NASA Blue Marble<br>Natural Earth · 地理参考，非审定地图<br>离线浏览 · 不含电网业务数据</footer>
+</aside>
+<section><header><div><strong id="title" aria-live="polite"></strong><span id="meta"></span></div><div><button id="relief">地形晕渲</button> <button id="photo">卫星合成</button></div></header>
+<div id="map"><canvas tabindex="0" aria-label="地形图。方向键平移，加减键缩放，Home 复位，Escape 返回全国。"></canvas><div id="pins"></div>
+<div id="zoom"><button aria-label="放大" id="plus">+</button><button aria-label="缩小" id="minus">−</button><button aria-label="复位" id="reset">⌖</button></div></div>
+<div class="bottom"><span id="legend"></span><span id="pos">滚轮缩放 · 拖动平移 · Esc 返回全国</span></div>
+</section></main>
+<script>
+'use strict';
+const views=__VIEWS__;
+const $=s=>document.querySelector(s),cv=$('canvas'),ctx=cv.getContext('2d'),pins=$('#pins');
+let current=0,photo=false,img=null,z=1,dx=0,dy=0,drag=null,frame;
+let animation=0,homeCamera=[1,0,0];
+const motion=$('#motion'),reduced=matchMedia('(prefers-reduced-motion: reduce)');
+motion.checked=!reduced.matches;
+reduced.onchange=()=>{motion.checked=!reduced.matches;draw()};
+motion.onchange=()=>draw();
+const choices=[$('#home')];
+views.slice(1).forEach((r,i)=>{
+ const b=document.createElement('button');b.textContent=r.name;
+ const small=document.createElement('small');small.textContent=r.anchor[0]+' · 15″';b.append(small);
+ $('nav').append(b);choices.push(b);
+});
+choices.forEach((b,i)=>b.onclick=()=>select(i));
+function select(i){
+ const from=current,previous=img,origin=frame;
+ if(!current&&i)homeCamera=[z,dx,dy];
+ current=i;[z,dx,dy]=!i&&from?homeCamera:[1,0,0];
+ choices.forEach((b,k)=>b.setAttribute('aria-pressed',k===i));
+ $('#title').textContent=i?views[i].name+' · 区域地形':'全国 · 地理底图';
+ const t=views[i].terrain;
+ $('#meta').textContent=(i?'15″':'60″')+' 源高程 · '+Math.round(t.xmax-t.xmin)+' × '+Math.round(t.ymax-t.ymin)+' km · WGS 84';
+ $('#pos').textContent='滚轮缩放 · 拖动平移 · Esc 返回全国';
+ load(from!==i&&previous?.naturalWidth&&origin?.t===views[from].terrain?{from,previous,origin}:null)
+}
+function load(start=null){
+ cancelAnimationFrame(animation);animation=0;frame=null;
+ $('#photo').setAttribute('aria-pressed',photo);$('#relief').setAttribute('aria-pressed',!photo);
+ $('#legend').innerHTML=photo?'NASA · 2004 年 8 月合成影像':'陆地高程 0 <i id="ramp"></i> 7,500 m';
+ const picture=new Image();img=picture;pins.replaceChildren();
+ picture.onload=()=>{if(img===picture){draw();if(start&&motion.checked)fly(start)}};
+ picture.onerror=()=>{if(img===picture){ctx.clearRect(0,0,cv.width,cv.height);$('#pos').textContent='底图解码失败'}};
+ picture.src=photo?views[current].terrain.basemap:views[current].relief;
+}
+function fly({from,previous,origin}){
+ const W=cv.clientWidth,H=cv.clientHeight,target=frame,regional=from!==0&&current!==0;
+ const start=performance.now(),duration=regional?240:850;
+ function camera({cx,cy,k,t}){
+   const sx=k*t.kx,sy=k*t.ky;
+   return [t.lon0+(W/2-cx)/sx,t.lat0+(cy-H/2)/sy,sx,sy]
+ }
+ const a=camera(origin),b=camera(target);
+ function paint(pic,t,[lon,lat,sx,sy],alpha){
+   const w=2*t.xmax*sx/t.kx,h=2*t.ymax*sy/t.ky;
+   ctx.globalAlpha=alpha;
+   ctx.drawImage(pic,W/2+(t.lon0-lon)*sx-w/2,H/2+(lat-t.lat0)*sy-h/2,w,h)
+ }
+ function step(now){
+   const u=Math.max(0,Math.min(1,(now-start)/duration)),f=u*u*(3-2*u);
+   if(u===1){draw();return}
+   ctx.clearRect(0,0,W,H);
+   if(regional){paint(previous,origin.t,a,1-f);paint(img,target.t,b,f)}
+   else{
+     // The same geographic point projects to the same pixel in both layers.
+     const local=current?target.t:origin.t;
+     const cam=[0,0,a[2]*Math.pow(b[2]/a[2],f),a[3]*Math.pow(b[3]/a[3],f)];
+     // Keep the destination in view even on long zooms to small municipalities.
+     for(const [j,anchor] of [local.lon0,local.lat0].entries()){
+       const offset=(anchor-a[j])*a[j+2]*(1-f)+(anchor-b[j])*b[j+2]*f;
+       cam[j]=anchor-offset/cam[j+2]
+     }
+     const detail=current?f:1-f;
+     const blend=Math.max(0,Math.min(1,(detail-.72)/.28));
+     paint(current?previous:img,views[0].terrain,cam,1-blend*blend);
+     paint(current?img:previous,local,cam,blend);
+     ctx.globalAlpha=1;
+     const x=W/2+(local.lon0-cam[0])*cam[2],y=H/2+(cam[1]-local.lat0)*cam[3];
+     const w=2*local.xmax*cam[2]/local.kx,h=2*local.ymax*cam[3]/local.ky;
+     ctx.strokeStyle='#a6ffdf';ctx.lineWidth=1.5;ctx.strokeRect(x-w/2,y-h/2,w,h);
+     ctx.font='bold 15px system-ui';ctx.fillStyle='#082333';ctx.fillRect(x-31,y-16,62,32);
+     ctx.fillStyle='#e1fff7';ctx.fillText(views[current||from].name,x-15,y+5)
+   }
+   ctx.globalAlpha=1;animation=requestAnimationFrame(step)
+ }
+ pins.replaceChildren();step(start)
+}
+function draw(){
+ cancelAnimationFrame(animation);animation=0;
+ if(!img||!img.naturalWidth)return;
+ const W=cv.clientWidth,H=cv.clientHeight,dpr=Math.min(2,devicePixelRatio),r=views[current],t=r.terrain;
+ cv.width=W*dpr;cv.height=H*dpr;ctx.scale(dpr,dpr);
+ const k=Math.min(W/(2*t.xmax),H/(2*t.ymax))*z,w=2*t.xmax*k,h=2*t.ymax*k;
+ dx=Math.min(Math.max(0,(w-W)/2),Math.max(-Math.max(0,(w-W)/2),dx));
+ dy=Math.min(Math.max(0,(h-H)/2),Math.max(-Math.max(0,(h-H)/2),dy));
+ const cx=W/2+dx,cy=H/2+dy;frame={cx,cy,k,t};
+ const pt=(x,y)=>[cx+x*k,cy-y*k];
+ ctx.drawImage(img,cx-w/2,cy-h/2,w,h);
+ ctx.strokeStyle='#ffffff20';ctx.lineWidth=.7;
+ for(let i=1;i<8;i++){
+  ctx.beginPath();ctx.moveTo(cx-w/2+w*i/8,cy-h/2);ctx.lineTo(cx-w/2+w*i/8,cy+h/2);
+  ctx.moveTo(cx-w/2,cy-h/2+h*i/8);ctx.lineTo(cx+w/2,cy-h/2+h*i/8);ctx.stroke()
+ }
+ if(current){
+  ctx.beginPath();for(const ring of t.province){ring.forEach(([x,y],j)=>j?ctx.lineTo(...pt(x,y)):ctx.moveTo(...pt(x,y)));ctx.closePath()}
+  ctx.strokeStyle='#042536';ctx.lineWidth=3.5;ctx.stroke();ctx.strokeStyle='#a6ffdf';ctx.lineWidth=1.6;ctx.stroke()
+ }
+ pins.replaceChildren();
+ const points=current?t.city_labels:views.slice(1).map(a=>({name:a.name,x:(a.anchor[1]-t.lon0)*t.kx,y:(a.anchor[2]-t.lat0)*t.ky}));
+ const taken=[[W-62,H-174,W,H]];
+ const coords=points.map(p=>pt(p.x,p.y));
+ points.forEach((p,i)=>{
+   const [x,y]=coords[i];if(x<1||y<1||x>W-1||y>H-1)return;
+   const a=current?Math.max(45,p.name.length*14+14):62,b=current?23:33;
+   const offsets=current?[[10,0],[-a-10,0],[-a/2,-26],[-a/2,26]]:
+     [[20,-17],[-a-20,16],[17,18],[-a-17,-18],[7,-52],[-a-7,51],[35,-65],[-a-35,66],[28,65],[-a-28,-67],[65,0],[-a-65,0]];
+   if(!current){
+     for(let dist=36;dist<=185;dist+=12){
+       for(const side of [1,-1])for(const angle of [0,-.5,.5,-1,1,-1.45,1.45]){
+         offsets.push([side*dist*Math.cos(angle)-a/2,dist*Math.sin(angle)])
+       }
+     }
+   }
+   for(const [u,v] of offsets){
+     const l=x+u,top=y+v-b/2,right=l+a,bot=top+b;
+     if(l<3||top<3||right>W-3||bot>H-3||taken.some(([A,B,C,D])=>l<C+4&&top<D+4&&right>A-4&&bot>B-4))continue;
+     if(!current&&coords.some(([X,Y])=>X>l-5&&X<right+5&&Y>top-5&&Y<bot+5))continue;
+     taken.push([l,top,right,bot]);
+     if(current){
+       ctx.fillStyle='#031724d9';ctx.fillRect(l,top,a,b);ctx.font='bold 13px system-ui';ctx.fillStyle='#fff';ctx.fillText(p.name,l+7,top+16)
+     }else{
+       ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(l+a/2,top+b/2);ctx.strokeStyle='#b5f6ea';ctx.lineWidth=1.2;ctx.stroke();
+       const btn=document.createElement('button');btn.style.cssText='left:'+l+'px;top:'+top+'px;width:'+a+'px;height:'+b+'px;padding:0';
+       btn.textContent=p.name;btn.onclick=()=>select(i+1);pins.append(btn)
+     }
+     ctx.beginPath();ctx.arc(x,y,current&&i?3:5,0,Math.PI*2);ctx.fillStyle=current&&i?'#ecffff':'#ffd087';ctx.fill();ctx.strokeStyle='#052638';ctx.lineWidth=1.5;ctx.stroke();break;
+   }
+ })
+}
+function zoom(m,x=cv.clientWidth/2,y=cv.clientHeight/2){
+ const old=z;z=Math.max(1,Math.min(8,z*m));dx=dx*z/old+(x-cv.clientWidth/2)*(1-z/old);dy=dy*z/old+(y-cv.clientHeight/2)*(1-z/old);draw()
+}
+$('#plus').onclick=()=>zoom(1.4);$('#minus').onclick=()=>zoom(1/1.4);$('#reset').onclick=()=>zoom(0);
+$('#photo').onclick=()=>{photo=true;load()};$('#relief').onclick=()=>{photo=false;load()};
+cv.onwheel=e=>{e.preventDefault();zoom(e.deltaY>0?.85:1/.85,e.offsetX,e.offsetY)};
+cv.onpointerdown=e=>{cv.setPointerCapture(e.pointerId);drag=[e.clientX-dx,e.clientY-dy]};
+cv.onlostpointercapture=()=>drag=null;
+cv.onpointermove=e=>{
+ if(drag){dx=e.clientX-drag[0];dy=e.clientY-drag[1];draw()}
+ if(!frame||animation)return;
+ const {cx,cy,k,t}=frame,x=(e.offsetX-cx)/k,y=(cy-e.offsetY)/k;
+ $('#pos').textContent=Math.abs(x)>t.xmax||Math.abs(y)>t.ymax?'移入底图查看坐标':(t.lon0+x/t.kx).toFixed(3)+'° E   '+(t.lat0+y/t.ky).toFixed(3)+'° N'
+};
+document.onkeydown=e=>{
+ if(e.key==='Escape'){select(0);return}
+ if(e.target!==cv)return;
+ if(e.key==='Home')zoom(0);if(e.key==='+'||e.key==='=')zoom(1.4);if(e.key==='-')zoom(1/1.4);
+ if(e.key.startsWith('Arrow')){e.preventDefault();dx+=({ArrowLeft:40,ArrowRight:-40}[e.key]||0);dy+=({ArrowUp:40,ArrowDown:-40}[e.key]||0);draw()}
+};
+new ResizeObserver(draw).observe(cv);select(0)
+</script></html>
