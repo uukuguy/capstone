@@ -173,6 +173,12 @@ HTTP 服务只监听 loopback，首次启动在忽略的 `.capstone-agent/` 状�
 
 ## Hosted App and deployment
 
+### 默认对话与按需执行
+
+直接在工作会话或 Copilot 中发送普通文本。确认应用、Worker、general-pi 和前端来自同一提交，嵌入方同步 Copilot 包。通用执行器默认 `CAPSTONE_AUTONOMOUS_WORK=1`，需发布 `capstone-conversation-entry/1`。显式设为 `0` 或沿用旧执行器时保留原有执行链路。新版界面不提供“仅回答”开关。恢复的旧草稿若注明工具已禁用，可清除旧限制后重新提交。旧客户端显式的禁用约束仍生效。
+
+按[分层验收清单](reviews/2026-12-27-conversation-entry.md)核对首轮主请求、工具回执和研究启动时机。单看页面最终答复无法判断实际链路。
+
 ### Agent session goals
 
 On a build that includes Agent goal mode, enter `/goal <objective>` in the existing
