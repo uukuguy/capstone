@@ -13,9 +13,12 @@ it('keeps the full process and reply in the conversation and anchors actions abo
         activities:[{id:'call1',label:'核验原始数据',source:'tool',status:'completed'}]}}}]}
     disabled={false} isRunning={false} activity={[]} onSend={async()=>{}} onCancel={async()=>{}}/>)
   const chat=within(view.container)
+  expect(chat.getByLabelText('答复摘要').textContent).toBe('核验通过。')
+  fireEvent.click(chat.getByRole('button',{name:'展开完整回答'}))
   expect(chat.queryByLabelText('答复摘要')).toBeNull()
   expect(chat.queryByLabelText('执行过程摘要')).toBeNull()
   expect(chat.queryByRole('button',{name:'查看执行详情'})).toBeNull()
+  fireEvent.click(chat.getByRole('button',{name:'查看执行过程'}))
   const process=chat.getByText('核验原始数据').closest('details')!
   const formal=chat.getByText('完整核验依据。').closest('.capstone-answer-content')!
   const action=chat.getByRole('button',{name:'查看此指令电网图'})

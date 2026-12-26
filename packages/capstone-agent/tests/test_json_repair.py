@@ -103,3 +103,22 @@ def test_answer_presentation_accepts_report_key_and_repairs_lenient_envelope() -
     assert obj is not None
     assert obj["verdict"] == "已生成对比结论。"
     assert obj["report"]["worthy"] is True
+
+
+def test_repair_preserves_original_appendix_across_offset_changes() -> None:
+    suffix = '说明，保留原文。\n{"another":"answer"}'
+    for body in ('"verdict":"已完成核验","findings":["正常",],', '"verdict":"已完成核验",', '"verdict":"核验 } 后\n完成"'):
+        result = detect_and_repair_json_object('{"schema":"' + SCHEMA + '",' + body + '}\n' + suffix)
+        assert result is not None and result.appendix == suffix
+        assert result.repaired
+
+
+def test_repair_cannot_choose_conflicting_deliveries_or_exceed_decoder_depth() -> None:
+    for body in (
+        '"verdict":"A","verdict":"B"',
+        '"verdict":"A""verdict":"B",',
+        '"verdict":"A","table":{"limits":["B"]},"limits":["C"]',
+        '"verdict":"A","findings":' + '[' * 16 + '"B"' + ']' * 16,
+        '"verdict":"A","findings":' + '[' * 2400 + '"B"' + ']' * 2400,
+    ):
+        assert resolve_answer_layout('{"schema":"' + SCHEMA + '",' + body + '}') is None

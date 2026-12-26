@@ -40,14 +40,30 @@ def _unwrap_envelope(raw: str) -> tuple[str, list[str]]:
 
 
 def _try_raw_decode(text: str) -> tuple[dict[str, Any] | None, int]:
-    for strict in (True, False):
-        try:
-            decoded, end_idx = json.JSONDecoder(strict=strict).raw_decode(text)
-            if isinstance(decoded, dict):
-                return decoded, end_idx
-        except ValueError:
-            continue
-    return None, 0
+    from .answer_presentation import unique_fields
+
+    try:
+        decoded, end_idx = json.JSONDecoder(object_pairs_hook=unique_fields).raw_decode(text)
+    except json.JSONDecodeError:
+        return None, 0
+    if not isinstance(decoded, dict):
+        return None, 0
+    _check_depth(decoded)
+    return decoded, end_idx
+
+
+# A valid answer table needs four containers. Allow room for misnesting
+# without making acceptance depend on the host interpreter's recursion limit.
+_MAX_VIEW_DEPTH = 16
+
+
+def _check_depth(value: Any, depth: int = 0) -> None:
+    if not isinstance(value, (dict, list)):
+        return
+    if depth >= _MAX_VIEW_DEPTH:
+        raise ValueError("answer nesting exceeds view limit")
+    for item in value.values() if isinstance(value, dict) else value:
+        _check_depth(item, depth + 1)
 
 
 def _next_non_ws(text: str, pos: int) -> tuple[str, int]:
@@ -57,9 +73,11 @@ def _next_non_ws(text: str, pos: int) -> tuple[str, int]:
     return (text[pos], pos) if pos < n else ("", n)
 
 
-def _normalize_chars_and_quotes(text: str, repairs: list[str]) -> str:
+def _normalize_chars_and_quotes(text: str, repairs: list[str]) -> tuple[str, str]:
     """Escape raw newlines/tabs inside strings, normalize fullwidth punctuation outside strings,
-    and escape unescaped inner double quotes inside string values."""
+    and escape unescaped inner double quotes inside string values.
+    Return the original suffix separately. Repair can change character offsets.
+    """
     out: list[str] = []
     in_str = False
     esc = False
@@ -134,6 +152,8 @@ def _normalize_chars_and_quotes(text: str, repairs: list[str]) -> str:
             continue
 
         # Outside string
+        if ch in {"{", "["} and len(stack) >= _MAX_VIEW_DEPTH:
+            raise ValueError("answer nesting exceeds view limit")
         if ch in {"“", "”"}:
             out.append('"')
             did_smart = True
@@ -172,11 +192,13 @@ def _normalize_chars_and_quotes(text: str, repairs: list[str]) -> str:
             i += 1
             continue
         if ch in {"}", "]"}:
-            if stack and stack[-1] == ch:
-                stack.pop()
-            expecting_key = False
             out.append(ch)
             i += 1
+            if stack and stack[-1] == ch:
+                stack.pop()
+                if not stack:
+                    break
+            expecting_key = False
             continue
         if ch == ":":
             expecting_key = False
@@ -197,7 +219,7 @@ def _normalize_chars_and_quotes(text: str, repairs: list[str]) -> str:
         repairs.append("smart_punctuation_normalized")
     if did_inner_quote:
         repairs.append("unescaped_inner_quote_fixed")
-    return "".join(out)
+    return "".join(out), text[i:].strip()
 
 
 def _fix_commas(text: str, repairs: list[str]) -> str:
@@ -402,8 +424,9 @@ def _hoist_misnested_sections(
             cleaned_sub = dict(sub)
             for k in stray:
                 val = cleaned_sub.pop(k)
-                if k not in result:
-                    result[k] = val
+                if k in result:
+                    raise ValueError("conflicting misnested answer sections")
+                result[k] = val
                 moved = True
                 hoisted_any = True
             result[container_key] = cleaned_sub
@@ -440,10 +463,22 @@ def detect_and_repair_json_object(
         else:
             return None
 
-    # Fast path: already valid JSON object.
-    decoded, end_idx = _try_raw_decode(candidate)
-    if decoded is not None:
-        repairs = list(envelope_repairs)
+    repairs = list(envelope_repairs)
+    try:
+        decoded, end_idx = _try_raw_decode(candidate)
+        if decoded is not None:
+            appendix = candidate[end_idx:].strip()
+        else:
+            body, appendix = _normalize_chars_and_quotes(candidate, repairs)
+            decoded, end_idx = _try_raw_decode(body)
+            if decoded is None:
+                body = _fix_commas(body, repairs)
+                decoded, end_idx = _try_raw_decode(body)
+            if decoded is None:
+                body = _balance_containers(body, repairs)
+                decoded, end_idx = _try_raw_decode(body)
+            if decoded is None or body[end_idx:].strip():
+                return None
         hoisted = _hoist_misnested_sections(
             decoded,
             expected_schema=expected_schema,
@@ -451,41 +486,13 @@ def detect_and_repair_json_object(
             hoistable_top_keys=hoistable_top_keys,
             repairs=repairs,
         )
-        appendix = candidate[end_idx:].strip()
-        structural = [r for r in repairs if r not in {"envelope_unwrapped", "code_fence_stripped"}]
-        return JsonRepairResult(
-            data=hoisted,
-            repaired=bool(structural),
-            repairs=tuple(dict.fromkeys(repairs)),
-            appendix=appendix,
-        )
-
-    # Structural repair pipeline (pure deterministic Python).
-    repairs = list(envelope_repairs)
-    stage1 = _normalize_chars_and_quotes(candidate, repairs)
-    decoded, end_idx = _try_raw_decode(stage1)
-    if decoded is None:
-        stage2 = _fix_commas(stage1, repairs)
-        decoded, end_idx = _try_raw_decode(stage2)
-        if decoded is None:
-            stage3 = _balance_containers(stage2, repairs)
-            decoded, end_idx = _try_raw_decode(stage3)
-            if decoded is not None:
-                end_idx = len(candidate)
-    if decoded is None:
+    except (ValueError, RecursionError):
+        # Never repair ambiguity (duplicate keys, conflicting sections) or
+        # decoder resource limits by silently choosing a partial delivery.
         return None
-
-    hoisted = _hoist_misnested_sections(
-        decoded,
-        expected_schema=expected_schema,
-        container_owned_keys=container_owned_keys,
-        hoistable_top_keys=hoistable_top_keys,
-        repairs=repairs,
-    )
-    appendix = candidate[end_idx:].strip() if end_idx < len(candidate) else ""
     return JsonRepairResult(
         data=hoisted,
-        repaired=True,
+        repaired=any(r not in {"envelope_unwrapped", "code_fence_stripped"} for r in repairs),
         repairs=tuple(dict.fromkeys(repairs)),
         appendix=appendix,
     )

@@ -3,7 +3,7 @@ from hashlib import sha256
 import json
 import re
 
-from .thread_products import checked_ref
+from .product_reference import checked_ref
 
 
 def selection_identity(value: object) -> str:

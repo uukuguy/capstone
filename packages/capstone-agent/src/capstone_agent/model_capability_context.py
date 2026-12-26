@@ -368,20 +368,20 @@ class ModelCapabilityContextOwner:
                 raise RuntimeError("model capability context owner is closed")
             if not self._sealed:
                 raise RuntimeError("model capability context owner is not sealed")
-            self._sweep_idle_locked(protected_key=key)
+            # Validate against the resident set before any eviction. A different
+            # profile subset could otherwise erase the conflicting snapshot.
             if any(cached_key[:4] == key[:4] and context.model_context != model_context
                    for cached_key, context in self._contexts.items()):
                 raise ValueError("model capability context snapshot drift")
+            for reference in references:
+                if reference not in self._adapters:
+                    raise KeyError(reference)
+            self._sweep_idle_locked(protected_key=key)
             existing = self._contexts.get(key)
             if existing is not None:
-                if existing.model_context != model_context:
-                    raise ValueError("model capability context snapshot drift")
                 pins, _ = self._usage[key]
                 self._usage[key] = pins, self._clock()
                 return existing
-            missing = [reference for reference in references if reference not in self._adapters]
-            if missing:
-                raise KeyError(missing[0])
             if len(self._contexts) >= self.max_contexts:
                 idle = [(last_used, cached_key) for cached_key, (pins, last_used) in self._usage.items() if pins == 0]
                 if not idle:

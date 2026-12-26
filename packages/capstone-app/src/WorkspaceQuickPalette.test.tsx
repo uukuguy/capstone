@@ -80,7 +80,7 @@ it('filters sessions & workbench actions, supports keyboard selection, and retur
   expect(document.activeElement).toBe(trigger)
 })
 
-it('filters SessionNavigation by search text and pinned filter without breaking headings', () => {
+it('keeps pinned topics accessible while collapsing and searching temporary sessions', () => {
   localStorage.setItem('capstone.session-pins:ws-filter', JSON.stringify(['thr_2']))
   const onOpenPalette = vi.fn()
 
@@ -96,11 +96,15 @@ it('filters SessionNavigation by search text and pinned filter without breaking 
   fireEvent.click(screen.getByRole('button', { name: '快捷面板' }))
   expect(onOpenPalette).toHaveBeenCalledTimes(1)
 
-  fireEvent.click(screen.getByRole('button', { name: '置顶' }))
+  expect(screen.getByRole('link', { name: /华东省间断面核查/ })).toBeTruthy()
+  const temporary = screen.getByRole('button', { name: /^临时会话/ })
+  fireEvent.click(temporary)
+  expect(temporary.getAttribute('aria-expanded')).toBe('false')
   expect(screen.queryByRole('link', { name: /华东省间断面核查/ })).toBeNull()
   expect(screen.getByRole('link', { name: /青山变电站台账分析/ })).toBeTruthy()
 
-  fireEvent.click(screen.getByRole('button', { name: '全部' }))
+  fireEvent.click(temporary)
+  expect(temporary.getAttribute('aria-expanded')).toBe('true')
   fireEvent.change(screen.getByRole('searchbox', { name: '搜索会话' }), { target: { value: '华东' } })
   expect(screen.getByRole('link', { name: /华东省间断面核查/ })).toBeTruthy()
   expect(screen.queryByRole('link', { name: /青山变电站台账分析/ })).toBeNull()

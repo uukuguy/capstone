@@ -17,8 +17,8 @@ import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
-from urllib.request import urlopen
 
+from .internal_http import urlopen
 from .federated_catalog import FederatedThreadCatalog, build_catalog_from_documents
 from .harness import HarnessRuntime
 from .hosted import run_hosted_api

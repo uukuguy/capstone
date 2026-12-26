@@ -79,7 +79,9 @@ def _parse_json_mapping(raw: str | None) -> dict[str, Any]:
 
 def _build_verified_source_record(body: dict[str, Any]) -> dict[str, Any]:
     kind = str(body.get('kind') or 'reviewed_retrieval').strip()
-    source_payload = body.get('source') if isinstance(body.get('source'), dict) else body
+    source_payload = body.get('source')
+    if not isinstance(source_payload, dict):
+        source_payload = body
     try:
         if kind == 'grid_authority':
             return build_verified_grid_source(source_payload)

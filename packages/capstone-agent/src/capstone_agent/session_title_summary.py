@@ -148,6 +148,12 @@ def summary_input(service, claim):
             + '\n'.join(f'{i+1}. {text}' for i, text in enumerate(excerpts)))[:4096]
 
 
+def _title_allowed(claim, phase, snapshot=None):
+    # Background naming consumes a separate model request after completion.
+    return (phase == 'completed' and (claim.submission or {}).get('work_mode') != 'answer_only'
+            and not (snapshot is not None and snapshot.session_title and snapshot.session_title.source == 'user'))
+
+
 class TitleSummaryScheduler:
     def __init__(self, request=request_summary):
         self.request = request
@@ -157,7 +163,7 @@ class TitleSummaryScheduler:
     def submit(self, service, claim, phase):
         from .session_title_backfill import _focus
         selection = (claim.submission or {}).get('llm_selection')
-        if phase != 'completed' or not selection or not _focus(claim.instruction) or not self.slots.acquire(blocking=False):
+        if not _title_allowed(claim, phase) or not selection or not _focus(claim.instruction) or not self.slots.acquire(blocking=False):
             return
         def run():
             started = monotonic()
@@ -189,11 +195,10 @@ class TitleSummaryScheduler:
 
 
 def schedule_completed_title(service, claim, phase, snapshot=None):
-    if snapshot is not None and snapshot.session_title and snapshot.session_title.source == 'user':
-        return
     scheduler = getattr(service, '_title_summary_scheduler', None)
     if scheduler is not None:
         try:
-            scheduler.submit(service, claim, phase)
+            if _title_allowed(claim, phase, snapshot):
+                scheduler.submit(service, claim, phase)
         except Exception:
             pass  # Naming is never part of task completion admission.

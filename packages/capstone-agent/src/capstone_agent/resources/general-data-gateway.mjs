@@ -4,7 +4,8 @@ import {boundToolResult,readHistoricalObservation,savedToolObservation} from './
 import {createHash} from 'node:crypto';
 import {gatewayUseLedger,gatewayToolDescription} from './gateway-tool-use.mjs';
 import {setTimeout as wait} from 'node:timers/promises';
-import {observedAction} from './observed-action.mjs';
+import {isDeepStrictEqual} from 'node:util';
+import {automaticContinuation,observedAction} from './observed-action.mjs';
 import {createToolIdentityResolver} from './tool-identity.mjs';
 import {
   checkNationalFeatureBatch,
@@ -16,18 +17,10 @@ import {
 export function createHistoricalGatewayFollow(observations,catalog,admittedNames,invoke,deadlineAt=Infinity){
   const identities=createToolIdentityResolver(catalog,admittedNames);
   const allowedKeys=new Set(['historical_call_id','pointer','max_steps','max_wait_ms']);
-  const nextContinuation=(source)=>{
-    for(const ptr of ['/provenance/agent_guidance/next_actions/0','/provenance/next_actions/0','/data/next_action','/data/next']){
-      try{
-        const candidate=observedAction(new Map([['cur',{value:source,ok:true}]]),'cur',ptr);
-        if(candidate?.name&&candidate?.args)return candidate;
-      }catch{}
-    }
-    return null;
-  };
+  const nextContinuation=source=>automaticContinuation(source,tool=>identities.resolve(tool));
   return {
     name:'agent_gateway_follow',label:'Follow saved gateway action',executionRole:'orchestrator',
-    description:'Execute one exact action from an admitted historical gateway receipt, or set max_steps>1 to automatically advance/poll returned next_actions chains until completion. Supply its historical call ID and action pointer, for example /provenance/agent_guidance/next_actions/0. Never reconstruct action arguments.',
+    description:'Execute one exact action from an admitted historical gateway receipt. Set max_steps>1 to follow unique page or polling actions on that same tool until completion, a choice or a stop signal. Supply its historical call ID and action pointer, for example /provenance/agent_guidance/next_actions/0. Never reconstruct action arguments.',
     parameters:{type:'object',properties:{
       historical_call_id:{type:'string',minLength:1,maxLength:128},
       pointer:{type:'string',minLength:1,maxLength:512,pattern:'^/'},
@@ -58,12 +51,14 @@ export function createHistoricalGatewayFollow(observations,catalog,admittedNames
       }]]);
       const action=observedAction(records,item.tool_call_id,input.pointer);
       const name=identities.resolve(action.name);
+      if(maxSteps>1&&action.waitMs>maxWaitMs)throw Error('Returned wait exceeds the follow budget');
       if(action.waitMs>=deadlineAt-Date.now())throw Error('Returned wait exceeds the task deadline');
       if(action.waitMs)await wait(action.waitMs,undefined,{signal});
       signal?.throwIfAborted();
       let latest=await invoke(name,action.args,{callId:callId+':follow',signal});
       if(maxSteps===1)return {content:latest.content,isError:latest.isError};
       let stepsExecuted=1,waitedMs=action.waitMs||0;
+      const submitted=[action.args];
       while(stepsExecuted<maxSteps&&!latest.isError){
         signal?.throwIfAborted();
         let parsed;
@@ -74,18 +69,20 @@ export function createHistoricalGatewayFollow(observations,catalog,admittedNames
         }catch{parsed=undefined;}
         if(!parsed||typeof parsed!=='object')break;
         const state=parsed.data?.state;
-        if(parsed.status==='error'||state==='failed'||state==='cancelled'||state==='succeeded'||state==='completed'||parsed.data?.replan_required)break;
         const nextAction=nextContinuation(parsed);
-        if(!nextAction)break;
-        let nextName;
-        try{nextName=identities.resolve(nextAction.name);}catch{break;}
+        if(!nextAction||nextAction.name!==name||'preparation_ref' in nextAction.args||
+            ['job_ref','job_id'].some(key=>!isDeepStrictEqual(action.args[key],nextAction.args[key])))break;
+        const polling=state==='running'||state==='queued'||parsed.data?.background_running===true;
+        const sameJob=['job_ref','job_id'].some(key=>typeof action.args[key]==='string'&&action.args[key]);
+        if(!(polling&&sameJob)&&submitted.some(args=>isDeepStrictEqual(args,nextAction.args)))break;
         const stepWait=nextAction.waitMs>0?nextAction.waitMs:
           (state==='running'||state==='queued'||parsed.data?.background_running?1500:0);
         if(waitedMs+stepWait>maxWaitMs||stepWait>=deadlineAt-Date.now())break;
         if(stepWait>0){await wait(stepWait,undefined,{signal});waitedMs+=stepWait;}
         signal?.throwIfAborted();
         stepsExecuted++;
-        latest=await invoke(nextName,nextAction.args,{callId:`${callId}:follow:${stepsExecuted}`,signal});
+        submitted.push(nextAction.args);
+        latest=await invoke(nextAction.name,nextAction.args,{callId:`${callId}:follow:${stepsExecuted}`,signal});
       }
       return {
         content:[...latest.content,{type:'text',text:JSON.stringify({steps_executed:stepsExecuted,waited_ms:waitedMs})}],
@@ -98,7 +95,7 @@ export function createHistoricalGatewayFollow(observations,catalog,admittedNames
 export const gatewayInvocationOptions=Symbol('gatewayInvocationOptions');
 export const reusableGatewayRead=(schema,args)=>schema?.annotations?.readOnlyHint===true&&
   schema?.annotations?.idempotentHint===true&&schema?.annotations?.destructiveHint!==true&&
-  !['job_ref','preparation_ref'].some(key=>Object.hasOwn(args??{},key));
+  !['job_ref','job_id','preparation_ref'].some(key=>Object.hasOwn(args??{},key));
 const publicErrors=new Set(['gateway_arguments_invalid','gateway_request_invalid',
   'gateway_result_body_unavailable',
   'gateway_operation_retry_blocked',
@@ -385,10 +382,17 @@ export function createDataGatewayTools(config,{fetchImpl=globalThis.fetch,cwd=co
         throw failure('gateway_connection_failed',true);
       }
       if(!response.ok){
-        let code,validation,gatewayStatus,executed,retryable;
-        try{const body=await response.json();code=body.error;validation=body.validation_errors;gatewayStatus=body.gateway_observed_status;executed=body.executed;retryable=body.retryable;}catch{}
+        let code,validation,gatewayStatus,executed,retryable,sourceLimit;
+        try{const body=await response.json();code=body.error;validation=body.validation_errors;gatewayStatus=body.gateway_observed_status;sourceLimit=body.source_limit;executed=body.executed;retryable=body.retryable;}catch{}
         signal?.throwIfAborted();
         if(!publicErrors.has(code))code='gateway_request_failed';
+        if(retryable===false&&Number.isSafeInteger(sourceLimit?.retry_after_seconds)&&
+            sourceLimit.retry_after_seconds>=1&&sourceLimit.retry_after_seconds<=300&&
+            ['in_flight','cooldown','result_unknown'].includes(sourceLimit.reason)){
+          const situation=executed===false?'本次请求已在本地拦截。':'原请求结果未知。';
+          throw Error(situation+'网关回源受限，建议至少等待 '+sourceLimit.retry_after_seconds+
+            ' 秒。保留已有结果和任务编号，可查本地状态。请勿自动重放、换接口或拆分窗口。 code='+code);
+        }
         if(code==='gateway_transport_failed'&&executed===false&&retryable===true){
           throw new Error('gateway_transport_failed; not executed (transient gateway connection interruption); you may retry after a brief pause or continue other work.');
         }

@@ -980,3 +980,143 @@ def test_takeover_reservation_survives_commit_and_denies_second_destination(post
     finally:
         with store._connect() as connection:
             connection.execute('DELETE FROM capstone_threads WHERE thread_id = ANY(%s)', ([target_id, rival_id],))
+
+
+def test_answer_only_never_inherits_research_gateway_or_planner(chat_store, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from capstone_agent.native_task_context import research_policy_capabilities
+    from capstone_agent.pi_delegation import PiTaskRequest
+
+    store, thread_id = chat_store
+    executor = native_executor()
+    executor.capability.update({
+        'research_bridge_schemas': ['capstone-research-bridge/1'],
+        'delivery_review_schemas': ['capstone-delivery-review/1'],
+        'research_graph_schemas': ['capstone-enterprise-graph/2'],
+        'research_policy_profiles': research_policy_capabilities(),
+    })
+    def forbidden(*args, **kwargs):
+        raise AssertionError('an explicit conversation-only instruction cannot enter an execution path')
+    executor.execute_with_research = forbidden
+    store.set_native_executor(executor)
+    monkeypatch.setattr(store, 'gateway_admission', forbidden)
+    factory = IntentRuntimeFactory(forbidden, forbidden, forbidden, general_executor=executor,
+                                   native_research_root=tmp_path, unscoped_intent=True)
+    text = 'Explain the difference between a measured value and a forecast.'
+    first = command(store, thread_id, 'send_message', 'answer_only', payload={'text': text, 'work_mode': 'answer_only'})
+    receipt = store.submit_command(first)
+    assert receipt.status == 'accepted', receipt
+    assert store.submit_command(first) == receipt
+    if isinstance(store, PostgresThreadService):
+        store = PostgresThreadService(store.dsn)
+        store.set_native_executor(executor)
+        monkeypatch.setattr(store, 'gateway_admission', forbidden)
+    title_jobs = []
+    store._title_summary_scheduler = SimpleNamespace(submit=lambda *args: title_jobs.append(args))
+    result = run_pending_attempt(store, factory, worker_id='answer-worker', implementation_family='native')
+    assert result.status == 'completed', [e.payload for e in store.read_events(thread_id, 0).events if e.event_type == 'attempt_failed']
+    assert not title_jobs
+    assert len(executor.requests) == 1
+    request = executor.requests[0]
+    assert request.instruction == text
+    assert request.skill_scope is request.domain_tools is request.structural_context is None
+    assert request.research_binding is request.managed_workspace is None
+    native = request.to_document()['native_context']
+    assert native['work_mode'] == 'answer_only'
+    assert native['policy']['allowed_tools'] == [] and native['policy']['external_lookup_enabled'] is False
+    assert 'gateway_binding' not in native
+    for additions in ({'policy': {**native['policy'], 'allowed_tools': ['bash']}},
+                      {'gateway_binding': None}, {'deep_research': True}, {'materials': []},
+                      {'selected_task_source': {'thread_id': 't', 'attempt_id': 'a'}}):
+        with pytest.raises(ValueError):
+            PiTaskRequest.from_document({**request.to_document(), 'native_context': {**native, **additions}})
+    with pytest.raises(ValueError):
+        replace(request, managed_workspace='widen')
+    # A separately accepted instruction selects its own mode and retains text history.
+    monkeypatch.setattr(store, 'gateway_admission', type(store).gateway_admission.__get__(store))
+    work = store.snapshot(thread_id).works[0]
+    assert store.submit_command(command(store, thread_id, 'send_message', 'auto_followup',
+        work_id=work['work_id'], revision=work['revision'], payload={'text': 'Now check the source.'})).status == 'accepted'
+    claim = store.claim_attempt('followup', 30, implementation_family='native')
+    assert claim.submission['work_mode'] == 'aligned'
+    assert any(message['content'] == 'General answer' for message in claim.conversation_context.to_document()['messages'])
+
+
+def test_cancelled_answer_only_retry_cannot_regain_tools(chat_store, monkeypatch):
+    store, thread_id = chat_store
+    store.set_native_executor(native_executor())
+    monkeypatch.setattr(store, 'gateway_admission', lambda *_: pytest.fail("unexpected gateway admission"))
+    assert store.submit_command(command(store, thread_id, 'send_message', 'answer',
+        payload={'text': 'Explain this', 'work_mode': 'answer_only'})).status == 'accepted'
+    old = store.claim_attempt('old', 30)
+    store.finish_attempt(old, phase='cancelled', payload={})
+    work = store.snapshot(thread_id).works[0]
+    assert store.submit_command(command(store, thread_id, 'start_work', 'retry_answer',
+        work_id=work['work_id'], revision=work['revision'])).status == 'accepted'
+    retried = store.claim_attempt('retry', 30)
+    assert retried.instruction == 'Explain this'
+    assert retried.submission['work_mode'] == 'answer_only'
+    assert retried.submission['_native_execution']['application_profile']['profile_id'] == 'general-chat'
+
+
+@pytest.mark.parametrize("extra", [
+    {"work_selection": {}}, {"resource_profile": {}}, {"alignment_response": {}},
+    {"context_product_refs": [{}]}, {"attachment_refs": ["a"]}, {"material_refs": ["a"]},
+    {"source_attempt_id": "a"}, {"deep_research": True}, {"enabled_profiles": ["a"]},
+    {"input": {"kind": "skill_invocation", "text": "q", "skill_id": "a", "skill_version": "1"}},
+])
+def test_answer_only_cannot_downgrade_to_an_executable_input(extra):
+    from capstone_agent.thread_input import validate_submission, InputRejected
+    with pytest.raises(InputRejected):
+        validate_submission({"text": "q", "work_mode": "answer_only", **extra}, mode="capstone", objects=[])
+    with pytest.raises(InputRejected):
+        validate_submission({"text": "q", "work_mode": "answer_only"}, mode="pi_reference", objects=[])
+
+
+@pytest.mark.parametrize("modes", [("aligned", "answer_only"), ("answer_only", "aligned")])
+def test_retry_owns_exactly_the_last_cancelled_conversation_input(chat_store, modes):
+    store, thread_id = chat_store
+    store.set_native_executor(native_executor())
+    target = {}
+    for index, mode in enumerate(modes):
+        text = ["Do the original investigation", "Explain the previous question"][index]
+        receipt = store.submit_command(command(store, thread_id, "send_message", f"request_{index}",
+            **target, payload={"text": text, "work_mode": mode}))
+        assert receipt.status == "accepted", receipt
+        claim = store.claim_attempt("prior", 30)
+        assert claim.instruction == text
+        store.finish_attempt(claim, phase="cancelled", payload={})
+        work = store.snapshot(thread_id).works[0]
+        target = dict(work_id=work["work_id"], revision=work["revision"])
+    assert store.submit_command(command(store, thread_id, "start_work", "retry_last", **target)).status == "accepted"
+    claim = store.claim_attempt("retry", 30)
+    assert claim.instruction == claim.submission["input"]["text"] == text
+    assert claim.submission["work_mode"] == modes[-1]
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_answer_only_with_an_open_model_keeps_it_out_of_execution(monkeypatch, tmp_path, enabled):
+    thread_id = "thr_answer_with_model"
+    from test_thread_work_execution import professional_snapshot
+    snapshot = (professional_snapshot if enabled else _snapshot)(thread_id)
+    snapshot = replace(snapshot, minimum_protocol_version=2, session_type="enterprise-research")
+    store = InMemoryThreadService(snapshot)
+    store.set_available_families(frozenset({"native"}))
+    executor = native_executor()
+    store.set_native_executor(executor)
+    def forbidden(*a, **kw):
+        raise AssertionError("unexpected business read")
+    monkeypatch.setattr(store, "gateway_admission", forbidden)
+    store._input_catalog_provider = forbidden
+    before = store.snapshot(thread_id).active_model_context
+    receipt = store.submit_command(command(store, thread_id, "send_message", "text_only",
+        payload={"text": "Explain a busbar.", "work_mode": "answer_only", "enabled_profiles": []}))
+    assert receipt.status == "accepted", receipt
+    assert store.snapshot(thread_id).active_model_context == before
+    factory = IntentRuntimeFactory(forbidden, forbidden, forbidden, general_executor=executor,
+                                   native_research_root=tmp_path, unscoped_intent=True)
+    result = run_pending_attempt(store, factory, worker_id="answer-worker", implementation_family="native")
+    assert result.status == "completed", [e.payload for e in store.read_events(thread_id, 0).events if e.event_type == "attempt_failed"]
+    request, = executor.requests
+    assert request.structural_context is request.research_binding is request.domain_tools is None
+    assert "ieee39" not in str(request.to_document())

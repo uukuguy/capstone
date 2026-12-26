@@ -65,6 +65,30 @@ def test_failure_is_separate_naming_event_and_does_not_change_completion():
     assert service.snapshot('thr_failure').session_title.text == '比较运输方案'
 
 
+def test_answer_only_keeps_the_local_title_even_for_an_explicit_profile():
+    service = InMemoryThreadService(_snapshot('thr_answer'))
+    text = '请比较三种运输方案，并把成本、交付时间、风险和建议放进报告。'
+    complete(service, 'thr_answer', 'att_title', text)
+    calls = []
+    scheduler = TitleSummaryScheduler(lambda *args: calls.append(args))
+    claim = SimpleNamespace(thread_id='thr_answer', attempt=SimpleNamespace(attempt_id='att_title'),
+        instruction=text, submission={'llm_selection': {'profile_id': 'frozen-profile'}, 'work_mode': 'answer_only'})
+    before = service.snapshot('thr_answer').session_title
+    scheduler.submit(service, claim, 'completed')
+    scheduler.pool.shutdown()
+    assert not calls
+    assert service.snapshot('thr_answer').session_title == before
+    assert not any(event.event_type == 'session_title_summary' for event in service._events)
+
+
+def test_bad_naming_metadata_cannot_turn_a_committed_attempt_into_a_failure():
+    from capstone_agent.session_title_summary import schedule_completed_title
+    calls = []
+    service = SimpleNamespace(_title_summary_scheduler=SimpleNamespace(submit=lambda *args: calls.append(args)))
+    schedule_completed_title(service, SimpleNamespace(submission="damaged"), 'completed')
+    assert not calls
+
+
 def test_completion_hook_is_opt_in_and_runs_after_completion():
     service = InMemoryThreadService(_snapshot('thr_hook'))
     calls = []

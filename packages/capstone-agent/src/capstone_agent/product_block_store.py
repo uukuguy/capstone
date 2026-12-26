@@ -5,7 +5,7 @@ import re
 from uuid import uuid4
 
 from .artifacts import ObjectStore
-from .thread_products import checked_ref
+from .product_reference import checked_ref
 
 
 def _bytes(value):

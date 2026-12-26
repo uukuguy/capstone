@@ -2,10 +2,93 @@ from __future__ import annotations
 
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+import runpy
+import urllib.request
 
+import pytest
 from fastapi.testclient import TestClient
 
 from capstone_agent.worker_wake import WorkerWakeClient, create_wake_app, wake_token
+
+
+@pytest.fixture
+def private_origin(monkeypatch):
+    # Only loopback traffic, including the simulated environment proxy.
+    calls = []
+    class Handler(BaseHTTPRequestHandler):
+        redirect = False
+
+        def do_GET(self):
+            calls.append((self.path, bool(self.headers.get("Authorization"))))
+            if self.path.startswith("http"):
+                self.send_response(403)
+            elif self.redirect and self.path != "/elsewhere":
+                self.send_response(302)
+                self.send_header("Location", "/elsewhere")
+            elif self.path in ("/health", "/catalog"):
+                self.send_response(200)
+            else:
+                self.send_response(204)
+            self.end_headers()
+            if self.path == "/catalog":
+                self.wfile.write(b'{"ready":true}')
+
+        do_POST = do_GET
+
+        def log_message(self, *_args):
+            pass
+
+    with HTTPServer(("127.0.0.1", 0), Handler) as server:
+        origin = f"http://127.0.0.1:{server.server_port}"
+        for key in ("http_proxy", "HTTP_PROXY"):
+            monkeypatch.setenv(key, origin)
+        for key in ("no_proxy", "NO_PROXY"):
+            monkeypatch.setenv(key, "")
+        monkeypatch.setattr(urllib.request, "_opener", None)
+        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": .02}, daemon=True)
+        thread.start()
+        try:
+            yield origin, calls, Handler
+        finally:
+            server.shutdown()
+            thread.join(timeout=2)
+
+
+def test_internal_workers_ignore_environment_proxy(private_origin):
+    from capstone_agent.domain_tool_client import _request
+    from capstone_agent.federated_hosted import _probe_family
+    origin, calls, _ = private_origin
+    client = WorkerWakeClient(origin, "synthetic")
+    assert client.wake(attempts=1)
+    assert client.prepare_model("thr_fixture")
+    assert _probe_family(origin, sleep=lambda _: None)
+    assert _request(origin, "/catalog", "synthetic") == {"ready": True}
+    assert calls == [("/wake", True), ("/prepare-model", True), ("/health", False), ("/catalog", True)]
+
+
+def test_host_launch_probes_the_worker_itself(private_origin):
+    origin, calls, _ = private_origin
+    runtime = runpy.run_path(str(Path(__file__).resolve().parents[3] / "deploy/launch_host_runtime.py"))
+    startup = {"required_families": ["native"], "probe_timeout_seconds": 2, "timeout_seconds": 0}
+    runtime["wait_for_workers"]({"startup": startup}, {"CAPSTONE_FAMILY_HEALTH_URLS": "native=" + origin})
+    assert calls == [("/health", False)]
+
+
+def test_internal_workers_never_follow_redirects(private_origin, monkeypatch):
+    origin, calls, handler = private_origin
+    monkeypatch.setenv("no_proxy", "*")
+    handler.redirect = True
+    assert not WorkerWakeClient(origin, "synthetic").wake(attempts=1)
+    assert calls == [("/wake", True)]
+
+
+@pytest.mark.parametrize('address', ['file:///ignored', 'http://user@localhost', 'https://localhost/a#other'])
+def test_internal_transport_refuses_non_service_addresses(address):
+    from urllib.error import URLError
+    from capstone_agent.internal_http import urlopen
+    with pytest.raises(URLError, match="invalid internal service address"):
+        urlopen(address, timeout=1)
 
 
 def test_private_model_preparation_uses_thread_identity_without_provider_or_model_input():

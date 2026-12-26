@@ -751,7 +751,9 @@ describe('ThreadFixtureApp', () => {
     await screen.findByRole('textbox', { name: 'Thread 指令' })
     const request = '打开 case24_ieee_rts 电网模型'
     fireEvent.change(screen.getByRole('textbox', { name: 'Thread 指令' }), { target: { value: request } })
-    fireEvent.click(screen.getByRole('button', { name: '发送指令' }))
+    const send = screen.getByRole('button', { name: '发送指令' }) as HTMLButtonElement
+    await waitFor(() => expect(send.disabled).toBe(false))
+    fireEvent.click(send)
     await waitFor(() => expect(commands).toHaveLength(2))
     expect(commands[0]).toMatchObject({ kind: 'switch_model', payload: { model_id: 'case24_ieee_rts' }, expected_event_seq: 0 })
     expect(commands[1]).toMatchObject({ kind: 'send_auto', payload: { text: request }, expected_event_seq: 2 })

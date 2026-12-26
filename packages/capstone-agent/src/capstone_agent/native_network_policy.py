@@ -57,6 +57,7 @@ class NativeNetworkPolicy:
         self._lock = threading.RLock()
         self._enforced = False
         self._external = False
+        self._silent_deny = False
 
     def state(self) -> dict:
         with self._lock:
@@ -64,7 +65,17 @@ class NativeNetworkPolicy:
 
     def start(self):
         with self._lock:
-            self._apply(self._script(False))
+            try:
+                self._apply(self._script(False, silent_deny=self._silent_deny))
+            except subprocess.CalledProcessError as error:
+                # Some minimal kernels implement nf_tables but omit NFT_REJECT.
+                # Only retry a rejected startup transaction whose diagnostic
+                # identifies that exact rule. Keep every filter and allowlist.
+                if (self._enforced or error.returncode != 1 or not isinstance(error.stderr, str)
+                        or 'reject' not in error.stderr.splitlines()):
+                    raise
+                self._apply(self._script(False, silent_deny=True))
+                self._silent_deny = True
             self._enforced = True
             self._external = False
 
@@ -75,11 +86,12 @@ class NativeNetworkPolicy:
             if not self._enforced:
                 raise RuntimeError('network enforcement is not ready')
             if enabled != self._external:
-                self._apply(self._script(enabled))
+                self._apply(self._script(enabled, silent_deny=self._silent_deny))
                 self._external = enabled
             return self.state()
 
-    def _script(self, enabled: bool) -> str:
+    def _script(self, enabled: bool, *, silent_deny: bool = False) -> str:
+        deny = 'drop' if silent_deny else 'reject'
         # add is idempotent; flush and rebuild share one transaction. A service
         # restart must not append rules behind an earlier terminal reject.
         lines = ['add table inet capstone_tasks', 'flush table inet capstone_tasks']
@@ -105,11 +117,11 @@ class NativeNetworkPolicy:
                       'ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, '
                       '127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, '
                       '192.0.2.0/24, 192.168.0.0/16, 198.18.0.0/15, 198.51.100.0/24, '
-                      '203.0.113.0/24, 224.0.0.0/4, 240.0.0.0/4 } reject',
+                      '203.0.113.0/24, 224.0.0.0/4, 240.0.0.0/4 } ' + deny,
                       'meta nfproto ipv4 accept',
                       # Only global unicast IPv6. Reject translation/tunnel and
                       # documentation ranges before allowing it.
-                      'ip6 daddr { 2001::/32, 2001:db8::/32, 2002::/16 } reject',
+                      'ip6 daddr { 2001::/32, 2001:db8::/32, 2002::/16 } ' + deny,
                       'ip6 daddr 2000::/3 accept']
-        lines += ['reject', '}', '}']
+        lines += [deny, '}', '}']
         return '\n'.join(lines) + '\n'

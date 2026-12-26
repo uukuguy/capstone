@@ -23,7 +23,7 @@ def checked_ids(values, maximum):
 
 
 def checked_row_selection(value):
-    from .thread_products import checked_ref
+    from .product_reference import checked_ref
     if not isinstance(value, dict) or set(value) != {'schema','parent_ref','table_id','table_version','row_ids','column_ids','digest'}:
         raise ValueError('invalid row selection fields')
     if value['schema'] != SCHEMA or checked_ref(value['parent_ref'])['origin'] != 'domain_result':

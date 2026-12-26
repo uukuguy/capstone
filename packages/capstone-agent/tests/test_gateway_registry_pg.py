@@ -304,12 +304,19 @@ def test_dual_lane_registry_sync_and_lock_on_first_gateway_access(tmp_path) -> N
             assert b_ws['selected_id'] == g2_id
             assert any(item['id'] == g2_id for item in b_ws['entries'])
 
-            # 2. Thread on Lane A inherits global default g2, unlocked.
+            # 2. The workspace offers g2 on demand. Reading a new thread must
+            # leave it unbound, including when the default came from another lane.
             tid_a = _empty_thread(thread_svc_a)
             snap_a = client_a.get(f'/api/v1/threads/{tid_a}/gateways').json()
-            assert snap_a['selected_id'] == g2_id
+            assert 'selected_id' not in snap_a
             assert snap_a['default_id'] == g2_id
             assert snap_a['locked'] is False
+            assert thread_svc_a.read_thread_gateway(tid_a) is None
+            tid_default = _empty_thread(thread_svc_b)
+            snap_default = client_b.get(f'/api/v1/threads/{tid_default}/gateways').json()
+            assert snap_default['default_id'] == g2_id
+            assert 'selected_id' not in snap_default
+            assert thread_svc_b.read_thread_gateway(tid_default) is None
 
             # Switching thread to g1 keeps global default as g2.
             sel_g1 = client_a.post(f'/api/v1/threads/{tid_a}/gateways/select', json={'id': 'g1'})

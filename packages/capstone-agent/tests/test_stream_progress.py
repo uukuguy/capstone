@@ -88,3 +88,58 @@ def test_failed_write_keeps_pending_text_and_propagates_failure():
     assert buffer.pending == 'retained'
     buffer.flush()
     assert calls == ['retained']
+
+
+def test_task_event_buffer_measures_wire_size_immutably_and_releases_acknowledged_bytes():
+    import json
+    import pytest
+    from capstone_agent.stream_progress import TaskEventBuffer
+    from capstone_agent.application_capacity import CapacityExceeded
+
+    events = TaskEventBuffer()
+    payload = {"value": ["中文\n", "𝜓"], "event_id": "untrusted"}
+    expected = [{**payload, "event_id": "event-1"}]
+    limit = len(json.dumps(expected).encode())
+    assert events.byte_size == 2
+    assert events.publish(payload, 2, limit)
+    assert events.byte_size == limit
+    payload["value"].append("later")
+    assert json.loads(events.page(0)[0]) == {"value": ["中文\n", "𝜓"], "event_id": "event-1"}
+    assert not events.publish({}, 2, limit)  # byte limit
+    assert not events.publish({}, 1, limit * 2)  # item limit
+    with pytest.raises(CapacityExceeded):
+        events.publish({"text": "a" * limit}, 2, limit)
+    assert events.cursor == 1 and events.byte_size == limit
+    for after in (-1, 2, False, 1.0):
+        with pytest.raises(ValueError):
+            events.page(after)
+    assert events.page(1) == events.page(1) == ()
+    assert events.byte_size == 2
+    with pytest.raises(ValueError):
+        events.page(0)
+    assert events.publish({}, 1, limit)
+    assert json.loads(events.page(1)[0]) == {"event_id": "event-2"}
+
+
+def test_queue_does_not_reserialize_history_on_append_or_ack(monkeypatch):
+    import json
+    from capstone_agent import stream_progress
+
+    real = json.dumps
+    serialized = []
+
+    def count(frame, **kwargs):
+        serialized.append(frame["event_id"])
+        return real(frame, **kwargs)
+
+    events = stream_progress.TaskEventBuffer()
+    with monkeypatch.context() as patch:
+        patch.setattr(stream_progress.json, "dumps", count)
+        for index in range(1000):
+            assert events.publish({"delta": index}, 1000, 1024 * 1024)
+        before = events.page(None)
+        tail = events.page(779)
+        assert events.page(779) == tail
+    assert serialized == [f"event-{n}" for n in range(1, 1001)]
+    assert len(before) == 1000 and before[779:] == tail
+    assert events.byte_size == len(json.dumps([json.loads(frame) for frame in tail]).encode())

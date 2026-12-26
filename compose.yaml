@@ -77,6 +77,8 @@ x-host-environment: &host-environment
   PORT: "8766"
 
 x-host-service: &host-service
+  # Reap grandchildren when a bounded task terminates its private server.
+  init: true
   image: ${CAPSTONE_BACKEND_IMAGE:-capstone-backend:local}
   build: &backend-build
     context: .

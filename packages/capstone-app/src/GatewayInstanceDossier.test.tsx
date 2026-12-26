@@ -197,6 +197,7 @@ describe('GatewayInstanceDossier', () => {
       instance_profile: {
         schema: 'gateway-instance-profile/1' as const,
         active_source: 'epri-national-dispatch-bus',
+        catalog_revision: 'data-rev-v7',
         data_source_summary: '国调历史库只读接入（SG-D5000）',
         time_coverage: {
           earliest: '2025-01-01T00:00:00+08:00',
@@ -229,6 +230,8 @@ describe('GatewayInstanceDossier', () => {
     fireEvent.click(screen.getByRole('tab', { name: /国调 Atlas 总览/ }))
 
     expect(screen.getByText('单源 · epri-national-dispatch-bus')).toBeTruthy()
+    expect(screen.getByText('业务目录版本').parentElement?.textContent).toContain('data-rev-v7')
+    expect(screen.getByText('工具发布版本').parentElement?.textContent).toContain('rev_20261219_01')
     expect(screen.getByText('国调历史库只读接入（SG-D5000）')).toBeTruthy()
     expect(screen.getByText(/2025-01-01 ~ 2026-12-20 · Asia\/Shanghai（1m \/ 15m \/ 1h）/)).toBeTruthy()
     expect(screen.getByText(/3 项（substation×2）/)).toBeTruthy()

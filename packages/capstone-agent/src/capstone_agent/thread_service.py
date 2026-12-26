@@ -140,6 +140,21 @@ def _published_application_catalog(service) -> dict | None:
     return document
 
 
+def _claim_context_matches(
+    context: ModelContextSnapshot | None, active: ModelContextSnapshot | None, *,
+    absent: bool, context_id: str | None, selection: str | None,
+    target: str | None, submission: object,
+) -> bool:
+    """An empty native selection must be explicit in every durable field."""
+    if context != active or target != context_id:
+        return False
+    if context is None:
+        binding = submission.get('_native_execution') if isinstance(submission, Mapping) else None
+        return (absent and context_id is None and selection is None
+                and isinstance(binding, Mapping) and bool(binding))
+    return not absent and context.id == context_id and context.selection_revision == selection
+
+
 def _claim_application_catalog(service, context, submission):
     """Service catalog first. A claim can fall back to the accepted submission copy."""
     if service._catalog_context is not None:
@@ -1726,6 +1741,8 @@ def _admission_rejection(command: Mapping[str, Any]) -> str | None:
         return None
     if command["kind"] not in _MESSAGE_COMMAND_KINDS:
         return "unsupported_command"
+    if command["payload"].get("work_mode") == "answer_only" and command.get("schema") != "capstone-command/2":
+        return "invalid_input"
     if "alignment_response" in command["payload"] and command.get("schema") != "capstone-command/2":
         return "alignment_checkpoint_unavailable"
     if "work_selection" in command["payload"] and command.get("schema") != "capstone-command/2":
@@ -1801,7 +1818,33 @@ class _StoredCommand:
     receipt: CommandReceipt
 
 
-def _work_send_input(snapshot, parsed, provider, capability_catalog):
+def _answer_only(submission):
+    return (submission or {}).get('work_mode') == 'answer_only'
+
+
+def _work_send_input(snapshot, parsed, provider, capability_catalog, *, previous_submission=None):
+    # start_work has no client payload. Recover a restrictive retry from the
+    # host's last accepted Attempt, never from text or an arbitrary source ID.
+    if parsed['kind'] == 'start_work' and previous_submission is not None:
+        prior = next((w for w in snapshot.works if w['work_id'] == parsed['target']['id']), None)
+        if (prior and prior.get('latest_attempt_id') and prior.get('conversation_mode')
+                and prior['status'] in {'failed', 'cancelled', 'interrupted'} and 'goal_mode' not in prior):
+            saved = previous_submission(prior['latest_attempt_id'])
+            if saved is None:
+                return snapshot, None, 'execution_unavailable'
+            if _answer_only(saved):
+                if (snapshot.runtime_mode != 'capstone' or investigation_admission.get() is not None
+                        or prior['messages'] != [saved.get('input', {}).get('text')]):
+                    return snapshot, None, 'invalid_input'
+                return snapshot, {k: saved[k] for k in ('input', 'runtime_mode', 'objects', 'context_selection',
+                    'llm_selection', 'resource_profiles', 'model_context', 'work_mode', 'app_context') if k in saved}, None
+    if _answer_only(parsed['payload']):
+        if (parsed['kind'] != 'send_message' or 'task_handoff' in parsed['payload']
+                or investigation_admission.get() is not None
+                or any(w['work_id'] == parsed['target']['id'] and 'goal_mode' in w for w in snapshot.works)):
+            return snapshot, None, 'invalid_input'
+        # No skill catalog, material defaults or enabled-profile change.
+        provider = None
     if parsed['kind'] in {'start_goal', 'resume_goal', 'continue_goal', 'admit_goal_plan'}:
         from .thread_work import work_instruction
         work = next((item for item in snapshot.works if item['work_id'] == parsed['target']['id']), None)
@@ -1830,7 +1873,11 @@ def _work_send_input(snapshot, parsed, provider, capability_catalog):
         **{key: value for key, value in parsed['payload'].items() if key != 'task_handoff'},
         'input': parsed['payload'].get('input', {'kind': 'text', 'text': parsed['payload'].get('text')})}}
     rejection = _admission_rejection(message)
-    if snapshot.active_model_context is None and 'enabled_profiles' in message['payload']:
+    if _answer_only(message['payload']):
+        # Some clients send an empty list by default. It must not clear an
+        # open model's capability selection. validate_submission rejects edits.
+        selection, selection_rejection = None, None
+    elif snapshot.active_model_context is None and 'enabled_profiles' in message['payload']:
         selection, selection_rejection = None, (None if message['payload']['enabled_profiles'] == [] else 'selection_unavailable')
     else:
         selection, selection_rejection = _message_selection_for_command(snapshot, message, capability_catalog)
@@ -2343,7 +2390,8 @@ class InMemoryThreadService(NativeExecutionOwner):
         from .native_conversation import binding_for_session
         from .thread_work import apply_work, create_attempt, project_work, execution_model
         prepared, submission, input_rejection = _work_send_input(
-            self._snapshot, parsed, self._input_catalog_provider, self._capability_catalog)
+            self._snapshot, parsed, self._input_catalog_provider, self._capability_catalog,
+            previous_submission=lambda key: self._attempts.get(key, {}).get('submission'))
         if not input_rejection and (submission or {}).get('alignment_response'):
             source_id = parsed['payload'].get('source_attempt_id')
             latest = next((w.get('latest_attempt_id') for w in self._snapshot.works
@@ -2354,14 +2402,14 @@ class InMemoryThreadService(NativeExecutionOwner):
                 input_rejection = 'alignment_checkpoint_unavailable'
         if input_rejection is None and 'task_handoff' in parsed['payload']:
             input_rejection = 'task_handoff_unavailable'
-        if input_rejection is None and parsed['kind'] in {'send_message', 'start_work', 'start_goal', 'resume_goal', 'continue_goal', 'admit_goal_plan'}:
+        if input_rejection is None and not _answer_only(submission) and parsed['kind'] in {'send_message', 'start_work', 'start_goal', 'resume_goal', 'continue_goal', 'admit_goal_plan'}:
             from .thread_materials import freeze_material_submission
             submission, input_rejection = freeze_material_submission(self, prepared, parsed['payload'], submission,
                 work_id=parsed['target']['id'], resume_goal_inputs=parsed['kind'] in {'resume_goal', 'continue_goal'})
             if input_rejection is None:
                 from .thread_products import freeze_product_selection
                 submission, input_rejection = freeze_product_selection(self, prepared, parsed['payload'], submission)
-        if input_rejection is None and parsed['kind'] == 'start_work':
+        if input_rejection is None and not _answer_only(submission) and parsed['kind'] == 'start_work':
             saved_work = next((item for item in prepared.works if item['work_id'] == parsed['target']['id']), None)
             if saved_work is not None and saved_work.get('context_product_refs'):
                 from .thread_products import freeze_product_selection
@@ -2385,12 +2433,16 @@ class InMemoryThreadService(NativeExecutionOwner):
                 except (ValueError, KeyError):
                     input_rejection = 'attachment_unavailable'
         updated, rejection, work = apply_work(prepared, parsed, archived=self._archived,
-                                              queue_after_attempt=queue_after_attempt)
+                                              queue_after_attempt=queue_after_attempt, answer_only=_answer_only(submission))
         rejection = input_rejection or rejection
         if rejection is None:
             submission = _goal_admission_catalog(self, updated, parsed, work, submission)
         native_binding, gateway_state = self._native_binding, None
-        if rejection is None and parsed['kind'] in {'send_message', 'start_work', 'work_message', 'start_goal', 'resume_goal', 'continue_goal', 'admit_goal_plan'}:
+        answer_only = _answer_only(submission)
+        if answer_only and (native_binding is None or updated.active_model_context is not None
+                            and updated.session_type not in {'enterprise-research', 'general-chat'}):
+            rejection = rejection or 'execution_unavailable'
+        if rejection is None and not answer_only and parsed['kind'] in {'send_message', 'start_work', 'work_message', 'start_goal', 'resume_goal', 'continue_goal', 'admit_goal_plan'}:
             native_binding, gateway_state, rejection = self.gateway_admission(self.read_thread_gateway(parsed['thread_id']))
         event_seq = None
         target = None
@@ -2416,7 +2468,7 @@ class InMemoryThreadService(NativeExecutionOwner):
                     and not (item.get('submission') or {}).get('_debug_investigation')), None)
         if rejection is None and parsed['kind'] in {'start_work', 'send_message', 'start_goal', 'resume_goal', 'continue_goal', 'admit_goal_plan'} and work is not None and work['status'] == 'queued':
             assert work is not None
-            selected_model = execution_model(updated)
+            selected_model = None if answer_only else execution_model(updated)
             if selected_model is not None and not self.is_family_available(selected_model.implementation_family):
                 rejection = 'worker_unavailable'
             else:
@@ -2460,8 +2512,8 @@ class InMemoryThreadService(NativeExecutionOwner):
                     updated.thread_id, event_seq - 1, investigation=investigation_admission.get())
                 if updated.active_model_context is None:
                     assert self._native_binding is not None
-                    stored_submission = {**(submission or {}), '_native_execution': binding_for_session(native_binding, updated.session_type)}
-                    published = _published_application_catalog(self)
+                    stored_submission = {**(submission or {}), '_native_execution': binding_for_session(native_binding, updated.session_type, answer_only=answer_only)}
+                    published = None if answer_only else _published_application_catalog(self)
                     if published is not None:
                         stored_submission['_application_catalog'] = published
                 else:
@@ -2470,11 +2522,11 @@ class InMemoryThreadService(NativeExecutionOwner):
                         # The open model stays a management object. This session's
                         # later instructions remain on the unified state-machine main chain.
                         stored_submission = {**(stored_submission or {}),
-                            '_native_execution': binding_for_session(native_binding, updated.session_type)}
-                        published = _published_application_catalog(self)
+                            '_native_execution': binding_for_session(native_binding, updated.session_type, answer_only=answer_only)}
+                        published = None if answer_only else _published_application_catalog(self)
                         if published is not None and '_application_catalog' not in stored_submission:
                             stored_submission['_application_catalog'] = published
-                if updated.session_type == 'enterprise-research' and stored_submission is not None and '_native_execution' in stored_submission:
+                if not answer_only and updated.session_type == 'enterprise-research' and stored_submission is not None and '_native_execution' in stored_submission:
                     stored_submission['_answer_core_summary'] = True
                     source = self._attempts.get(catalog_source) if catalog_source is not None else None
                     if ('_application_catalog' not in stored_submission and source is not None and task_context is not None
@@ -2484,9 +2536,10 @@ class InMemoryThreadService(NativeExecutionOwner):
                         if isinstance(catalog, Mapping):
                             stored_submission['_application_catalog'] = catalog
                 from .mission_origin import bind_submission
-                stored_submission = bind_submission(updated, work['work_id'], stored_submission, instruction=instruction)
-                from .session_goal_plan import bind_goal_step
-                stored_submission = bind_goal_step(stored_submission, work)
+                if not answer_only:
+                    stored_submission = bind_submission(updated, work['work_id'], stored_submission, instruction=instruction)
+                    from .session_goal_plan import bind_goal_step
+                    stored_submission = bind_goal_step(stored_submission, work)
                 if parsed['kind'] == 'send_message':
                     stored_submission = {**(stored_submission or {}), '_instruction_command_id': parsed['command_id']}
                 self._attempts[attempt.attempt_id] = {
@@ -3016,20 +3069,25 @@ class InMemoryThreadService(NativeExecutionOwner):
                 context = record.get("model_context")
                 if not _family_owns_attempt(implementation_family, context, record.get('submission')):
                     continue
-                if context != self._snapshot.active_model_context:
+                if not _claim_context_matches(
+                    context, self._snapshot.active_model_context, absent=context is None,
+                    context_id=None if context is None else context.id,
+                    selection=None if context is None else context.selection_revision,
+                    target=record["attempt"].target_model_context_id, submission=record.get("submission"),
+                ):
                     terminal = replace(record["attempt"], phase="interrupted")
                     from .thread_work import settle_early_task_state
                     work_snapshot, work_payload = settle_early_task_state(
                         replace(self._snapshot, current_attempt=None), record.get('task_context'),
                         terminal, record.get('submission'))
-                    record["attempt"] = terminal
-                    event = self._append_event(
+                    event = self._draft_attempt_event(
                         event_type="attempt_interrupted", attempt=terminal,
                         payload={"reason": "model_context_snapshot_unavailable", **work_payload},
                     )
-                    self._snapshot = replace(
-                        work_snapshot, current_attempt=None, last_event_seq=event.event_seq,
-                    )
+                    interrupted = replace(work_snapshot, current_attempt=None, last_event_seq=event.event_seq)
+                    self._events.append(event)
+                    record["attempt"] = terminal
+                    self._snapshot = interrupted
                     return None
                 # Catalog preparation can open Authority metadata. Complete it
                 # before the claim starts its finite execution lease.
@@ -3041,15 +3099,6 @@ class InMemoryThreadService(NativeExecutionOwner):
                 work_snapshot, work_payload = work_event_payload(
                     replace(self._snapshot, current_attempt=running), record.get('task_context'),
                     running.attempt_id, 'running')
-                record["attempt"] = running
-                record["lease_token"] = token
-                record["lease_deadline"] = time.monotonic() + lease_seconds
-                record["owner_node_id"] = node
-                event = self._append_event(
-                    event_type="attempt_started", attempt=running,
-                    payload={"attempt_id": running.attempt_id, "task_step": preparation_step(), **work_payload},
-                )
-                self._snapshot = replace(work_snapshot, last_event_seq=event.event_seq)
                 allowed_attempt_ids = None
                 if record.get('task_context') is not None:
                     allowed_attempt_ids = {identity for identity, item in self._attempts.items()
@@ -3057,7 +3106,7 @@ class InMemoryThreadService(NativeExecutionOwner):
                         and item['task_context'].binding == record['task_context'].binding}
                 previous = (None if record.get('task_context') is not None and record.get('source_attempt_id') is None
                             else _previous_instruction_from_events(self._events, self._attempts, context, record.get('source_attempt_id')))
-                prior = _prior_results_for_context(self._snapshot, allowed_attempt_ids=allowed_attempt_ids)
+                prior = _prior_results_for_context(work_snapshot, allowed_attempt_ids=allowed_attempt_ids)
                 prior_evidence = ()
                 legacy = ()
                 gateway_operations = ()
@@ -3088,7 +3137,11 @@ class InMemoryThreadService(NativeExecutionOwner):
                         legacy = _legacy_authority_receipts(item.payload for item in reversed(self._events)
                             if item.attempt_id in eligible and item.event_type == 'runtime_event'
                             and item.event_seq <= conversation.history_cutoff and item.run_id == self._snapshot.run.run_id)
-                return AttemptClaim(
+                event = self._draft_attempt_event(
+                    event_type="attempt_started", attempt=running,
+                    payload={"attempt_id": running.attempt_id, "task_step": preparation_step(), **work_payload},
+                )
+                claim = AttemptClaim(
                     thread_id=self._snapshot.thread_id, run_id=self._snapshot.run.run_id,
                     workspace_name=self._workspace_name,
                     attempt=running, kind=record["kind"], instruction=record["instruction"],
@@ -3112,6 +3165,18 @@ class InMemoryThreadService(NativeExecutionOwner):
                         and context is not None
                         and item.payload.get("model_context", {}).get("model_id") == context.model_id), None),
                 )
+                # Publish only after every fallible read and validation has
+                # completed. Until then the accepted attempt remains claimable,
+                # just as a rolled-back PostgreSQL transaction would leave it.
+                updated = replace(work_snapshot, last_event_seq=event.event_seq)
+                deadline = time.monotonic() + lease_seconds
+                self._events.append(event)
+                record["attempt"] = running
+                record["lease_token"] = token
+                record["lease_deadline"] = deadline
+                record["owner_node_id"] = node
+                self._snapshot = updated
+                return claim
             return None
 
     def freeze_attempt_input(self, claim: AttemptClaim, document: Mapping[str, Any] | None = None) -> dict[str, Any] | None:
@@ -3139,18 +3204,21 @@ class InMemoryThreadService(NativeExecutionOwner):
             record = self._require_claim(claim)
             if record['attempt'].phase != 'running':
                 raise ThreadExecutionError('attempt is not running')
-            event = self._append_event(
+            event = self._draft_attempt_event(
                 event_type='domain_execution_released', attempt=record['attempt'],
                 payload={key: handoff[key] for key in ('implementation_family', 'role') if key in handoff},
                 context=record.get('model_context'))
             accepted = replace(record['attempt'], phase='accepted')
             submission = dict(record.get('submission') or {})
             submission['_domain_execution'] = handoff
+            updated = replace(self._snapshot, current_attempt=accepted, last_event_seq=event.event_seq)
+            self._events.append(event)
             record['attempt'] = accepted
             record['submission'] = submission
             record['lease_token'] = None
             record['lease_deadline'] = None
-            self._snapshot = replace(self._snapshot, current_attempt=accepted, last_event_seq=event.event_seq)
+            record['owner_node_id'] = None
+            self._snapshot = updated
 
     def freeze_attempt_decision(self, claim: AttemptClaim, document: Mapping[str, Any] | None) -> dict[str, Any] | None:
         """Save the accepted semantic goal identity once, including across retry."""
@@ -3299,7 +3367,6 @@ class InMemoryThreadService(NativeExecutionOwner):
                             attempt=attempt, payload=_CONTACT_DELAYED)
                         self._snapshot = replace(self._snapshot, last_event_seq=notice.event_seq)
                     continue
-                before = self._snapshot
                 terminal = replace(record["attempt"], phase="interrupted")
                 from .thread_work import settle_task_state, work_event_payload
                 work_snapshot, work_payload = work_event_payload(
@@ -3308,18 +3375,10 @@ class InMemoryThreadService(NativeExecutionOwner):
                 work_snapshot, work_payload = settle_task_state(
                     work_snapshot, work_payload, record.get('task_context'),
                     terminal, 'interrupted', record.get('submission'))
-                record["attempt"] = terminal
-                record["lease_token"] = None
-                record["lease_deadline"] = None
-                self._seal_open_captures(terminal, record.get('model_context'))
-                event = self._append_event(
-                    event_type="attempt_interrupted", attempt=terminal,
-                    payload={**_interruption_details(diagnostics), **work_payload},
+                self._commit_terminal(
+                    record, terminal, work_snapshot,
+                    {**_interruption_details(diagnostics), **work_payload},
                 )
-                self._snapshot = replace(
-                    work_snapshot, current_attempt=None, last_event_seq=event.event_seq,
-                )
-                self._append_replacement(before, terminal, record)
                 interrupted += 1
         return interrupted
 
@@ -3422,65 +3481,81 @@ class InMemoryThreadService(NativeExecutionOwner):
             if phase == 'cancelled' and replacement_item(before, claim.attempt.attempt_id):
                 event_payload = {**event_payload, 'reason': 'superseded_by_instruction'}
             terminal = replace(record["attempt"], phase=phase)
-            record["attempt"] = terminal
-            record["lease_token"] = None
-            self._cancel_requests.discard(claim.attempt.attempt_id)
-            self._seal_open_captures(terminal, record["model_context"])
-            for part in projection_parts:
-                part_event = self._append_event(event_type="result_projection_part", attempt=terminal,
-                                                payload=part, context=record["model_context"])
-                self._snapshot = replace(self._snapshot, last_event_seq=part_event.event_seq)
-            event = self._append_event(
-                event_type="attempt_" + phase,
-                attempt=terminal, payload=event_payload,
-                context=record["model_context"],
+            self._commit_terminal(
+                record, terminal, work_snapshot, event_payload, projection_parts=projection_parts,
+                terminal_payload=payload, organizer_active=organizer_active, write_id=write_id,
             )
-            self._snapshot = replace(
-                work_snapshot, current_attempt=None, last_event_seq=event.event_seq,
-                result_projections=work_snapshot.result_projections,
-            )
-            self._append_replacement(before, terminal, record, terminal_payload=payload, organizer_active=organizer_active)
-            record['terminal_write_id'] = write_id
             snapshot = self._snapshot
         from .session_title_summary import schedule_completed_title
         schedule_completed_title(self, claim, phase, snapshot)
         return snapshot
 
-    def _append_replacement(self, before, terminal, record, *, terminal_payload=None, organizer_active=False):
+    def _commit_terminal(
+        self, record, terminal, work_snapshot, payload, *, projection_parts=(),
+        terminal_payload=None, organizer_active=False, write_id=None,
+    ) -> None:
+        """Under the service lock, publish the terminal transition and its successor together."""
         from .instruction_queue import prepare_replacement
-        replacement = prepare_replacement(before, self._snapshot, terminal.attempt_id, record.get('submission'),
-                                          phase=terminal.phase, terminal_payload=terminal_payload,
-                                          organizer_active=organizer_active,
-                                          queued_attachments=lambda work, command: self._queued_attachments.get((work, command), []))
-        if replacement is None:
-            return
-        snapshot, attempt, task_context, submission, accepted = replacement
-        work_attempts = {identity: item for identity, item in self._attempts.items()
-                         if item.get('task_context') is not None
-                         and item['task_context'].binding == task_context.binding}
-        conversation = _conversation_from_events(self._events, work_attempts,
-                                                  snapshot.thread_id, self._snapshot.last_event_seq)
-        self._attempts[attempt.attempt_id] = {
-            'attempt': attempt, 'kind': 'send_auto', 'instruction': submission['input']['text'],
-            'lease_token': None, 'lease_deadline': None, 'model_context': snapshot.active_model_context,
-            'command_id': accepted['command_id'], 'conversation_context': conversation,
-            'submission': submission, 'source_attempt_id': terminal.attempt_id, 'task_context': task_context,
-            'execution_lane': self.execution_lane, 'owner_node_id': None,
-        }
-        event = self._append_event(event_type='command_accepted', attempt=attempt, payload=accepted,
-                                   context=snapshot.active_model_context)
-        self._snapshot = replace(snapshot, last_event_seq=event.event_seq)
-
-    def _seal_open_captures(self, terminal, context) -> None:
         from .native_artifact_projection import incomplete_capture_seals
+
+        before = self._snapshot
+        staged: list[EventEnvelope] = []
+
+        def stage(kind, attempt, body, context):
+            staged.append(self._draft_attempt_event(
+                event_type=kind, attempt=attempt, payload=body, context=context,
+                event_seq=before.last_event_seq + len(staged) + 1,
+            ))
+
+        context = record.get('model_context')
         published = [event.payload['artifact'] for event in self._events
                      if event.attempt_id == terminal.attempt_id
                      and event.event_type == 'native_artifact_published'
                      and isinstance(event.payload.get('artifact'), dict)]
         for artifact in incomplete_capture_seals(published):
-            event = self._append_event(event_type='native_artifact_published', attempt=terminal,
-                                       payload={'artifact': artifact}, context=context)
-            self._snapshot = replace(self._snapshot, last_event_seq=event.event_seq)
+            stage('native_artifact_published', terminal, {'artifact': artifact}, context)
+        for part in projection_parts:
+            stage('result_projection_part', terminal, part, context)
+        stage('attempt_' + terminal.phase, terminal, payload, context)
+        settled = replace(work_snapshot, current_attempt=None, last_event_seq=staged[-1].event_seq)
+
+        replacement = prepare_replacement(
+            before, settled, terminal.attempt_id, record.get('submission'),
+            phase=terminal.phase, terminal_payload=terminal_payload, organizer_active=organizer_active,
+            queued_attachments=lambda work, command: self._queued_attachments.get((work, command), []),
+        )
+        successor: dict[str, dict[str, Any]] = {}
+        if replacement is not None:
+            snapshot, attempt, task_context, submission, accepted = replacement
+            if attempt.attempt_id in self._attempts:
+                raise ThreadExecutionError('replacement attempt already exists')
+            work_attempts = {identity: item for identity, item in self._attempts.items()
+                             if item.get('task_context') is not None
+                             and item['task_context'].binding == task_context.binding}
+            conversation = _conversation_from_events(
+                self._events + staged, work_attempts, snapshot.thread_id, settled.last_event_seq,
+            )
+            successor[attempt.attempt_id] = {
+                'attempt': attempt, 'kind': 'send_auto', 'instruction': submission['input']['text'],
+                'lease_token': None, 'lease_deadline': None, 'model_context': snapshot.active_model_context,
+                'command_id': accepted['command_id'], 'conversation_context': conversation,
+                'submission': submission, 'source_attempt_id': terminal.attempt_id, 'task_context': task_context,
+                'execution_lane': self.execution_lane, 'owner_node_id': None,
+            }
+            stage('command_accepted', attempt, accepted, snapshot.active_model_context)
+            settled = replace(snapshot, last_event_seq=staged[-1].event_seq)
+
+        # No validation, callbacks or I/O after this point. An exception above
+        # leaves even the original lease and the cancellation request intact.
+        self._events.extend(staged)
+        record['attempt'] = terminal
+        record['lease_token'] = None
+        record['lease_deadline'] = None
+        if write_id is not None:
+            record['terminal_write_id'] = write_id
+        self._cancel_requests.discard(terminal.attempt_id)
+        self._attempts.update(successor)
+        self._snapshot = settled
 
     def validate_preview_claim(self, thread_id: str, attempt_id: str, lease_token: str,
                                workspace_name: str) -> None:
@@ -3690,10 +3765,20 @@ class InMemoryThreadService(NativeExecutionOwner):
         payload: Mapping[str, Any], visibility: str = "public",
         context: ModelContextSnapshot | None = None,
     ) -> EventEnvelope:
+        event = self._draft_attempt_event(event_type=event_type, attempt=attempt, payload=payload,
+                                          visibility=visibility, context=context)
+        self._events.append(event)
+        return event
+
+    def _draft_attempt_event(
+        self, *, event_type: str, attempt: AttemptSnapshot,
+        payload: Mapping[str, Any], visibility: str = "public",
+        context: ModelContextSnapshot | None = None, event_seq: int | None = None,
+    ) -> EventEnvelope:
         active = self._snapshot.active_model_context if context is None else context
-        event = EventEnvelope(
+        return EventEnvelope(
             event_id="evt_" + secrets.token_hex(8),
-            event_seq=self._snapshot.last_event_seq + 1,
+            event_seq=self._snapshot.last_event_seq + 1 if event_seq is None else event_seq,
             event_type=event_type, event_version=1,
             thread_id=self._snapshot.thread_id, run_id=self._snapshot.run.run_id,
             turn_id=attempt.turn_id, attempt_id=attempt.attempt_id,
@@ -3701,8 +3786,6 @@ class InMemoryThreadService(NativeExecutionOwner):
             selection_revision=None if active is None else active.selection_revision,
             occurred_at=_now(), visibility=visibility, payload={**payload, **({"runtime_mode": attempt.runtime_mode} if event_type == "command_accepted" else {})},
         )
-        self._events.append(event)
-        return event
 
     def compact_before(self, base_event_seq: int) -> None:
         with self._lock:
@@ -4229,7 +4312,10 @@ class PostgresThreadService(NativeExecutionOwner):
             parsed = {**parsed, 'kind': 'send_message',
                       'payload': {'text': parsed['payload']['text'], 'task_handoff': source}}
         prepared, submission, input_rejection = _work_send_input(
-            snapshot, parsed, self._input_catalog_provider, self._capability_catalog)
+            snapshot, parsed, self._input_catalog_provider, self._capability_catalog,
+            previous_submission=lambda key: (connection.execute(
+                "SELECT submission_snapshot FROM capstone_thread_attempts WHERE thread_id=%s AND attempt_id=%s",
+                (snapshot.thread_id, key)).fetchone() or {}).get('submission_snapshot'))
         if input_rejection is None and 'task_handoff' in parsed['payload']:
             from .task_handoff import freeze_task_handoff
             host = getattr(self, 'control_host', None)
@@ -4239,7 +4325,7 @@ class PostgresThreadService(NativeExecutionOwner):
                 input_rejection = 'task_handoff_unavailable'
             else:
                 submission = {**(submission or {}), '_task_handoff': handoff}
-        if input_rejection is None and parsed['kind'] in {'send_message', 'start_work', 'start_goal', 'resume_goal', 'continue_goal', 'admit_goal_plan'}:
+        if input_rejection is None and not _answer_only(submission) and parsed['kind'] in {'send_message', 'start_work', 'start_goal', 'resume_goal', 'continue_goal', 'admit_goal_plan'}:
             from .thread_materials import freeze_material_submission
             submission, input_rejection = freeze_material_submission(self, prepared, parsed['payload'], submission,
                 connection=connection, work_id=parsed['target']['id'],
@@ -4247,7 +4333,7 @@ class PostgresThreadService(NativeExecutionOwner):
             if input_rejection is None:
                 from .thread_products import freeze_product_selection
                 submission, input_rejection = freeze_product_selection(self, prepared, parsed['payload'], submission, connection=connection)
-        if input_rejection is None and parsed['kind'] == 'start_work':
+        if input_rejection is None and not _answer_only(submission) and parsed['kind'] == 'start_work':
             saved_work = next((item for item in prepared.works if item['work_id'] == parsed['target']['id']), None)
             if saved_work is not None and saved_work.get('context_product_refs'):
                 from .thread_products import freeze_product_selection
@@ -4287,12 +4373,16 @@ class PostgresThreadService(NativeExecutionOwner):
             if not checks_pending_choice(submission, source_id, latest, row and row['payload']):
                 input_rejection = 'alignment_checkpoint_unavailable'
         updated, rejection, work = apply_work(prepared, parsed, archived=thread['archived'],
-                                              queue_after_attempt=queue_after_attempt)
+                                              queue_after_attempt=queue_after_attempt, answer_only=_answer_only(submission))
         rejection = input_rejection or rejection
         if rejection is None:
             submission = _goal_admission_catalog(self, updated, parsed, work, submission)
         native_binding, gateway_state = self._native_binding, None
-        if rejection is None and parsed['kind'] in {'send_message', 'start_work', 'work_message', 'start_goal', 'resume_goal', 'continue_goal', 'admit_goal_plan'}:
+        answer_only = _answer_only(submission)
+        if answer_only and (native_binding is None or updated.active_model_context is not None
+                            and updated.session_type not in {'enterprise-research', 'general-chat'}):
+            rejection = rejection or 'execution_unavailable'
+        if rejection is None and not answer_only and parsed['kind'] in {'send_message', 'start_work', 'work_message', 'start_goal', 'resume_goal', 'continue_goal', 'admit_goal_plan'}:
             native_binding, gateway_state, rejection = self.gateway_admission(self._thread_gateway_row(connection, thread))
         event_seq = None
         target = None
@@ -4323,14 +4413,14 @@ class PostgresThreadService(NativeExecutionOwner):
                 previous_id = prior['attempt_id'] if prior else None
         if rejection is None and parsed['kind'] in {'start_work', 'send_message', 'start_goal', 'resume_goal', 'continue_goal', 'admit_goal_plan'} and work is not None and work['status'] == 'queued':
             assert work is not None
-            selected_model = execution_model(updated)
+            selected_model = None if answer_only else execution_model(updated)
             if selected_model is not None and not self.is_family_available(selected_model.implementation_family):
                 rejection = 'worker_unavailable'
             else:
                 turn_id = 'turn_' + secrets.token_hex(8)
-                if updated.pending_model_switch is not None:
+                if not answer_only and updated.pending_model_switch is not None:
                     updated = self._activate_pending_model_switch(connection, thread, updated, turn_id)
-                if updated.pending_selection is not None:
+                if not answer_only and updated.pending_selection is not None:
                     updated = self._activate_pending_selection(connection, thread, updated, turn_id)
                 refreshed = connection.execute('SELECT * FROM capstone_threads WHERE thread_id=%s', (snapshot.thread_id,)).fetchone()
                 assert refreshed is not None
@@ -4374,8 +4464,8 @@ class PostgresThreadService(NativeExecutionOwner):
                 from .native_conversation import binding_for_session
                 if context is None:
                     assert self._native_binding is not None
-                    submission = {**(submission or {}), '_native_execution': binding_for_session(native_binding, snapshot.session_type)}
-                    published = _published_application_catalog(self)
+                    submission = {**(submission or {}), '_native_execution': binding_for_session(native_binding, snapshot.session_type, answer_only=answer_only)}
+                    published = None if answer_only else _published_application_catalog(self)
                     if published is not None:
                         submission['_application_catalog'] = published
                 else:
@@ -4384,11 +4474,11 @@ class PostgresThreadService(NativeExecutionOwner):
                         # The open model stays a management object. This session's
                         # later instructions remain on the unified state-machine main chain.
                         submission = {**(submission or {}),
-                            '_native_execution': binding_for_session(native_binding, snapshot.session_type)}
-                        published = _published_application_catalog(self)
+                            '_native_execution': binding_for_session(native_binding, snapshot.session_type, answer_only=answer_only)}
+                        published = None if answer_only else _published_application_catalog(self)
                         if published is not None and '_application_catalog' not in submission:
                             submission['_application_catalog'] = published
-                if updated.session_type == 'enterprise-research' and submission is not None and '_native_execution' in submission:
+                if not answer_only and updated.session_type == 'enterprise-research' and submission is not None and '_native_execution' in submission:
                     submission['_answer_core_summary'] = True
                     if '_application_catalog' not in submission and catalog_source is not None:
                         source = connection.execute("""SELECT submission_snapshot->'_application_catalog' AS catalog
@@ -4401,9 +4491,10 @@ class PostgresThreadService(NativeExecutionOwner):
                         if source is not None and isinstance(source['catalog'], Mapping):
                             submission['_application_catalog'] = source['catalog']
                 from .mission_origin import bind_submission
-                submission = bind_submission(updated, work['work_id'], submission, instruction=instruction)
-                from .session_goal_plan import bind_goal_step
-                submission = bind_goal_step(submission, work)
+                if not answer_only:
+                    submission = bind_submission(updated, work['work_id'], submission, instruction=instruction)
+                    from .session_goal_plan import bind_goal_step
+                    submission = bind_goal_step(submission, work)
                 if parsed['kind'] == 'send_message':
                     submission = {**(submission or {}), '_instruction_command_id': parsed['command_id']}
                 connection.execute("""INSERT INTO capstone_thread_attempts
@@ -5772,7 +5863,8 @@ class PostgresThreadService(NativeExecutionOwner):
             if row is None:
                 return None
             attempt_row = connection.execute(
-                "SELECT * FROM capstone_thread_attempts WHERE attempt_id = %s FOR UPDATE",
+                "SELECT *, model_context_snapshot IS NULL AS model_absent "
+                "FROM capstone_thread_attempts WHERE attempt_id = %s FOR UPDATE",
                 (row["attempt_id"],),
             ).fetchone()
             assert attempt_row is not None
@@ -5787,16 +5879,19 @@ class PostgresThreadService(NativeExecutionOwner):
             current = thread["current_attempt"]
             if not isinstance(current, dict) or current.get("attempt_id") != attempt_row["attempt_id"]:
                 raise ThreadExecutionError("attempt snapshot is inconsistent")
+            # psycopg decodes SQL NULL and JSON null to the same Python value.
+            # Only the former represents an intentionally absent model.
             context = None
-            try:
-                context = ModelContextSnapshot.from_document(attempt_row["model_context_snapshot"])
-            except ThreadProtocolError:
-                pass
-            if (
-                context != self._snapshot_from_row(thread).active_model_context
-                or (context is not None and (context.id != attempt_row["model_context_id"]
-                    or context.selection_revision != attempt_row["selection_revision"]))
-                or (context is None and not (attempt_row.get('submission_snapshot') or {}).get('_native_execution'))
+            if not attempt_row["model_absent"]:
+                try:
+                    context = ModelContextSnapshot.from_document(attempt_row["model_context_snapshot"])
+                except ThreadProtocolError:
+                    pass
+            snapshot = self._snapshot_from_row(thread)
+            if not _claim_context_matches(
+                context, snapshot.active_model_context, absent=attempt_row["model_absent"],
+                context_id=attempt_row["model_context_id"], selection=attempt_row["selection_revision"],
+                target=current.get("target_model_context_id"), submission=attempt_row.get("submission_snapshot"),
             ):
                 terminal = AttemptSnapshot.from_document({**current, "phase": "interrupted"})
                 from .enterprise_context import TaskContext
@@ -5804,7 +5899,7 @@ class PostgresThreadService(NativeExecutionOwner):
                 saved_task = (None if attempt_row.get('task_context_snapshot') is None
                               else TaskContext.from_document(attempt_row['task_context_snapshot']))
                 work_snapshot, work_payload = settle_early_task_state(
-                    replace(self._snapshot_from_row(thread), current_attempt=None),
+                    replace(snapshot, current_attempt=None),
                     saved_task, terminal, attempt_row.get('submission_snapshot'))
                 event = self._make_attempt_event(
                     thread, terminal, event_seq=thread["last_event_seq"] + 1,
@@ -5830,7 +5925,7 @@ class PostgresThreadService(NativeExecutionOwner):
             if task_context is not None and task_context.model_contexts != (() if context is None else (context,)):
                 raise ThreadExecutionError('attempt Work model snapshot is inconsistent')
             work_snapshot, work_payload = work_event_payload(
-                replace(self._snapshot_from_row(thread), current_attempt=running),
+                replace(snapshot, current_attempt=running),
                 task_context, running.attempt_id, 'running')
             conversation = _attempt_conversation_document(connection, attempt_row)
             if attempt_row["conversation_context_snapshot"] is None:
@@ -5972,7 +6067,7 @@ class PostgresThreadService(NativeExecutionOwner):
             accepted = {**current, 'phase': 'accepted'}
             connection.execute(
                 """UPDATE capstone_thread_attempts
-                   SET phase = 'accepted', lease_token = NULL, lease_deadline = NULL,
+                   SET phase = 'accepted', lease_token = NULL, lease_deadline = NULL, owner_node_id = NULL,
                        submission_snapshot = COALESCE(submission_snapshot, '{}'::jsonb)
                            || %s::jsonb
                    WHERE attempt_id = %s AND lease_token = %s AND phase = 'running'""",

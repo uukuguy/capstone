@@ -989,8 +989,7 @@ def test_native_failure_reason_survives_host_result_and_restart(tmp_path, error,
 
 @pytest.mark.parametrize('later_main', [False, True])
 def test_host_retains_main_request_deadline_in_failure_and_trace(tmp_path, later_main):
-    import threading
-    from capstone_agent.general_pi_server import GeneralPiHost
+    from capstone_agent.general_pi_server import GeneralPiHost, _task_record
 
     def fail(req, cancelled, emit, **kwargs):
         emit({'type': 'message_end', 'message': {
@@ -1007,17 +1006,15 @@ def test_host_retains_main_request_deadline_in_failure_and_trace(tmp_path, later
     }
     if later_main:
         bindings['request-3'] = {'kind': 'main', 'status': 'failed'}
-    record = {
-        'cancel': threading.Event(), 'events': [], 'research_sources': [],
-        'research_call_hashes': {}, 'authority_references': {},
-        'model_request_pool_bindings': bindings,
-    }
     (tmp_path / 'storage').mkdir(exist_ok=True)
+    record = _task_record(request)
+    record['model_request_pool_bindings'] = bindings
+    host._tasks[request.task_id] = record
     host._execute(request, record)
     reason = 'model_turn_incomplete' if later_main else 'model_request_timeout'
     assert record['result']['failure']['code'] == 'native_' + reason
     assert any(e.get('phase') == 'response_completed' and e.get('error_code') == reason
-               for e in record['events'])
+               for e in host.read(request.task_id)['events'])
 
 
 def test_host_prefers_recorded_model_connection_failure_over_incomplete_turn(tmp_path):
@@ -1850,12 +1847,14 @@ def test_executor_revision_changes_when_the_published_v2_schema_changes(tmp_path
                  'execution_queue': execution_queue, 'work_graph': work_graph, 'work_runtime': work_runtime,
                  'work_journal': work_journal, 'work_contract': work_contract}
     before = eval(compiled, namespace)
-    for name in ('reader_policy.py', 'reader_handoff.py', 'reader_notation.py'):
-        reader_policy = tmp_path / name
-        original_policy = reader_policy.read_bytes()
-        reader_policy.write_bytes(original_policy + b'\n')
+    for name in ('reader_policy.py', 'reader_handoff.py', 'reader_notation.py',
+                 'turn_policy.py', 'instance_access.py', 'gateway_metadata.py', 'stream_progress.py',
+                 'gateway_instance_dossier.py', 'gateway_connections.py', 'resources/observed-action.mjs'):
+        policy = tmp_path / name
+        original_policy = policy.read_bytes()
+        policy.write_bytes(original_policy + b'\n')
         assert eval(compiled, namespace) != before
-        reader_policy.write_bytes(original_policy)
+        policy.write_bytes(original_policy)
     for module in (acceptance_policy, work_acceptance, scheduling_policy, reference_policy, work_reference):
         module_path = Path(module.__file__)
         changed = tmp_path / module_path.name
@@ -2480,11 +2479,8 @@ def test_host_execute_enriches_message_end_error_from_relay_failure_reason(
     tmp_path, relay_reason, raw_code, expected_code,
 ):
     from types import SimpleNamespace
-    import threading
-    from capstone_agent.general_pi_server import GeneralPiHost
+    from capstone_agent.general_pi_server import GeneralPiHost, _task_record
     from capstone_agent.pi_delegation import BusinessContext, PiTaskRequest
-
-    events: list[dict] = []
 
     def fake_run(req, cancelled, emit, **_kwargs):
         emit({
@@ -2500,22 +2496,20 @@ def test_host_execute_enriches_message_end_error_from_relay_failure_reason(
 
     fake_run.relay = SimpleNamespace(failure_reason=lambda task_id: relay_reason)
     host = GeneralPiHost(root=tmp_path, identity={'engine': 'pi'}, run_task=fake_run)
-    record = {
-        'cancel': threading.Event(), 'events': events, 'research_sources': [],
-        'research_call_hashes': {}, 'authority_references': {},
-    }
     req = PiTaskRequest(
         'pi-' + 'a' * 64, 'attempt_retry_enrich', 'direct', 'hello', (), (), {'engine': 'pi'}, 60,
     )
     (tmp_path / 'storage').mkdir(parents=True, exist_ok=True)
+    record = _task_record(req)
+    host._tasks[req.task_id] = record
     host._execute(req, record)
+    events = host.read(req.task_id)["events"]
     response_events = [item for item in events if item.get('type') == 'runtime_action' and item.get('phase') == 'response_completed']
     assert response_events and response_events[-1]['error_code'] == expected_code
 
 
 def test_host_execute_preserves_completed_answer_and_reserves_slot_when_cleanup_unconfirmed(tmp_path):
-    import threading
-    from capstone_agent.general_pi_server import GeneralPiHost, _execution_reserved
+    from capstone_agent.general_pi_server import GeneralPiHost, _task_record, _execution_reserved
     from capstone_agent.pi_delegation import PiTaskRequest
 
     class UnconfirmedRunner:
@@ -2526,11 +2520,9 @@ def test_host_execute_preserves_completed_answer_and_reserves_slot_when_cleanup_
             return task_id == 'pi-' + 'b' * 64
 
     host = GeneralPiHost(root=tmp_path, identity={'engine': 'pi'}, run_task=UnconfirmedRunner())
-    record = {
-        'status': 'running', 'cancel': threading.Event(), 'events': [], 'result': None,
-        'research_sources': [], 'research_call_hashes': {}, 'authority_references': {},
-    }
     req = PiTaskRequest('pi-' + 'b' * 64, 'attempt_keep_answer', 'delegated', 'hello', (), (), {'engine': 'pi'}, 60)
+    record = _task_record(req)
+    host._tasks[req.task_id] = record
     host._execute(req, record)
     assert record['status'] == 'completed'
     assert record['result']['answer'] == 'Completed report.'
@@ -2784,18 +2776,20 @@ def test_standard_task_never_reaches_alignment_code(tmp_path, monkeypatch):
     for native in (None, {}, {'deep_research': False}):
         sdk_config = _alignment_sdk_config()
         before = copy.deepcopy(sdk_config)
-        _configure_alignment(tmp_path, _alignment_request(native), sdk_config, ALIGNMENT_BINDING)
+        _configure_alignment(_alignment_request(native), sdk_config)
         assert sdk_config == before and 'alignment' not in sdk_config
 
 
 def test_aligned_task_uses_local_workspace_memory_and_confirmed_response(tmp_path, monkeypatch):
-    from capstone_agent.general_pi_server import _configure_alignment
+    from capstone_agent.general_pi_server import _configure_alignment, _configure_gateway_knowledge
     monkeypatch.delenv('CAPSTONE_PRESENTATION_API_ORIGIN', raising=False)
     monkeypatch.delenv('CAPSTONE_OPERATOR_TOKEN', raising=False)
     _seed_alignment_stores(tmp_path)
     sdk_config = _alignment_sdk_config()
     native = {'work_mode': 'aligned', 'alignment_response': ALIGNMENT_RESPONSE}
-    _configure_alignment(tmp_path, _alignment_request(native), sdk_config, ALIGNMENT_BINDING)
+    request = _alignment_request(native)
+    _configure_gateway_knowledge(tmp_path, request, sdk_config, ALIGNMENT_BINDING)
+    _configure_alignment(request, sdk_config)
     assert sdk_config['applicationPolicy']['allowed_tools'] == [
         'bash', 'agent_tool_search', 'agent_workspace_memory', 'agent_align_checkpoint']
     alignment = sdk_config['alignment']
@@ -2805,6 +2799,7 @@ def test_aligned_task_uses_local_workspace_memory_and_confirmed_response(tmp_pat
     files = {item['path']: item['content'] for item in sdk_config['contextFiles']}
     assert files['existing'] == 'kept'
     policy = files['workspace-alignment-policy']
+    assert 'gateway-instance-knowledge' not in files
     assert '工作空间已知线索（参考，非本轮证据）' in policy and '口径卡：千松坝站有功功率口径' in policy
     assert '用户已确认：归属口径=调度省网归属；补充：只看昨天' in policy
     assert 'Do not repeat completed discovery' in policy
@@ -2821,7 +2816,7 @@ def test_written_clarification_does_not_adopt_a_recommendation(tmp_path, monkeyp
     sdk_config = _alignment_sdk_config()
     response = {**ALIGNMENT_RESPONSE, 'decisions': []}
     native = {'work_mode': 'aligned', 'alignment_response': response}
-    _configure_alignment(tmp_path, _alignment_request(native), sdk_config, ALIGNMENT_BINDING)
+    _configure_alignment(_alignment_request(native), sdk_config)
     policy = sdk_config['contextFiles'][-1]['content']
     assert '用户已确认' not in policy and '未选择任何选项' in policy and '只看昨天' in policy
 
@@ -2847,7 +2842,9 @@ def test_aligned_task_prior_comes_from_the_internal_api_when_configured(tmp_path
     monkeypatch.setenv('CAPSTONE_PRESENTATION_API_ORIGIN', 'http://api.invalid/')
     monkeypatch.setenv('CAPSTONE_OPERATOR_TOKEN', 'secret-token')
     sdk_config = _alignment_sdk_config()
-    module._configure_alignment(tmp_path, _alignment_request({'work_mode': 'aligned'}), sdk_config, ALIGNMENT_BINDING)
+    request = _alignment_request({'work_mode': 'aligned'})
+    module._configure_gateway_knowledge(tmp_path, request, sdk_config, ALIGNMENT_BINDING)
+    module._configure_alignment(request, sdk_config)
     assert sdk_config['alignment']['prior'] == '对象：API 线索'
     assert calls[0][1] == {'timeout': 3.0, 'follow_redirects': False, 'trust_env': False}
     _, url, body, headers = calls[1]
@@ -2891,7 +2888,9 @@ def test_aligned_task_still_launches_when_prior_knowledge_is_unavailable(tmp_pat
     sdk_config = _alignment_sdk_config()
     binding = None if failure == 'no_binding' else ALIGNMENT_BINDING
     with caplog.at_level('WARNING'):
-        module._configure_alignment(tmp_path, _alignment_request({'work_mode': 'aligned'}), sdk_config, binding)
+        request = _alignment_request({'work_mode': 'aligned'})
+        module._configure_gateway_knowledge(tmp_path, request, sdk_config, binding)
+        module._configure_alignment(request, sdk_config)
     assert sdk_config['alignment']['prior'] == ''
     assert sdk_config['alignment']['snapshot'] == {
         'nodes': [], 'edges': [], 'cards': [], 'recipes': [], 'quirks': [],
@@ -2900,10 +2899,35 @@ def test_aligned_task_still_launches_when_prior_knowledge_is_unavailable(tmp_pat
     assert 'secret-detail' not in caplog.text and 'secret-token' not in caplog.text
 
 
+@pytest.mark.parametrize('outcome', ['match', 'empty', 'timeout'])
+def test_work_uses_one_source_scoped_lookup_and_keeps_confirmation(tmp_path, monkeypatch, outcome):
+    from capstone_agent import general_pi_server as module
+    scopes = []
+
+    def lookup(*args, **kwargs):
+        scopes.append(kwargs)
+        if outcome == 'timeout':
+            raise TimeoutError()
+        return ('advisory-marker' if outcome == 'match' else ''), module._EMPTY_ALIGNMENT_SNAPSHOT, None
+
+    monkeypatch.setattr(module, '_alignment_prior', lookup)
+    request = _alignment_request({'work_mode': 'aligned', 'alignment_response': ALIGNMENT_RESPONSE})
+    config = _alignment_sdk_config()
+    config['researchRuntime'] = {'deepResearch': False}
+    module._configure_gateway_knowledge(tmp_path, request, config, {**ALIGNMENT_BINDING, 'catalog_revision': 'r1'},
+                                        instance_profile={'source_instance': 's1'})
+    module._configure_alignment(request, config, autonomous=True)
+    assert scopes == [{'catalog_revision': 'r1', 'source_instance': 's1'}]
+    assert config['alignment']['response'] == ALIGNMENT_RESPONSE
+    assert config['alignment']['prior'] == ('advisory-marker' if outcome == 'match' else '')
+    assert all('advisory-marker' not in item['content'] for item in config['contextFiles'])
+    assert any('用户已确认' in item['content'] for item in config['contextFiles'])
+
+
 def test_alignment_is_skipped_without_an_application_policy(tmp_path):
     from capstone_agent.general_pi_server import _configure_alignment
     sdk_config = {'input': {'kind': 'text', 'text': 'q'}}
-    _configure_alignment(tmp_path, _alignment_request({'work_mode': 'aligned'}), sdk_config, ALIGNMENT_BINDING)
+    _configure_alignment(_alignment_request({'work_mode': 'aligned'}), sdk_config)
     assert sdk_config == {'input': {'kind': 'text', 'text': 'q'}}
 
 
@@ -3053,3 +3077,65 @@ def test_host_propagates_requires_table_delivery_for_compact_ranking_csv_scenari
         if item['metadata'].get('presentation_role') == 'primary'
     ]
     assert primaries == ['station_max_peak_valley_ranking.csv']
+
+
+@pytest.mark.parametrize('tool,args,expected', [
+    ('gw', {}, True),
+    ('agent_tool_load', {'names': ['gw']}, True),
+    ('agent_tool_load', {'names': [None, {}]}, False),
+    ('agent_tools_execute', {'calls': [{'tool': 'gw'}]}, True),
+    ('agent_tools_execute', {'tools': ['gw']}, True),
+    ('agent_tools_execute', {'paged_table': {'tool': 'gw'}}, True),
+    ('agent_tools_execute', {'partitioned_pages': {'tool': 'gw'}}, True),
+    ('agent_tools_execute', {'paired_rollup': {'partitions': [{'primary': {'tool': 'gw'}}]}}, True),
+    ('agent_tools_execute', {'conditional_coverage': {'partitions': [{'followups': [{'tool': 'gw'}]}]}}, True),
+    ('agent_tools_execute', {'calls': [{'tool': 'other', 'arguments': {'tool': 'gw'}}]}, False),
+    ('agent_tools_execute', {'program': 'gw', 'tools': ['other']}, False),
+    ('other', {'names': ['gw']}, False),
+])
+def test_only_gateway_selection_announces_instance_knowledge(tool, args, expected):
+    from capstone_agent.general_pi_server import _gateway_selected
+    event = {'type': 'tool_execution_start', 'toolName': tool, 'args': args}
+    assert _gateway_selected(event, {'gw'}) is expected
+    assert not _gateway_selected({**event, 'type': 'tool_execution_end'}, {'gw'})
+
+
+@pytest.mark.parametrize("cancel_first", [False, True])
+def test_event_acknowledgement_and_cancel_release_a_blocked_writer(tmp_path, monkeypatch, cancel_first):
+    from capstone_agent import general_pi_server as server
+
+    blocked = threading.Event()
+
+    class OneFrame(server.TaskEventBuffer):
+        def publish(self, payload, max_count, max_bytes):
+            accepted = super().publish(payload, 1, max_bytes)
+            if not accepted:
+                blocked.set()
+            return accepted
+
+    def run(request, cancelled, emit):
+        emit({"type": "message_update", "assistantMessageEvent": {"type": "text_delta", "delta": "a" * 4097}})
+        return "done", {}
+
+    monkeypatch.setattr(server, "TaskEventBuffer", OneFrame)
+    host = server.GeneralPiHost(root=tmp_path, identity={"engine": "pi"}, run_task=run)
+    req = PiTaskRequest("ack-task", "attempt", "direct", "hello", (), (), host.identity, 6)
+    host.submit(req)
+    assert blocked.wait(3)
+    first = host.read(req.task_id, 0)
+    assert first["event_cursor"] == 1 and first["events"][0]["text"] == "a" * 4096
+    if cancel_first:
+        host.cancel(req.task_id)
+        assert host.read(req.task_id, 0)["events"] == first["events"]
+    second = host.read(req.task_id, 1)
+    deadline = time.monotonic() + 3
+    while second["status"] == "running" and time.monotonic() < deadline:
+        time.sleep(.005)
+        second = host.read(req.task_id, 1)
+    assert second["status"] == ("cancelled" if cancel_first else "completed")
+    assert second["event_cursor"] == (1 if cancel_first else 2)
+    assert second["events"] == ([] if cancel_first else [
+        {"type": "assistant_delta", "text": "a", "event_id": "event-2"}])
+    with pytest.raises(ValueError):
+        host.read(req.task_id, 0)
+    assert not host.read(req.task_id, second["event_cursor"])["events"]

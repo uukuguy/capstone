@@ -184,6 +184,99 @@ def test_failed_selection_or_save_preserves_old_access(registry, monkeypatch):
     assert registry.snapshot()['selected_id'] == first
 
 
+def test_refresh_completion_and_readmission_are_one_transition(registry, monkeypatch):
+    registry.add(entry())
+    finalizing, resume, done = threading.Event(), threading.Event(), threading.Event()
+    complete = registry._finish_check
+    attempts = []
+
+    def finish(item, ticket, future):
+        attempts.append(item['id'])
+        finalizing.set()
+        resume.wait(10)
+        complete(item, ticket, future)
+        done.set()
+
+    monkeypatch.setattr(registry, '_finish_check', finish)
+    try:
+        registry.refresh()
+        assert finalizing.wait(5)
+        assert registry.snapshot()['checking']
+        assert registry.refresh()['checking']  # Coalesce while finalization owns the slot.
+        assert len(attempts) == 1
+        resume.set()
+        assert done.wait(5)
+        assert not registry.snapshot()['checking']
+        done.clear()
+        registry.refresh()
+        assert done.wait(5)
+        assert attempts == [registry.snapshot()['entries'][0]['id']] * 2
+    finally:
+        resume.set()
+
+
+@pytest.mark.parametrize('replacement', ['remove', 'different', 'same_again'])
+def test_retired_recovery_never_writes_back_to_reused_id(registry, monkeypatch, replacement):
+    identifier = registry.add(entry())['entries'][0]['id']
+    registered = registry.export_document()
+    registered['selected_id'] = identifier
+    registered['revision'] += 1
+    registry.sync_document(registered)
+    started, resume, stale_done = threading.Event(), threading.Event(), threading.Event()
+    fresh_done = threading.Event()
+    prepare = registry._prepare
+    finish = registry._finish_check
+    held = []
+
+    def pause(config):
+        access = prepare(config)
+        if not held:
+            held.append(access)
+            started.set()
+            resume.wait(10)
+        return access
+
+    def signal(item, ticket, future):
+        finish(item, ticket, future)
+        if future is stale:
+            stale_done.set()
+        else:
+            fresh_done.set()
+
+    monkeypatch.setattr(registry, '_prepare', pause)
+    monkeypatch.setattr(registry, '_finish_check', signal)
+    stale = None
+    try:
+        registry.refresh()
+        assert started.wait(5)
+        stale = registry._checks[identifier]
+        changed = registry.export_document()
+        changed['revision'] += 1
+        if replacement == 'different':
+            changed['entries'][0]['connection']['url'] = 'http://second.example/mcp'
+        else:
+            changed['entries'] = []
+            changed.pop('selected_id')
+        registry.sync_document(changed)
+        if replacement == 'same_again':
+            registry.sync_document({**registered, 'revision': changed['revision'] + 1})
+        if replacement != 'remove':
+            assert fresh_done.wait(5)
+            assert registry.current_access.client.config['url'] == (
+                'http://second.example/mcp' if replacement == 'different' else entry()['url'])
+        before, selected = registry.snapshot(), registry.current_access
+        assert selected is not held[0]
+        resume.set()
+        assert stale_done.wait(5)
+        assert registry.current_access is selected
+        assert registry.snapshot() == before
+        assert not held[0].client.path.exists()
+        if replacement == 'remove':
+            assert selected is None and identifier not in registry._health
+    finally:
+        resume.set()
+
+
 def test_refresh_nonblocking_deduplicated_bounded_initialize_only(registry):
     for port in range(18001, 18006):
         registry.add(entry(f'http://localhost:{port}/mcp'))

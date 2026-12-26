@@ -155,6 +155,111 @@ def terminal_payload_for_admission(admission: AdmittedAttemptAnswer, *, answer: 
     return payload
 
 
+def _apply_product_gate(gate, terminal_payload, admission):
+    """Publish the host's delivery verdict without revisiting the model."""
+    if isinstance(gate, Mapping):
+        gate_status = gate.get('status')
+        if gate_status == 'limited':
+            code = str(gate.get('limitation_code') or 'missing_required_primary_table')
+            message = gate.get('limitation_message')
+            terminal_payload['delivery_status'] = 'limited'
+            terminal_payload['limitation_code'] = code
+            limitations = list(terminal_payload.get('delivery_limitations') or [])
+            entry = message if isinstance(message, str) and message else code
+            if entry not in limitations:
+                limitations.append(entry)
+            terminal_payload['delivery_limitations'] = limitations
+            if admission is None:
+                admission = {'mode': 'limited', 'assurance': 'limited', 'diagnostic_codes': [code]}
+            else:
+                admission = dict(admission)
+                admission['mode'] = 'limited'
+                admission['assurance'] = 'limited'
+                codes = list(admission.get('diagnostic_codes') or [])
+                if code not in codes:
+                    codes.append(code)
+                admission['diagnostic_codes'] = codes
+            fulfillment_doc = terminal_payload.get('work_fulfillment')
+            if isinstance(fulfillment_doc, Mapping) and fulfillment_doc.get('outcome') in ('complete', 'reported'):
+                terminal_payload['work_fulfillment'] = {
+                    **dict(fulfillment_doc),
+                    'outcome': 'limited',
+                    'gap_count': max(1, int(fulfillment_doc.get('gap_count') or 0)),
+                }
+        elif gate_status == 'completed':
+            reuse_refs = gate.get('verified_prior_reuse_refs')
+            if isinstance(reuse_refs, list) and reuse_refs:
+                from .product_delivery_gate import _is_valid_prior_reuse_ref
+                valid_reuse_refs = [
+                    dict(item) for item in reuse_refs
+                    if _is_valid_prior_reuse_ref(item)
+                ]
+                if valid_reuse_refs:
+                    terminal_payload['verified_prior_reuse_refs'] = valid_reuse_refs
+                    terminal_payload['reuse_verified_product'] = {
+                        **valid_reuse_refs[0],
+                        'verified': True,
+                    }
+        if gate.get('requires_table_delivery'):
+            terminal_payload['requires_table_delivery'] = True
+        if gate.get('claims_file_delivery'):
+            terminal_payload['claims_file_delivery'] = True
+    return admission
+
+
+def _terminal_projection(runtime, candidate, answer, admitted_answer, presented_answer, recovery_attempted,
+                         result_refs, evidence_refs, result_projections):
+    """Bind presentation, verified references and delivery before committing the terminal event."""
+    from .answer_layout import reader_text
+    admission: dict[str, object] | None = None if candidate is None else {
+        "mode": candidate.mode, "assurance": candidate.assurance,
+    }
+    if candidate is not None and candidate.diagnostic_codes:
+        if admission is None:
+            raise _AttemptAdmissionError("answer_admission_invalid")
+        admission["diagnostic_codes"] = list(candidate.diagnostic_codes)
+    terminal_payload: dict[str, object] = {
+        "answer": admitted_answer,
+        "result_refs": list(result_refs),
+        "evidence_refs": list(evidence_refs),
+    }
+    if result_projections:
+        terminal_payload["result_projections"] = [dict(item) for item in result_projections]
+    if candidate is not None:
+        terminal_payload = terminal_payload_for_admission(candidate)
+    terminal_payload.update(_core_summary_payload(runtime, answer, admitted_answer, recovery_attempted))
+    task_report = getattr(runtime, 'task_state_report', None)
+    if task_report is not None and not recovery_attempted and task_report[0] == answer == admitted_answer:
+        terminal_payload['task_state_report'] = task_report[1]
+    fulfillment = getattr(runtime, 'work_fulfillment', None)
+    if fulfillment is not None and not recovery_attempted and fulfillment[0] == answer == admitted_answer:
+        terminal_payload['work_fulfillment'] = fulfillment[1]
+        application = getattr(runtime, 'work_application', None)
+        if application is not None:
+            terminal_payload['work_application'] = application
+    admitted_answer = presented_answer
+    # Check the actual value about to be persisted, including adapters
+    # that do not run through the native executor.
+    if not reader_text(admitted_answer):
+        from .answer_presentation import UNCONFIRMED
+        admitted_answer = UNCONFIRMED
+        admission = {'mode': 'limited', 'assurance': 'limited'}
+        for field in ('answer_core_summary', 'task_state_report', 'work_fulfillment', 'work_application'):
+            terminal_payload.pop(field, None)
+    terminal_payload["answer"] = admitted_answer
+    gate = getattr(runtime, 'product_delivery_gate', None)
+    admission = _apply_product_gate(gate, terminal_payload, admission)
+    if admission is not None:
+        terminal_payload["admission"] = admission
+    # The optional summary is appended after the child has sized its reply.
+    # Count escaped UTF-8 bytes, reserving all mandatory references and facts.
+    if ('answer_core_summary' in terminal_payload and
+            len(json.dumps(terminal_payload, ensure_ascii=False, allow_nan=False, sort_keys=True).encode())
+            > limits.delegation_reply_bytes):
+        terminal_payload.pop('answer_core_summary')
+    return terminal_payload, admitted_answer, admission
+
+
 def _core_summary_payload(runtime: object, answer: str, admitted_answer: str, recovery_attempted: bool) -> dict[str, object]:
     from .answer_layout import extract_core_summary, reader_text
 
@@ -1022,93 +1127,10 @@ class HarnessAttemptRunner:
                             table_rules.run(table, observe=lambda item: observe_rule(
                                 item, result_id=projection.get("result_id"), table_id=table.get("table_id"),
                             ))
-            admission: dict[str, object] | None = None if candidate is None else {
-                "mode": candidate.mode, "assurance": candidate.assurance,
-            }
-            if candidate is not None and candidate.diagnostic_codes:
-                if admission is None:
-                    raise _AttemptAdmissionError("answer_admission_invalid")
-                admission["diagnostic_codes"] = list(candidate.diagnostic_codes)
-            terminal_payload: dict[str, object] = {
-                "answer": admitted_answer,
-                "result_refs": list(result_refs),
-                "evidence_refs": list(evidence_refs),
-            }
-            if result_projections:
-                terminal_payload["result_projections"] = [dict(item) for item in result_projections]
-            if candidate is not None:
-                terminal_payload = terminal_payload_for_admission(candidate)
-            terminal_payload.update(_core_summary_payload(self._runtime, answer, admitted_answer, recovery_attempted))
-            task_report = getattr(self._runtime, 'task_state_report', None)
-            if task_report is not None and not recovery_attempted and task_report[0] == answer == admitted_answer:
-                terminal_payload['task_state_report'] = task_report[1]
-            fulfillment = getattr(self._runtime, 'work_fulfillment', None)
-            if fulfillment is not None and not recovery_attempted and fulfillment[0] == answer == admitted_answer:
-                terminal_payload['work_fulfillment'] = fulfillment[1]
-                application = getattr(self._runtime, 'work_application', None)
-                if application is not None:
-                    terminal_payload['work_application'] = application
-            admitted_answer = presentation.value
-            # Check the actual value about to be persisted, including adapters
-            # that do not run through the native executor.
-            if not reader_text(admitted_answer):
-                from .answer_presentation import UNCONFIRMED
-                admitted_answer = UNCONFIRMED
-                admission = {'mode': 'limited', 'assurance': 'limited'}
-                for field in ('answer_core_summary', 'task_state_report', 'work_fulfillment', 'work_application'):
-                    terminal_payload.pop(field, None)
-            terminal_payload["answer"] = admitted_answer
-            gate = getattr(self._runtime, 'product_delivery_gate', None)
-            if isinstance(gate, Mapping):
-                gate_status = gate.get('status')
-                if gate_status == 'limited':
-                    code = str(gate.get('limitation_code') or 'missing_required_primary_table')
-                    message = gate.get('limitation_message')
-                    terminal_payload['delivery_status'] = 'limited'
-                    terminal_payload['limitation_code'] = code
-                    limitations = list(terminal_payload.get('delivery_limitations') or [])
-                    entry = message if isinstance(message, str) and message else code
-                    if entry not in limitations:
-                        limitations.append(entry)
-                    terminal_payload['delivery_limitations'] = limitations
-                    if admission is None:
-                        admission = {'mode': 'limited', 'assurance': 'limited', 'diagnostic_codes': [code]}
-                    else:
-                        admission = dict(admission)
-                        admission['mode'] = 'limited'
-                        admission['assurance'] = 'limited'
-                        codes = list(admission.get('diagnostic_codes') or [])
-                        if code not in codes:
-                            codes.append(code)
-                        admission['diagnostic_codes'] = codes
-                    fulfillment_doc = terminal_payload.get('work_fulfillment')
-                    if isinstance(fulfillment_doc, Mapping) and fulfillment_doc.get('outcome') in ('complete', 'reported'):
-                        terminal_payload['work_fulfillment'] = {
-                            **dict(fulfillment_doc),
-                            'outcome': 'limited',
-                            'gap_count': max(1, int(fulfillment_doc.get('gap_count') or 0)),
-                        }
-                elif gate_status == 'completed':
-                    reuse_refs = gate.get('verified_prior_reuse_refs')
-                    if isinstance(reuse_refs, list) and reuse_refs:
-                        from .product_delivery_gate import _is_valid_prior_reuse_ref
-                        valid_reuse_refs = [
-                            dict(item) for item in reuse_refs
-                            if _is_valid_prior_reuse_ref(item)
-                        ]
-                        if valid_reuse_refs:
-                            terminal_payload['verified_prior_reuse_refs'] = valid_reuse_refs
-                            terminal_payload['reuse_verified_product'] = {
-                                **valid_reuse_refs[0],
-                                'verified': True,
-                            }
-                if gate.get('requires_table_delivery'):
-                    terminal_payload['requires_table_delivery'] = True
-                if gate.get('claims_file_delivery'):
-                    terminal_payload['claims_file_delivery'] = True
+            terminal_payload, admitted_answer, admission = _terminal_projection(
+                self._runtime, candidate, answer, admitted_answer, presentation.value, recovery_attempted,
+                result_refs, evidence_refs, result_projections)
             self._publish_shadow_decision(claim, plan)
-            if admission is not None:
-                terminal_payload["admission"] = admission
             self._publish_network_projection(claim, lease, result_refs, evidence_refs)
             self._publish_task_diagram(claim, lease, candidate)
             lease.check()

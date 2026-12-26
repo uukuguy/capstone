@@ -23,7 +23,7 @@ from tempfile import NamedTemporaryFile
 import threading
 import time
 from urllib.parse import urlsplit, parse_qs
-from typing import Any, NamedTuple, cast
+from typing import Any, NamedTuple, TypedDict, cast
 import httpx
 from jsonschema.exceptions import ValidationError
 
@@ -33,6 +33,7 @@ from .pi_delegation import (PiTaskRequest, PiTaskResult, MAX_DOCUMENT_BYTES, MAX
 from .general_pi_storage import GeneralPiStorage, request_hash
 from .general_pi_relay import ProviderRelay, forward_provider
 from .bounded_http_loop import run_http
+from .stream_progress import TaskEventBuffer
 from .application_capacity import limits, initialize_capacity, current_capacity, CapacityExceeded, observe_capacity, require_capacity
 
 
@@ -190,16 +191,18 @@ _GATEWAY_KNOWLEDGE_POLICY = (
 
 
 def _alignment_prior(root: Path, workspace: str, binding: dict[str, str], query: str,
-                     *, catalog_revision: str | None = None, source_instance: str | None = None) -> tuple[str, dict, dict | None]:
+                     *, catalog_revision: str | None = None, source_instance: str | None = None,
+                     data_catalog_revision: str | None = None,
+                     schema_fingerprint: str | None = None) -> tuple[str, dict, dict | None]:
     origin = os.environ.get('CAPSTONE_PRESENTATION_API_ORIGIN')
     token = os.environ.get('CAPSTONE_OPERATOR_TOKEN')
     if origin and token:
         payload = {'schema': 'capstone-alignment-prior-request/1', 'workspace': workspace,
                    'binding': binding, 'query': query}
-        if isinstance(catalog_revision, str) and catalog_revision.strip():
-            payload['catalog_revision'] = catalog_revision.strip()
-        if isinstance(source_instance, str) and source_instance.strip():
-            payload['source_instance'] = source_instance.strip()
+        for key, value in (('catalog_revision', catalog_revision), ('source_instance', source_instance),
+                           ('data_catalog_revision', data_catalog_revision), ('schema_fingerprint', schema_fingerprint)):
+            if isinstance(value, str) and value.strip():
+                payload[key] = value.strip()
         with httpx.Client(timeout=3.0, follow_redirects=False, trust_env=False) as client:
             response = client.post(origin.rstrip('/') + '/api/v1/internal/alignment-prior',
                 json=payload,
@@ -224,41 +227,65 @@ def _alignment_prior(root: Path, workspace: str, binding: dict[str, str], query:
     result = recall_prior(
         nodes, edges, card_store.list(workspace, binding), query,
         recipes=dossier_items['recipes'], quirks=dossier_items['quirks'],
-        source_instance=source_instance,
+        source_instance=source_instance, data_catalog_revision=data_catalog_revision,
+        schema_fingerprint=schema_fingerprint,
     )
     if result['card_ids']:
         card_store.touch(workspace, binding, result['card_ids'])
     return result['prior_text'], result['snapshot'], result.get('prior_hits')
 
 
-def _read_gateway_instance_profile_sync(task_gateway: Any) -> dict[str, Any] | None:
-    """Fail-soft read of gateway://instance-profile/v1 for L0 cold-start preheat."""
-    client = getattr(task_gateway, 'client', None)
-    if client is None or not hasattr(client, 'connect'):
-        return None
-    from .gateway_instance_dossier import INSTANCE_PROFILE_RESOURCE, normalize_instance_profile
-    from pydantic import AnyUrl
+def _read_gateway_instance_profile_sync(task_gateway, instance_id):
+    from .gateway_metadata import read_metadata
+    return asyncio.run(read_metadata(task_gateway, instance_id))
 
-    async def _fetch():
-        async with asyncio.timeout(3):
-            async with client.connect() as conn:
-                session = getattr(conn, 'session', conn)
-                res = await session.read_resource(AnyUrl(INSTANCE_PROFILE_RESOURCE))
-                contents = getattr(res, 'contents', ()) or ()
-                raw_text = getattr(contents[0], 'text', None) if contents else None
-                if not isinstance(raw_text, str):
-                    return None
-                return normalize_instance_profile(json.loads(raw_text))
 
-    try:
-        return asyncio.run(_fetch())
-    except Exception:
-        return None
+def _gateway_selected(event, names):
+    """Report instance knowledge only for a selected gateway tool, never for an unrelated batch."""
+    if not isinstance(event, dict) or event.get('type') != 'tool_execution_start':
+        return False
+
+    def selected(name):
+        return isinstance(name, str) and name in names
+
+    def tools(value):
+        return value if isinstance(value, list) else ()
+
+    def call(item):
+        return isinstance(item, dict) and selected(item.get('tool'))
+
+    name, args = event.get('toolName'), event.get('args')
+    if selected(name):
+        return True
+    if not isinstance(args, dict):
+        return False
+    if name == 'agent_tool_load':
+        return any(map(selected, tools(args.get('names'))))
+    if name != 'agent_tools_execute':
+        return False
+    if (any(map(selected, tools(args.get('tools')))) or any(map(call, tools(args.get('calls'))))
+            or call(args.get('paged_table')) or call(args.get('partitioned_pages'))):
+        return True
+    for key in ('conditional_coverage', 'paired_rollup'):
+        template = args.get(key)
+        if isinstance(template, dict):
+            for row in tools(template.get('partitions')):
+                if isinstance(row, dict) and (any(call(row.get(k)) for k in ('probe', 'primary', 'secondary'))
+                                              or any(map(call, tools(row.get('followups'))))):
+                    return True
+    return False
+
+
+def _silent_gateway_candidate(config):
+    return (isinstance(config.get('dataGateway'), dict)
+            and not config.get('selectedGatewayObservations')
+            and not any(f.get('path') == 'admitted-gateway-operations' for f in config.get('contextFiles', ()))
+            and not config.get('initialActiveGatewayTools'))
 
 
 def _configure_gateway_knowledge(root: Path, request: Any, sdk_config: dict[str, Any], frozen_gateway: Any,
                                  *, gateway_label: str | None = None, instance_profile: dict[str, Any] | None = None) -> None:
-    """Attach bounded advisory instance prior & read-only memory tool for ALL gateway-bound tasks."""
+    """Attach advisory instance knowledge after checking the task's gateway grant."""
     policy = sdk_config.get('applicationPolicy')
     if not isinstance(policy, dict) or 'allowed_tools' not in policy:
         return
@@ -271,18 +298,17 @@ def _configure_gateway_knowledge(root: Path, request: Any, sdk_config: dict[str,
              or getattr(request, 'instruction', '') or '')[:8192]
     binding = {'connection_id': frozen_gateway['connection_id'], 'instance_id': frozen_gateway['instance_id']}
     catalog_revision = frozen_gateway.get('catalog_revision')
-    source_instance = instance_profile.get('source_instance') if isinstance(instance_profile, dict) else None
+    from .gateway_instance_dossier import experience_scope, format_instance_profile_prior
     prior_text, snapshot, prior_hits = '', _EMPTY_ALIGNMENT_SNAPSHOT, None
     if query.strip():
         try:
             prior_text, snapshot, prior_hits = _alignment_prior(
                 root, request.managed_workspace, binding, query,
-                catalog_revision=catalog_revision, source_instance=source_instance,
+                catalog_revision=catalog_revision, **experience_scope(instance_profile),
             )
         except Exception as error:  # Prior knowledge must never block the task.
             logging.getLogger(__name__).warning('Gateway instance prior unavailable; exception_type=%s', type(error).__name__)
             prior_text, snapshot, prior_hits = '', _EMPTY_ALIGNMENT_SNAPSHOT, None
-    from .gateway_instance_dossier import format_instance_profile_prior
     profile_prior = format_instance_profile_prior(instance_profile)
     combined_prior = '\n\n'.join(part for part in (profile_prior, prior_text) if part)
     has_any_memory = bool(
@@ -302,7 +328,9 @@ def _configure_gateway_knowledge(root: Path, request: Any, sdk_config: dict[str,
         **({'hits': prior_hits} if isinstance(prior_hits, dict) else {}),
         **({'gateway_label': gateway_label} if isinstance(gateway_label, str) and gateway_label.strip() else {}),
     }
-    if combined_prior:
+    # Aligned tasks carry this through their policy or the active Work view.
+    # Keeping a second copy here would also expose it during silent discovery.
+    if combined_prior and (getattr(request, 'native_context', None) or {}).get('work_mode') != 'aligned':
         sdk_config.setdefault('contextFiles', []).append({
             'path': 'gateway-instance-knowledge',
             'content': _GATEWAY_KNOWLEDGE_POLICY + '\n\n当前网关实例已知线索（参考先验，非本轮证据）：\n' + combined_prior,
@@ -320,46 +348,32 @@ def _task_thread_context(request: Any) -> dict[str, str]:
     return context
 
 
-def _configure_alignment(root: Path, request: Any, sdk_config: dict[str, Any], frozen_gateway: Any,
-                         *, autonomous=False) -> None:
-    """Collaborative alignment mode only. Standard tasks never reach this code."""
+def _configure_alignment(request: Any, sdk_config: dict[str, Any], *, autonomous=False) -> None:
+    """Use the scoped lookup already performed by _configure_gateway_knowledge, including misses."""
     from .native_task_context import public_document
     native = public_document(request.native_context or {})
     policy = sdk_config.get('applicationPolicy')
     if not isinstance(native, dict) or native.get('work_mode') != 'aligned' or not isinstance(policy, dict) or 'allowed_tools' not in policy:
         return
-    task_input = sdk_config.get('input')
-    query = ((task_input.get('text') if isinstance(task_input, dict) else None)
-             or getattr(request, 'instruction', '') or '')[:8192]
-    binding = None
-    if isinstance(frozen_gateway, dict) and frozen_gateway.get('connection_id') and frozen_gateway.get('instance_id'):
-        binding = {'connection_id': frozen_gateway['connection_id'], 'instance_id': frozen_gateway['instance_id']}
     prior_text, snapshot = '', _EMPTY_ALIGNMENT_SNAPSHOT
     existing_gk = sdk_config.get('gatewayKnowledge')
     if isinstance(existing_gk, dict):
         prior_text = existing_gk.get('prior') or ''
         snapshot = existing_gk.get('snapshot') or _EMPTY_ALIGNMENT_SNAPSHOT
-    elif request.managed_workspace and binding and query.strip():
-        try:
-            prior_text, snapshot, _ = _alignment_prior(
-                root, request.managed_workspace, binding, query,
-                catalog_revision=frozen_gateway.get('catalog_revision') if isinstance(frozen_gateway, dict) else None,
-            )
-        except Exception as error:  # Prior knowledge must never block the task.
-            logging.getLogger(__name__).warning('Alignment prior unavailable; exception_type=%s', type(error).__name__)
-            prior_text, snapshot = '', _EMPTY_ALIGNMENT_SNAPSHOT
     response = native.get('alignment_response')
     sdk_config['applicationPolicy'] = {**policy, 'allowed_tools': list(dict.fromkeys(
         [*policy['allowed_tools'], 'agent_workspace_memory', 'agent_align_checkpoint']))}
     sdk_config['alignment'] = {'mode': 'aligned', 'attemptId': request.parent_attempt_id,
                                'prior': prior_text, 'snapshot': snapshot, 'response': response}
     content = _ALIGNMENT_POLICY
+    work_view = False
     if autonomous:
         from .native_work import ALIGNMENT_POLICY, eligible
-        if eligible(sdk_config):
+        work_view = eligible(sdk_config)
+        if work_view:
             content = ALIGNMENT_POLICY
-    if prior_text:
-        content += '\n\n工作空间已知线索（参考，非本轮证据）：\n' + prior_text
+    if prior_text and not work_view:
+        content += '\n\n' + _GATEWAY_KNOWLEDGE_POLICY + '\n\n工作空间已知线索（参考，非本轮证据）：\n' + prior_text
     if isinstance(response, dict):
         chosen = '；'.join(f"{item['title']}={'、'.join(item['option_labels'])}" for item in response['decisions'])
         note = response.get('note')
@@ -696,6 +710,12 @@ def _electrical_view_from_verified_result(result, arguments):
         return None
 
 
+def _task_record(request: PiTaskRequest) -> dict:
+    return {'request': request, 'status': 'running', 'events': TaskEventBuffer(), 'result': None,
+            'cancel': threading.Event(), 'research_sources': [], 'research_call_hashes': {},
+            'authority_references': {}}
+
+
 def _execution_reserved(item: dict) -> bool:
     if item['status'] in {'queued', 'running'}:
         return True
@@ -944,15 +964,13 @@ class GeneralPiHost:
                     raise ValueError('General Pi task identity conflict')
                 result = self._receipt_result(request, saved)
                 self._tasks[request.task_id] = {'request': request, 'status': result.status,
-                    'events': [], 'result': result.to_document(), 'cancel': threading.Event()}
+                    'events': TaskEventBuffer(), 'result': result.to_document(), 'cancel': threading.Event()}
                 return
             active_count = sum(_execution_reserved(item) for item in self._tasks.values())
             if active_count >= self._max_tasks:
                 raise CapacityExceeded('native_task_count', active_count + 1, self._max_tasks,
                                        'native_task_admission', mode=current_capacity().mode)
-            record = {'request': request, 'status': 'running', 'events': [], 'result': None,
-                      'cancel': threading.Event(), 'research_sources': [], 'research_call_hashes': {},
-                      'authority_references': {}}
+            record = _task_record(request)
             if (request.native_context or {}).get('mission_binding') is not None:
                 from .native_mission import MissionTaskChannel
                 record['mission'] = MissionTaskChannel()
@@ -988,6 +1006,7 @@ class GeneralPiHost:
                     'failed', 'The executor could not start the task.', (), (), {},
                     {'code': 'native_launch_not_started', 'phase': 'execution'}).to_document()
                 self._save(request, result)
+                record['events'].close()
                 record.update(status='failed', result=result)
             finally:
                 launch.set()
@@ -1153,14 +1172,13 @@ class GeneralPiHost:
         def publish(payload, *, check=lambda:None):
             # Assign the transport sequence only after text coalescing. The
             # receiver still persists each event before acknowledging its page.
-            while not cancelled():
+            while True:
                 check()
                 with self._lock:
+                    if cancelled():
+                        break
                     check()
-                    if len(record['events']) < limits.event_buffer_count and len(json.dumps(record['events']).encode()) < limits.event_buffer_bytes:
-                        sequence = record.get('event_sequence', 0) + 1
-                        record['events'].append({'event_id': 'event-' + str(sequence), **payload})
-                        record['event_sequence'] = sequence
+                    if record['events'].publish(payload, limits.event_buffer_count, limits.event_buffer_bytes):
                         return
                 time.sleep(.02)
             raise InterruptedError('event delivery stopped with task')
@@ -1294,17 +1312,18 @@ class GeneralPiHost:
             return (latest is not None and latest['status'] in {'cancelling', 'cancelled', 'failed'}
                     and latest.get('cancel_reason') == 'timeout')
 
+        # The isolated image includes this exact dependency-free Kernel
+        # projection as a standalone module, without the full Kernel runtime.
+        try:
+            from capstone_runtime_events import project_runtime_action  # type: ignore[reportMissingImports]
+        except ModuleNotFoundError:
+            from capability_agent.runtime.step_events import project_runtime_action
+
         def emit(event):
             nonlocal compaction_started, compaction_index
             presentation_deliveries.observe(event)
             # Public transport uses bounded receipts, never raw native frames.
             kind = event.get('type')
-            # The isolated image includes this exact dependency-free Kernel
-            # projection as a standalone module, without the full Kernel runtime.
-            try:
-                from capstone_runtime_events import project_runtime_action  # type: ignore[reportMissingImports]
-            except ModuleNotFoundError:
-                from capability_agent.runtime.step_events import project_runtime_action
             payload = project_runtime_action(event)
             if (kind == 'message_end' and isinstance(payload, dict)
                     and payload.get('phase') == 'response_completed'
@@ -2056,6 +2075,7 @@ class GeneralPiHost:
         with self._lock:
             if cleanup_unconfirmed:
                 record['cleanup_unconfirmed'] = True
+            record['events'].close()
             record['status'], record['result'] = result['status'], result
 
     def task_contact(self, task_id: str, parent_attempt_id: str, *, executor_sha256=None, include_result=False) -> dict:
@@ -2102,12 +2122,9 @@ class GeneralPiHost:
                     raise ValueError('General Pi durable receipt identity conflict')
                 result = self._receipt_result(request, saved)
                 return {'status': result.status, 'events': [], 'result': result.to_document()}
-            if after is not None:
-                if after < 0 or after > item.get('event_sequence', 0):
-                    raise ValueError('event acknowledgement is invalid')
-                item['events'] = [event for event in item['events']
-                                  if int(event['event_id'].removeprefix('event-')) > after]
-            document = {key: item[key] for key in ('status', 'events', 'result')}
+            events = item['events']
+            frames = events.page(after)
+            document = {key: item[key] for key in ('status', 'result')}
             references=getattr(self._run,'task_resource_references',{}).get(task_id)
             if references is not None:
                 requested=references.pending()
@@ -2115,8 +2132,11 @@ class GeneralPiHost:
                 ranges=references.pending_ranges()
                 if ranges:document['range_requests']=ranges
             if after is not None:
-                document['event_cursor'] = item.get('event_sequence', 0)
-            return json.loads(json.dumps(document))
+                document['event_cursor'] = events.cursor
+            snapshot = json.loads(json.dumps(document))
+        # Acknowledgements can release the queue while this page is decoded.
+        snapshot['events'] = [json.loads(frame) for frame in frames]
+        return snapshot
 
     def submit_instruction(self, task_id: str, document) -> dict:
         from .native_execution_authority import checked_grant
@@ -2202,6 +2222,7 @@ class GeneralPiHost:
     def cancel(self, task_id: str) -> None:
         with self._lock:
             record = self._tasks[task_id]
+            record['events'].close()
             record.setdefault('stop_origin', 'host_cancel')
             record['cancel'].set()
 
@@ -2209,9 +2230,16 @@ class GeneralPiHost:
         with self._lock:
             record = self._tasks.get(task_id)
             if record is not None:
+                record['events'].close()
                 record['capacity_failure'] = error.to_document()
                 record.setdefault('stop_origin', 'capacity')
                 record['cancel'].set()
+
+
+class _PiRoleOptions(TypedDict, total=False):
+    required_tools: tuple[str, ...]
+    forbidden_tools: tuple[str, ...]
+    answer_only: bool
 
 
 class NativeTaskRunner:
@@ -2572,6 +2600,280 @@ class NativeTaskRunner:
                 sdk_config['thinExternalAccess'] = external_access
         return thin_initial_context
 
+    def _gateway_profile(self, frozen, gateway):
+        key = (frozen.get('connection_id'), frozen.get('instance_id'), frozen.get('catalog_revision'))
+        now = time.monotonic()
+        with self._lock:
+            cache = self.__dict__.setdefault('_instance_profile_cache', {})
+            cached = cache.get(key)
+        if cached is not None and now < cached[0]:
+            return cached[1]
+        profile = _read_gateway_instance_profile_sync(gateway, frozen['instance_id'])
+        if profile is not None and profile.get('instance_id') != frozen['instance_id']:
+            return {}  # Never cache an invalid response under the expected identity.
+        with self._lock:
+            if len(cache) >= 64:
+                cache.clear()
+            cache[key] = (now + (120.0 if profile else 30.0), profile)
+        return profile
+
+    def _prepare_gateway_knowledge(self, request, config, frozen, gateway, label, timing):
+        """Only admitted tasks may read instance knowledge. Silent Work reads it on demand."""
+        if not frozen or config.get('inventoryOnly') or not request.managed_workspace:
+            return None
+
+        def populate(target):
+            timing.mark('gateway_profile_started')
+            profile = self._gateway_profile(frozen, gateway)
+            timing.mark('gateway_profile_finished')
+            # The profile's business catalog revision is distinct from the MCP
+            # publication hash. Compare identities, never these two revisions.
+            if profile is not None and profile.get('instance_id') != frozen['instance_id']:
+                timing.mark('gateway_profile_mismatch')
+                return None
+            _configure_gateway_knowledge(self.root, request, target, frozen,
+                                         gateway_label=label, instance_profile=profile)
+            timing.mark('gateway_knowledge_finished')
+            return target.get('gatewayKnowledge')
+
+        from .native_work import eligible
+        native = request.native_context or {}
+        from .turn_policy import knowledge_route
+        catalog = (config.get('dataGateway') or {}).get('catalog') or {}
+        tools, instance = catalog.get('tools'), catalog.get('instance')
+        route = knowledge_route(
+                work=getattr(self, 'autonomous_work', False) is True and native.get('work_mode') == 'aligned'
+                    and eligible(config),
+                silent=_silent_gateway_candidate(config),
+                bound=gateway is not None
+                    and all(frozen.get(k) for k in ('connection_id', 'instance_id', 'catalog_revision'))
+                    and catalog.get('revision') == frozen['catalog_revision']
+                    and ('instance' not in catalog or
+                         isinstance(instance, dict) and instance.get('instance_id') == frozen['instance_id']),
+                granted=isinstance(tools, dict)
+                    and bool(set(config.get('applicationPolicy', {}).get('allowed_tools', ())).intersection(tools)))
+        if route == 'skip':
+            return None
+        if route == 'defer':
+            # The trusted SDK retains this slot, shared with the local memory tool.
+            # Never mutate the running task's permissions or original config on a late load.
+            config['gatewayKnowledge'] = {'catalog_revision': frozen['catalog_revision'],
+                                          'prior': '', 'snapshot': _EMPTY_ALIGNMENT_SNAPSHOT}
+            isolated = {'applicationPolicy': {'allowed_tools': []}, 'input': dict(config['input'])}
+            return lambda: populate(isolated)
+        populate(config)
+        return None
+
+    def _task_gateway_publication(self, request, sdk_config, frozen_gateway, *, answer_only):
+        """Resolve only the admitted publication before preparing observers or tools."""
+        if answer_only:
+            if frozen_gateway is not None:
+                raise ValueError('Answer-only task cannot bind a gateway')
+            return None, {'available': False, 'reason': 'not_configured'}, None
+        task_gateway = self.gateway
+        gateway_label: str | None = None
+        if frozen_gateway is not None:
+            if frozen_gateway['catalog_revision'] is None:
+                task_gateway = None
+            else:
+                if self.gateway_registry is None:
+                    raise ValueError('gateway_bound_instance_unavailable')
+                gateway_entry, task_gateway = self.gateway_registry.access_for(frozen_gateway['connection_id'], frozen_gateway['instance_id'])
+                if isinstance(gateway_entry, dict) and isinstance(gateway_entry.get('name'), str) and gateway_entry['name'].strip():
+                    gateway_label = gateway_entry['name'].strip()
+        self.task_gateways[request.task_id] = task_gateway
+        gateway_publication = task_gateway.publication() if task_gateway else (self.gateway_publication if frozen_gateway is None else {'available': False, 'reason': 'not_configured'})
+        if frozen_gateway is not None and frozen_gateway['catalog_revision'] is not None:
+            if task_gateway is None:
+                raise ValueError('gateway_bound_instance_unavailable')
+            catalog = task_gateway.frozen_catalog(frozen_gateway['catalog_revision'])
+            gateway_publication = {**gateway_publication, 'catalog': catalog}
+        if not gateway_publication.get('available'):
+            from .data_gateway_mcp import TASK_STOP_ERRORS
+            reason = gateway_publication.get('reason')
+            if reason not in TASK_STOP_ERRORS | {'not_configured', 'gateway_private_mount_invalid'}:
+                reason = 'gateway_unavailable'
+            sdk_config.setdefault('contextFiles', []).append({
+                'path': 'registered-data-gateway-status',
+                'content': ('Host-observed registered data gateway status: unavailable; reason: ' + reason + '. '
+                    'No gateway tools are admitted for this execution. This connection state is not evidence '
+                    'that source data is absent. Do not search shell environments, runtime configuration, '
+                    'credentials, ports or network endpoints to bypass the unavailable tool connection. '
+                    'Use already admitted inputs when sufficient; otherwise state the connection limitation '
+                    'without claiming database coverage or fetched results. Do not invent source data.')})
+        return task_gateway, gateway_publication, gateway_label
+
+    def _gateway_observers(self, request, document, frozen_gateway):
+        """Create attempt-scoped observers for an already admitted gateway only."""
+        map_observer = None
+        dossier_observer = None
+        registered_dispatch = None
+        if frozen_gateway and request.managed_workspace and request.business_context is not None:
+            from functools import partial
+            api_origin = os.environ.get('CAPSTONE_PRESENTATION_API_ORIGIN')
+            api_token = os.environ.get('CAPSTONE_OPERATOR_TOKEN')
+            if api_origin and api_token:
+                def _api_map_observer(
+                    content,
+                    receipt,
+                    *,
+                    _ws=request.managed_workspace,
+                    _binding=dict(frozen_gateway),
+                    _tid=document['business_context']['workspace_id'],
+                    _aid=request.parent_attempt_id,
+                    _origin=api_origin,
+                    _token=api_token,
+                ):
+                    _post_gateway_observation(
+                        _origin,
+                        _token,
+                        {
+                            'schema': 'capstone-gateway-observation/1',
+                            'workspace': _ws,
+                            'binding': {
+                                'connection_id': _binding.get('connection_id'),
+                                'instance_id': _binding.get('instance_id'),
+                                **({'catalog_revision': _binding.get('catalog_revision')} if _binding.get('catalog_revision') else {}),
+                            },
+                            'content': content,
+                            'receipt': receipt,
+                            'thread_id': _tid,
+                            'attempt_id': _aid,
+                        },
+                    )
+
+                def _api_dossier_observer(
+                    content,
+                    receipt,
+                    call_trace,
+                    *,
+                    _ws=request.managed_workspace,
+                    _binding=dict(frozen_gateway),
+                    _tid=document['business_context']['workspace_id'],
+                    _aid=request.parent_attempt_id,
+                    _origin=api_origin,
+                    _token=api_token,
+                ):
+                    _post_gateway_observation(
+                        _origin,
+                        _token,
+                        {
+                            'schema': 'capstone-gateway-observation/1',
+                            'workspace': _ws,
+                            'binding': {
+                                'connection_id': _binding.get('connection_id'),
+                                'instance_id': _binding.get('instance_id'),
+                                **({'catalog_revision': _binding.get('catalog_revision')} if _binding.get('catalog_revision') else {}),
+                            },
+                            'dossier_only': True,
+                            'content': content,
+                            'receipt': receipt,
+                            'call_trace': call_trace,
+                            'thread_id': _tid,
+                            'attempt_id': _aid,
+                        },
+                    )
+
+                map_observer = _api_map_observer
+                dossier_observer = _api_dossier_observer
+            else:
+                from .gateway_discovery_map import GatewayMapStore
+                from .gateway_instance_dossier import SqliteGatewayDossierStore
+                store = GatewayMapStore(self.root / 'receipts' / 'gateway-map.sqlite3')
+                dossier_store = SqliteGatewayDossierStore(self.root / 'receipts' / 'gateway-dossier.sqlite3')
+                map_observer = partial(
+                    store.observe,
+                    request.managed_workspace,
+                    frozen_gateway,
+                    thread_id=document['business_context']['workspace_id'],
+                    attempt_id=request.parent_attempt_id,
+                )
+                dossier_observer = lambda content, receipt, call_trace, _ds=dossier_store, _ws=request.managed_workspace, _fg=dict(frozen_gateway), _tid=document['business_context']['workspace_id']: _ds.observe(
+                    _ws, _fg, content, receipt, call_trace=call_trace,
+                    catalog_revision=_fg.get('catalog_revision'), thread_id=_tid,
+                )
+            from .debug_commands import debug_commands_enabled
+            from .gateway_investigation import SessionCallJournal, registered_session_call
+            if debug_commands_enabled(os.environ):
+                journal = SessionCallJournal(self.root / 'receipts' / 'gateway-session-calls.sqlite3')
+                registered_dispatch = partial(
+                    registered_session_call, journal=journal, workspace=request.managed_workspace,
+                    thread_id=document['business_context']['workspace_id'],
+                    attempt_id=request.parent_attempt_id, connection_id=frozen_gateway['connection_id'],
+                )
+        return map_observer, dossier_observer, registered_dispatch
+
+    @staticmethod
+    def _configure_research_controls(document, native, sdk_config):
+        """Translate the frozen research publication without expanding its controls."""
+        from .native_task_context import POLICY_TEXT, resolve_research_policy
+
+        policy_text = native['policy']['system_policy']
+        if 'deep_research' in native:
+            if resolve_research_policy(policy_text) is not None:
+                policy_text = POLICY_TEXT + (
+                    ' Continue useful authorized work until the request is satisfied. '
+                    'Use discovered evidence and concrete gaps to guide further investigation. '
+                    'Verify saved outputs and report any remaining limits. '
+                    'Describe the work and its results in progress updates and the answer.')
+        sdk_config['appendSystemPrompt'] = [*sdk_config.get('appendSystemPrompt', []), policy_text]
+        from .native_research_bridge import CYCLE_CONTROL_TOOLS, SPLIT_CYCLE_CONTROL_TOOLS, LEGACY_CYCLE_CONTROL_TOOLS, GRAPH_CONTROL_TOOLS
+        control_tools = set(native['policy']['allowed_tools']).intersection(set(CYCLE_CONTROL_TOOLS) | set(GRAPH_CONTROL_TOOLS))
+        if control_tools:
+            publication = resolve_research_policy(native['policy']['system_policy'])
+            expected_controls = (GRAPH_CONTROL_TOOLS if publication is not None and publication.graph_schema
+                else LEGACY_CYCLE_CONTROL_TOOLS if publication is not None and publication.application_version == '1.1.0'
+                else SPLIT_CYCLE_CONTROL_TOOLS)
+            if publication is None or control_tools != set(expected_controls):
+                raise ValueError('native research control interface is inconsistent')
+            from enterprise_research import ResearchPolicy
+            sdk_config['researchGuidance'] = (
+                'Report the current purpose, verified observations and material gaps.'
+                if 'deep_research' in native else
+                ResearchPolicy(publication.pack_version, variant=publication.variant).progress_guidance())
+            selected_runtime = sdk_config.get('settings', {}).get('researchRuntime')
+            sdk_config['researchRuntime'] = json.loads(json.dumps(selected_runtime or {}))
+            sdk_config['researchRuntime']['deliveryReview'] = {
+                **sdk_config['researchRuntime'].get('deliveryReview', {}), 'enabled': publication.delivery_review}
+            sdk_config['researchRuntime']['gracefulExecutionClosure'] = publication.graceful_execution_closure
+            sdk_config['researchRuntime']['explicitSubtaskPlanning'] = publication.explicit_subtask_planning
+            sdk_config['researchRuntime']['batchReadyInvestigations'] = publication.batch_ready_investigations
+            if publication.graph_schema:
+                if document.get('research_binding', {}).get('graph_schema') != publication.graph_schema:
+                    raise ValueError('graph policy and protected binding differ')
+                sdk_config['researchRuntime']['graphSchema'] = publication.graph_schema
+                sdk_config['researchRuntime']['isolatedTaskExecution'] = publication.isolated_task_execution
+                sdk_config['researchRuntime']['goalDrivenExecution'] = publication.goal_driven_execution
+                sdk_config['researchRuntime']['lightweightTaskNodes'] = publication.lightweight_task_nodes
+                sdk_config['researchRuntime']['adaptiveAgentLoop'] = publication.adaptive_agent_loop
+                if 'deep_research' in native:
+                    sdk_config['researchRuntime']['deepResearch'] = False
+                    sdk_config['researchRuntime']['adaptiveAgentLoop'] = True
+                if publication.work_edition:
+                    if document.get('research_binding', {}).get('graph_work_edition') != publication.work_edition:
+                        raise ValueError('graph work policy and protected binding differ')
+                    sdk_config['researchRuntime']['graphWorkEdition'] = publication.work_edition
+                    sdk_config['researchRuntime']['graphWorkStartedAt'] = native['graph_work']['started_at_ms']
+                    work = publication.work_policy()
+                    if not publication.goal_driven_execution:
+                        work.update(sdk_config['researchRuntime'].get('graphWork', {}))
+                    if (set(work) != set(publication.work_policy()) or work.get('schema') != publication.work_edition
+                            or work.get('mode') not in {'off', 'usable_draft'}
+                            or any(type(work.get(key)) is not int or work[key] <= 0 for key in
+                                ('target_seconds', 'integration_reserve_seconds', 'child_wrapup_seconds'))
+                            or work['target_seconds'] <= work['integration_reserve_seconds'] + work['child_wrapup_seconds']):
+                        raise ValueError('selected graph work envelope is invalid')
+                    sdk_config['researchRuntime']['graphWork'] = work
+                else:
+                    # Old selected publications never acquire a new work contract from settings.
+                    for key in ('graphWork', 'graphWorkEdition', 'graphWorkStartedAt'):
+                        sdk_config['researchRuntime'].pop(key, None)
+                sdk_config['researchRuntime']['graphLimits'] = {
+                    'maxNodes': limits.research_question_count, 'maxItems': limits.research_finding_count,
+                    'maxText': limits.research_summary_chars, 'maxExecutions': limits.research_note_count,
+                    'snapshotBytes': limits.research_snapshot_bytes, 'publicBytes': limits.event_bytes,
+                    'resultBytes': limits.event_bytes}
+
     def __call__(self, request, cancelled, emit, *, inventory_only=False):
         from .native_timing import NativeTiming
         timing = NativeTiming(request.task_id)
@@ -2630,6 +2932,9 @@ class NativeTaskRunner:
                 'operating_system_processes_observed': False, 'other_tasks_observed': False}
             if request.business_context is not None:
                 context['business_context'] = request.business_context.to_document()
+            from .native_task_context import checked_native_context
+            native = checked_native_context(request.native_context) if request.native_context is not None else None
+            answer_only = (native or {}).get('work_mode') == 'answer_only'
             task_input = document.get('input', {'kind': 'text', 'text': request.instruction})
             from .model_context_diagnostics import diagnostics_enabled
             sdk_config = {'contextDiagnostics': diagnostics_enabled(), 'sdk': str(Path(self.command[1]).with_name('index.js')),
@@ -2648,7 +2953,7 @@ class NativeTaskRunner:
                 from .native_mission import CATALOG
                 sdk_config['missionTools'] = {'url': self.relay_origin + '/mission-tools/' + request.task_id,
                     'grant': grant, 'catalog': CATALOG}
-            if self.resources is not None:
+            if not answer_only and self.resources is not None:
                 accepted = document.get('resource_profile', {
                     'profile_id': role, 'revision': self.resources.profiles[role].revision})
                 if accepted['profile_id'] != role:
@@ -2672,7 +2977,7 @@ class NativeTaskRunner:
                 guidance = mission_entry_guidance(request.instruction)
                 if guidance:
                     sdk_config['appendSystemPrompt'] = [*sdk_config.get('appendSystemPrompt', []), guidance]
-            if self.environment_context:
+            if self.environment_context and not answer_only:
                 # Trusted build capabilities also belong to isolated executors.
                 # Keep them separate from parent history and source grants.
                 sdk_config['runtimeEnvironment'] = self.environment_context
@@ -2686,49 +2991,19 @@ class NativeTaskRunner:
                 'source': 'accepted_task_request'}
             context['execution_state'].update(
                 timeout_seconds=request.timeout_seconds, deadline_at_ms=sdk_config['deadlineAt'])
-            sdk_config.setdefault('contextFiles', []).append({
-                'path': 'effective-runtime-capacity',
-                'content': capacity_model_guidance(context_policy=selected_context)
-                    + '\nExact units, protections and recovery notes are in .runtime-capacity.json. '
-                    'Read the relevant fields before selecting large calls or files. This file is '
-                    'informational; editing it does not change host-enforced limits. '
-                    'Tool JSON schemas and published composition limits also apply before execution.'})
-            task_gateway = self.gateway
-            gateway_label: str | None = None
+            if not answer_only:
+                sdk_config.setdefault('contextFiles', []).append({
+                    'path': 'effective-runtime-capacity',
+                    'content': capacity_model_guidance(context_policy=selected_context)
+                        + '\nExact units, protections and recovery notes are in .runtime-capacity.json. '
+                        'Read the relevant fields before selecting large calls or files. This file is '
+                        'informational; editing it does not change host-enforced limits. '
+                        'Tool JSON schemas and published composition limits also apply before execution.'})
             gateway_contract_context = None
             frozen_gateway = (document.get('native_context') or {}).get('gateway_binding')
-            if frozen_gateway is not None:
-                if frozen_gateway['catalog_revision'] is None:
-                    task_gateway = None
-                else:
-                    if self.gateway_registry is None:
-                        raise ValueError('gateway_bound_instance_unavailable')
-                    gateway_entry, task_gateway = self.gateway_registry.access_for(frozen_gateway['connection_id'], frozen_gateway['instance_id'])
-                    if isinstance(gateway_entry, dict) and isinstance(gateway_entry.get('name'), str) and gateway_entry['name'].strip():
-                        gateway_label = gateway_entry['name'].strip()
-            self.task_gateways[request.task_id] = task_gateway
-            gateway_publication = task_gateway.publication() if task_gateway else (self.gateway_publication if frozen_gateway is None else {'available': False, 'reason': 'not_configured'})
-            if frozen_gateway is not None and frozen_gateway['catalog_revision'] is not None:
-                if task_gateway is None:
-                    raise ValueError('gateway_bound_instance_unavailable')
-                catalog = task_gateway.frozen_catalog(frozen_gateway['catalog_revision'])
-                gateway_publication = {**gateway_publication, 'catalog': catalog}
-            if not gateway_publication.get('available'):
-                from .data_gateway_mcp import TASK_STOP_ERRORS
-                reason = gateway_publication.get('reason')
-                if reason not in TASK_STOP_ERRORS | {'not_configured', 'gateway_private_mount_invalid'}:
-                    reason = 'gateway_unavailable'
-                sdk_config.setdefault('contextFiles', []).append({
-                    'path': 'registered-data-gateway-status',
-                    'content': ('Host-observed registered data gateway status: unavailable; reason: ' + reason + '. '
-                        'No gateway tools are admitted for this execution. This connection state is not evidence '
-                        'that source data is absent. Do not search shell environments, runtime configuration, '
-                        'credentials, ports or network endpoints to bypass the unavailable tool connection. '
-                        'Use already admitted inputs when sufficient; otherwise state the connection limitation '
-                        'without claiming database coverage or fetched results. Do not invent source data.')})
-            if request.native_context is not None:
-                from .native_task_context import checked_native_context, resolve_research_policy
-                native = checked_native_context(request.native_context)
+            task_gateway, gateway_publication, gateway_label = self._task_gateway_publication(
+                request, sdk_config, frozen_gateway, answer_only=answer_only)
+            if native is not None:
                 sdk_config['applicationPolicy'] = native['policy']
                 if native.get('goal_step') is not None:
                     sdk_config.setdefault('contextFiles', []).append({'path': 'admitted-goal-step',
@@ -2761,7 +3036,7 @@ class NativeTaskRunner:
                                 sdk_config.setdefault('contextFiles', []).append({
                                     'path': 'workspace-managed-skills', 'content': guidance})
 
-                if self.experimental_llm_pool and native.get('deep_research') is False:
+                if not answer_only and self.experimental_llm_pool and native.get('deep_research') is False:
                     from .native_model_request_pool import MODEL_REQUEST_POOL_POLICY
                     sdk_config['modelRequestPool'] = dict(MODEL_REQUEST_POOL_POLICY)
                 if native.get('tool_composition'):
@@ -2786,102 +3061,8 @@ class NativeTaskRunner:
                             gateway_publication, gateway_available=True)})}
                     from .gateway_diagnostics import attempt_diagnostics, research_diagnostics
                     task_catalog = gateway_publication['catalog']
-                    map_observer = None
-                    dossier_observer = None
-                    registered_dispatch = None
-                    if frozen_gateway and request.managed_workspace and request.business_context is not None:
-                        from functools import partial
-                        api_origin = os.environ.get('CAPSTONE_PRESENTATION_API_ORIGIN')
-                        api_token = os.environ.get('CAPSTONE_OPERATOR_TOKEN')
-                        if api_origin and api_token:
-                            def _api_map_observer(
-                                content,
-                                receipt,
-                                *,
-                                _ws=request.managed_workspace,
-                                _binding=dict(frozen_gateway),
-                                _tid=document['business_context']['workspace_id'],
-                                _aid=request.parent_attempt_id,
-                                _origin=api_origin,
-                                _token=api_token,
-                            ):
-                                _post_gateway_observation(
-                                    _origin,
-                                    _token,
-                                    {
-                                        'schema': 'capstone-gateway-observation/1',
-                                        'workspace': _ws,
-                                        'binding': {
-                                            'connection_id': _binding.get('connection_id'),
-                                            'instance_id': _binding.get('instance_id'),
-                                            **({'catalog_revision': _binding.get('catalog_revision')} if _binding.get('catalog_revision') else {}),
-                                        },
-                                        'content': content,
-                                        'receipt': receipt,
-                                        'thread_id': _tid,
-                                        'attempt_id': _aid,
-                                    },
-                                )
-
-                            def _api_dossier_observer(
-                                content,
-                                receipt,
-                                call_trace,
-                                *,
-                                _ws=request.managed_workspace,
-                                _binding=dict(frozen_gateway),
-                                _tid=document['business_context']['workspace_id'],
-                                _aid=request.parent_attempt_id,
-                                _origin=api_origin,
-                                _token=api_token,
-                            ):
-                                _post_gateway_observation(
-                                    _origin,
-                                    _token,
-                                    {
-                                        'schema': 'capstone-gateway-observation/1',
-                                        'workspace': _ws,
-                                        'binding': {
-                                            'connection_id': _binding.get('connection_id'),
-                                            'instance_id': _binding.get('instance_id'),
-                                            **({'catalog_revision': _binding.get('catalog_revision')} if _binding.get('catalog_revision') else {}),
-                                        },
-                                        'dossier_only': True,
-                                        'content': content,
-                                        'receipt': receipt,
-                                        'call_trace': call_trace,
-                                        'thread_id': _tid,
-                                        'attempt_id': _aid,
-                                    },
-                                )
-
-                            map_observer = _api_map_observer
-                            dossier_observer = _api_dossier_observer
-                        else:
-                            from .gateway_discovery_map import GatewayMapStore
-                            from .gateway_instance_dossier import SqliteGatewayDossierStore
-                            store = GatewayMapStore(self.root / 'receipts' / 'gateway-map.sqlite3')
-                            dossier_store = SqliteGatewayDossierStore(self.root / 'receipts' / 'gateway-dossier.sqlite3')
-                            map_observer = partial(
-                                store.observe,
-                                request.managed_workspace,
-                                frozen_gateway,
-                                thread_id=document['business_context']['workspace_id'],
-                                attempt_id=request.parent_attempt_id,
-                            )
-                            dossier_observer = lambda content, receipt, call_trace, _ds=dossier_store, _ws=request.managed_workspace, _fg=dict(frozen_gateway), _tid=document['business_context']['workspace_id']: _ds.observe(
-                                _ws, _fg, content, receipt, call_trace=call_trace,
-                                catalog_revision=_fg.get('catalog_revision'), thread_id=_tid,
-                            )
-                        from .debug_commands import debug_commands_enabled
-                        from .gateway_investigation import SessionCallJournal, registered_session_call
-                        if debug_commands_enabled(os.environ):
-                            journal = SessionCallJournal(self.root / 'receipts' / 'gateway-session-calls.sqlite3')
-                            registered_dispatch = partial(
-                                registered_session_call, journal=journal, workspace=request.managed_workspace,
-                                thread_id=document['business_context']['workspace_id'],
-                                attempt_id=request.parent_attempt_id, connection_id=frozen_gateway['connection_id'],
-                            )
+                    map_observer, dossier_observer, registered_dispatch = self._gateway_observers(
+                        request, document, frozen_gateway)
                     task_gateway.bind(request.task_id, request.parent_attempt_id, admitted_gateway, catalog=task_catalog,
                         diagnostics=research_diagnostics(
                             None if request.research_binding is None else request.to_document()['research_binding'],
@@ -2928,9 +3109,25 @@ class NativeTaskRunner:
                                 'Apply each only to its declaring provider after choosing this service as relevant. '
                                 'They do not grant tools, choose a service, establish source availability or create Authority evidence. '
                                 'Candidate conditions and alternative routes require the current user goal and actual observations.\n'
+                                'When provenance.navigation is present, stop or clarify closes this path. Review means '
+                                'inspect independently resolved items first. Ready only proposes the published next_actions. '
+                                'Neither a proposal nor directory history proves data coverage. Never repeat identical discovery.\n'
                                 + _frame_gateway_guidance(provider_text))})
                     sdk_config['dataGateway'] = {'url': self.relay_origin + '/data-gateway/' + request.task_id,
                         'grant': grant, 'taskId': request.task_id, 'catalog': task_catalog, 'onDemandTools': True}
+                    protection = getattr(getattr(task_gateway, 'client', None), 'protected_tools', None)
+                    if callable(protection):
+                        names = protection(gateway_publication['catalog'])
+                        if not isinstance(names, (set, frozenset)) or not all(isinstance(k, str) for k in names):
+                            raise ValueError('Invalid protected gateway publication')
+                        protected = sorted(names.intersection(admitted_gateway))
+                        if protected:
+                            sdk_config['dataGateway']['protectedTools'] = protected
+                            sdk_config['contextFiles'].append({'path': 'gateway-source-policy',
+                                'content': 'The following tools share one upstream slot. Use native batches or '
+                                'serialize these calls. On busy or cooldown, retain the job ID, use saved/local '
+                                'results and report gaps. Never switch tools or split windows to bypass a stop. '
+                                + json.dumps(protected)})
                     if 'progressive' in task_catalog:
                         sdk_config.setdefault('contextFiles', []).append({
                             'path': 'registered-gateway-progressive-discovery',
@@ -3020,73 +3217,11 @@ class NativeTaskRunner:
                             + json.dumps(native['app_context'], ensure_ascii=False, sort_keys=True)
                         ),
                     })
-                self._configure_inputs(request, native, sdk_config, grant=grant, inputs=inputs, uid=uid)
-                policy_text = native['policy']['system_policy']
-                if 'deep_research' in native:
-                    from .native_task_context import POLICY_TEXT, resolve_research_policy
-                    if resolve_research_policy(policy_text) is not None:
-                        policy_text = POLICY_TEXT + (
-                            ' Continue useful authorized work until the request is satisfied. '
-                            'Use discovered evidence and concrete gaps to guide further investigation. '
-                            'Verify saved outputs and report any remaining limits. '
-                            'Describe the work and its results in progress updates and the answer.')
-                sdk_config['appendSystemPrompt'] = [*sdk_config.get('appendSystemPrompt', []), policy_text]
-                from .native_research_bridge import CYCLE_CONTROL_TOOLS, SPLIT_CYCLE_CONTROL_TOOLS, LEGACY_CYCLE_CONTROL_TOOLS, GRAPH_CONTROL_TOOLS
-                control_tools = set(native['policy']['allowed_tools']).intersection(set(CYCLE_CONTROL_TOOLS) | set(GRAPH_CONTROL_TOOLS))
-                if control_tools:
-                    publication = resolve_research_policy(native['policy']['system_policy'])
-                    expected_controls = (GRAPH_CONTROL_TOOLS if publication is not None and publication.graph_schema
-                        else LEGACY_CYCLE_CONTROL_TOOLS if publication is not None and publication.application_version == '1.1.0'
-                        else SPLIT_CYCLE_CONTROL_TOOLS)
-                    if publication is None or control_tools != set(expected_controls):
-                        raise ValueError('native research control interface is inconsistent')
-                    from enterprise_research import ResearchPolicy
-                    sdk_config['researchGuidance'] = (
-                        'Report the current purpose, verified observations and material gaps.'
-                        if 'deep_research' in native else
-                        ResearchPolicy(publication.pack_version, variant=publication.variant).progress_guidance())
-                    selected_runtime = sdk_config.get('settings', {}).get('researchRuntime')
-                    sdk_config['researchRuntime'] = json.loads(json.dumps(selected_runtime or {}))
-                    sdk_config['researchRuntime']['deliveryReview'] = {
-                        **sdk_config['researchRuntime'].get('deliveryReview', {}), 'enabled': publication.delivery_review}
-                    sdk_config['researchRuntime']['gracefulExecutionClosure'] = publication.graceful_execution_closure
-                    sdk_config['researchRuntime']['explicitSubtaskPlanning'] = publication.explicit_subtask_planning
-                    sdk_config['researchRuntime']['batchReadyInvestigations'] = publication.batch_ready_investigations
-                    if publication.graph_schema:
-                        if document.get('research_binding', {}).get('graph_schema') != publication.graph_schema:
-                            raise ValueError('graph policy and protected binding differ')
-                        sdk_config['researchRuntime']['graphSchema'] = publication.graph_schema
-                        sdk_config['researchRuntime']['isolatedTaskExecution'] = publication.isolated_task_execution
-                        sdk_config['researchRuntime']['goalDrivenExecution'] = publication.goal_driven_execution
-                        sdk_config['researchRuntime']['lightweightTaskNodes'] = publication.lightweight_task_nodes
-                        sdk_config['researchRuntime']['adaptiveAgentLoop'] = publication.adaptive_agent_loop
-                        if 'deep_research' in native:
-                            sdk_config['researchRuntime']['deepResearch'] = False
-                            sdk_config['researchRuntime']['adaptiveAgentLoop'] = True
-                        if publication.work_edition:
-                            if document.get('research_binding', {}).get('graph_work_edition') != publication.work_edition:
-                                raise ValueError('graph work policy and protected binding differ')
-                            sdk_config['researchRuntime']['graphWorkEdition'] = publication.work_edition
-                            sdk_config['researchRuntime']['graphWorkStartedAt'] = native['graph_work']['started_at_ms']
-                            work = publication.work_policy()
-                            if not publication.goal_driven_execution:
-                                work.update(sdk_config['researchRuntime'].get('graphWork', {}))
-                            if (set(work) != set(publication.work_policy()) or work.get('schema') != publication.work_edition
-                                    or work.get('mode') not in {'off', 'usable_draft'}
-                                    or any(type(work.get(key)) is not int or work[key] <= 0 for key in
-                                        ('target_seconds', 'integration_reserve_seconds', 'child_wrapup_seconds'))
-                                    or work['target_seconds'] <= work['integration_reserve_seconds'] + work['child_wrapup_seconds']):
-                                raise ValueError('selected graph work envelope is invalid')
-                            sdk_config['researchRuntime']['graphWork'] = work
-                        else:
-                            # Old selected publications never acquire a new work contract from settings.
-                            for key in ('graphWork', 'graphWorkEdition', 'graphWorkStartedAt'):
-                                sdk_config['researchRuntime'].pop(key, None)
-                        sdk_config['researchRuntime']['graphLimits'] = {
-                            'maxNodes': limits.research_question_count, 'maxItems': limits.research_finding_count,
-                            'maxText': limits.research_summary_chars, 'maxExecutions': limits.research_note_count,
-                            'snapshotBytes': limits.research_snapshot_bytes, 'publicBytes': limits.event_bytes,
-                            'resultBytes': limits.event_bytes}
+                if answer_only:
+                    sdk_config['answerOnly'] = True
+                else:
+                    self._configure_inputs(request, native, sdk_config, grant=grant, inputs=inputs, uid=uid)
+                self._configure_research_controls(document, native, sdk_config)
             external_access = None
             if self.network_policy is not None:
                 from .native_network_policy import execution_policy
@@ -3094,13 +3229,14 @@ class NativeTaskRunner:
                 external_access = state['external_access'] is True
                 if not state['enforced']:
                     raise RuntimeError('network enforcement is not ready')
-                previous = sdk_config.get('applicationPolicy', {})
-                effective = execution_policy(previous, external_access=state['external_access'])
-                if previous:
-                    sdk_config['applicationPolicy'] = effective
-                prompts = sdk_config.get('appendSystemPrompt', [])
-                sdk_config['appendSystemPrompt'] = [p for p in prompts if p != previous.get('system_policy')]
-                sdk_config['appendSystemPrompt'].append(effective['system_policy'])
+                if not answer_only:
+                    previous = sdk_config.get('applicationPolicy', {})
+                    effective = execution_policy(previous, external_access=state['external_access'])
+                    if previous:
+                        sdk_config['applicationPolicy'] = effective
+                    prompts = sdk_config.get('appendSystemPrompt', [])
+                    sdk_config['appendSystemPrompt'] = [p for p in prompts if p != previous.get('system_policy')]
+                    sdk_config['appendSystemPrompt'].append(effective['system_policy'])
                 emit({'type': 'network_policy', **state})
             if request.research_binding is not None:
                 mirror = self._research_reader(request.task_id)
@@ -3135,38 +3271,17 @@ class NativeTaskRunner:
                     self.task_domain_routes[request.task_id] = {
                         name: route for name, route in self.task_domain_routes[request.task_id].items()
                         if name in allowed}
-            thin_initial_context = self._configure_guides(sdk_config, profile, external_access)
+            thin_initial_context = not answer_only and self._configure_guides(sdk_config, profile, external_access)
             timing.mark('resources_configured')
             if sdk_config.get('selectedResourceFiles'):
                 inputs = task_workspace(self.root / 'inputs', request.task_id)
                 launch_options['input_directory'] = inputs
-            selected_gateway_files = self._selected_gateway_files(request, document, inputs, frozen_gateway, sdk_config)
+            selected_gateway_files = [] if answer_only else self._selected_gateway_files(request, document, inputs, frozen_gateway, sdk_config)
             if thin_initial_context:
                 _resolve_thin_gateway_inheritance(request.task_id, sdk_config, task_gateway)
-            instance_profile = None
-            if not inventory_only and frozen_gateway and task_gateway is not None:
-                profile_cache = getattr(self, '_instance_profile_cache', None)
-                if profile_cache is None:
-                    profile_cache = {}
-                    self._instance_profile_cache = profile_cache
-                p_key = (frozen_gateway.get('connection_id'), frozen_gateway.get('instance_id'), frozen_gateway.get('catalog_revision'))
-                now_mono = time.monotonic()
-                with self._lock:
-                    cached_p = profile_cache.get(p_key)
-                if cached_p is not None and now_mono < cached_p[0]:
-                    instance_profile = cached_p[1]
-                else:
-                    instance_profile = _read_gateway_instance_profile_sync(task_gateway)
-                    with self._lock:
-                        if len(profile_cache) >= 64:
-                            profile_cache.clear()
-                        profile_cache[p_key] = (now_mono + (120.0 if instance_profile else 30.0), instance_profile)
-            _configure_gateway_knowledge(
-                self.root, request, sdk_config, frozen_gateway,
-                gateway_label=gateway_label, instance_profile=instance_profile,
-            )
-            _configure_alignment(self.root, request, sdk_config, frozen_gateway,
-                                 autonomous=getattr(self, 'autonomous_work', False) is True)
+            load_knowledge = self._prepare_gateway_knowledge(
+                request, sdk_config, frozen_gateway, task_gateway, gateway_label, timing)
+            _configure_alignment(request, sdk_config, autonomous=getattr(self, 'autonomous_work', False) is True)
             if getattr(self, 'autonomous_work', False) is True:
                 from .native_work import configure_work
                 work_port = configure_work(self.root, request, sdk_config, self.task_gateways.get(request.task_id),
@@ -3186,12 +3301,12 @@ class NativeTaskRunner:
                             'Prior use never establishes relevance. Preserve identity, coverage and evidence boundaries. '
                             'Use agent_work with its exact read catalog for authorized checks. Load missing contracts '
                             'together with agent_tool_load. Use agent_gateway_guide for polling and recovery rules.')
-            if (work_port is not None and isinstance(sdk_config.get('dataGateway'), dict)
-                    and not sdk_config.get('selectedGatewayObservations')
-                    and not any(f.get('path') == 'admitted-gateway-operations' for f in sdk_config.get('contextFiles', ()))
-                    and not sdk_config.get('initialActiveGatewayTools')):
+            if work_port is not None and _silent_gateway_candidate(sdk_config):
+                if load_knowledge is not None:
+                    work_port.defer_gateway_knowledge(load_knowledge)
                 _GATEWAY_GUIDANCE_PATHS = {
                     'gateway-contract-context',
+                    'gateway-source-policy',
                     'registered-data-gateway-provider-guidance',
                     'registered-gateway-progressive-discovery',
                     'registered-data-gateway-guidance',
@@ -3203,6 +3318,9 @@ class NativeTaskRunner:
                 if deferred:
                     sdk_config['dataGateway']['onDemandContextFiles'] = deferred
                 work_port._gateway_activated = False
+            if answer_only:
+                from .turn_policy import require_answer_scope
+                require_answer_scope(sdk_config)
             argv, environment = native_pi_launch(command=self.command, workspace=workspace,
                 config_root=self.config_root, model=profile['model'] if profile else self.model,
                 model_reasoning=profile.get('reasoning', False) if profile else False,
@@ -3233,7 +3351,7 @@ class NativeTaskRunner:
                     path.chmod(0o550 if path.is_dir() else 0o440)
                 (mirror.root / 'requests').chmod(0o700)
                 os.chown(mirror.root / 'requests', uid, uid)
-            role_options = ({'required_tools': ('agent_research_plan', 'agent_research_record', 'agent_research_assess',
+            role_options: _PiRoleOptions = ({'required_tools': ('agent_research_plan', 'agent_research_record', 'agent_research_assess',
                 'agent_research_revise', 'agent_research_finish'),
                 'forbidden_tools': ('read', 'bash', 'write', 'edit', 'agent_delegate')}
                 if (sdk_config.get('researchRuntime', {}).get('isolatedTaskExecution')
@@ -3246,6 +3364,8 @@ class NativeTaskRunner:
             if 'debugTools' in sdk_config:
                 role_options = {'required_tools': ('agent_debug_observe',),
                                 'forbidden_tools': ('bash', 'read', 'write', 'edit', 'grep', 'find', 'ls')}
+            if answer_only:
+                role_options = {'required_tools': (), 'answer_only': True}
             process = GeneralPiProcess(argv, environment, workspace, uid=uid, **role_options)
             timing.mark('process_launch_requested')
             run_emit = emit
@@ -3259,19 +3379,16 @@ class NativeTaskRunner:
                     if isinstance(gk, dict) and isinstance(gk.get('hits'), dict) and gw_tool_names:
                         from .reader_update import ReaderUpdates
                         prior_emitted = False
+                        hits, label = gk['hits'], gk.get('gateway_label')
 
                         def _lazy_emit(event: dict[str, Any]) -> None:
                             nonlocal prior_emitted
-                            if not prior_emitted and isinstance(event, dict) and event.get('type') == 'tool_execution_start':
-                                tname = event.get('toolName')
-                                targs = event.get('args') if isinstance(event.get('args'), dict) else {}
-                                loaded = targs.get('names') if tname == 'agent_tool_load' and isinstance(targs.get('names'), list) else ()
-                                if tname in gw_tool_names or tname == 'agent_tools_execute' or any(n in gw_tool_names for n in loaded):
-                                    prior_emitted = True
-                                    notes = ReaderUpdates(request.task_id, request.parent_attempt_id, request.instruction, 1)
-                                    notes.prior_loaded(gk['hits'], gateway_label=gk.get('gateway_label'), through=1)
-                                    for upd in notes.drain():
-                                        emit(upd)
+                            if not prior_emitted and _gateway_selected(event, gw_tool_names):
+                                prior_emitted = True
+                                notes = ReaderUpdates(request.task_id, request.parent_attempt_id, request.instruction, 1)
+                                notes.prior_loaded(hits, gateway_label=label, through=1)
+                                for upd in notes.drain():
+                                    emit(upd)
                             emit(event)
 
                         run_emit = _lazy_emit
@@ -3572,55 +3689,15 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
                     raise GatewayError('gateway_connection_input_invalid')
                 return GatewayMapStore(host.root / 'receipts' / 'gateway-map.sqlite3').page(
                     args['workspace'], binding, args['after'], args['limit'])
-            if document['operation'] == 'directory_facts':
+            if document['operation'] in ('directory_facts', 'instance_profile'):
                 if document['arguments'] is not None:
                     raise GatewayError('gateway_connection_input_invalid')
-                from .gateway_discovery_map import DIRECTORY_FACTS_RESOURCE, DIRECTORY_FACTS_SCHEMA
-
-                async def _read_directory_facts():
-                    from pydantic import AnyUrl
-                    try:
-                        async with asyncio.timeout(5):
-                            async with access.client.connect() as conn:
-                                session = getattr(conn, 'session', conn)
-                                res = await session.read_resource(AnyUrl(DIRECTORY_FACTS_RESOURCE))
-                                contents = getattr(res, 'contents', ()) or ()
-                                raw_text = getattr(contents[0], 'text', None) if contents else None
-                                if not isinstance(raw_text, str):
-                                    return {}
-                                parsed = json.loads(raw_text)
-                                if isinstance(parsed, dict) and parsed.get('schema') == DIRECTORY_FACTS_SCHEMA:
-                                    return parsed
-                    except Exception:
-                        return {}
-                    return {}
-
-                return run_http(_read_directory_facts())
-            if document['operation'] == 'instance_profile':
-                if document['arguments'] is not None:
-                    raise GatewayError('gateway_connection_input_invalid')
-                from .gateway_instance_dossier import INSTANCE_PROFILE_RESOURCE, normalize_instance_profile
-
-                async def _read_instance_profile():
-                    from pydantic import AnyUrl
-                    try:
-                        async with asyncio.timeout(5):
-                            async with access.client.connect() as conn:
-                                session = getattr(conn, 'session', conn)
-                                res = await session.read_resource(AnyUrl(INSTANCE_PROFILE_RESOURCE))
-                                contents = getattr(res, 'contents', ()) or ()
-                                raw_text = getattr(contents[0], 'text', None) if contents else None
-                                if not isinstance(raw_text, str):
-                                    return {}
-                                parsed = json.loads(raw_text)
-                                normalized = normalize_instance_profile(parsed)
-                                if normalized is not None:
-                                    return normalized
-                    except Exception:
-                        return {}
-                    return {}
-
-                return run_http(_read_instance_profile())
+                from .gateway_metadata import read_metadata
+                metadata = run_http(read_metadata(access, binding['instance_id'],
+                    directory=document['operation'] == 'directory_facts', timeout=5))
+                if metadata == {}:
+                    raise GatewayError('grid_source_response_invalid')
+                return metadata or {}  # Legacy gateway without this optional resource.
             with host._lock:
                 providers = session_source_providers.setdefault(access, (GridSourceProvider(access), ElectricalViewProvider(access)))
             operations = {'catalog': providers[0].catalog, 'scopes': providers[0].scopes,
@@ -4540,6 +4617,11 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
                     'validation_errors': error.validation_errors} if error.validation_errors else {}),
                     **({'gateway_observed_status': error.gateway_observed_status}
                        if error.gateway_observed_status is not None else {})}
+                if error.source_limit:
+                    body['source_limit'] = dict(error.source_limit)
+                    body['retryable'] = False
+                    if not error.result_unknown:
+                        body['executed'] = False
                 if getattr(error, 'retryable', False):
                     body['executed'] = False
                     body['retryable'] = True
@@ -4750,12 +4832,12 @@ def main():
                                  'resources/tool-composition.mjs', 'resources/tool-composition-worker.mjs', 'resources/tool-call-scheduler.mjs', 'resources/observed-action.mjs', 'resources/observation-read-budget.mjs', 'resources/tool-identity.mjs', 'resources/tool-composition-policy.json', 'resources/semantic-data-context.mjs', 'resources/observation-data.mjs', 'resources/gateway-tool-use.mjs',
                                  'resources/async-call-pool.mjs', 'resources/llm-call-tools.mjs', 'resources/llm-call-pool-policy.json',
                                  'resources/model-request-pool.mjs', 'resources/model-request-pool-policy.json',
-                                 'native_work.py', 'native_materials.py', 'native_series.py', 'native_series_report.py',
+                                 'native_work.py', 'turn_policy.py', 'instance_access.py', 'native_materials.py', 'native_series.py', 'native_series_report.py',
                                  'work_selection.py', 'reader_handoff.py', 'reader_notation.py', 'reader_policy.py',
-                                 'reader_update.py', 'ste_vocabulary.py', 'gateway_instance_dossier.py', 'json_repair.py',
+                                 'reader_update.py', 'ste_vocabulary.py', 'gateway_instance_dossier.py', 'gateway_metadata.py', 'json_repair.py',
                                  'answer_layout.py', 'reader_admission.py',
                                  '__init__.py', 'action_proposals.py', 'alignment_memory.py', 'conversation_context.py',
-                                 'data_profiling.py', 'debug_commands.py', 'debug_sources.py', 'domain_tool_client.py',
+                                 'data_profiling.py', 'debug_commands.py', 'debug_sources.py', 'domain_tool_client.py', 'internal_http.py',
                                  'domain_tool_grant.py', 'gateway_debug_source.py', 'gateway_discovery_map.py',
                                  'gateway_investigation.py', 'gateway_model_artifact.py', 'gateway_retrieval_plan.py', 'goal_mode.py', 'grid_case_catalog.py', 'grid_case_execution.py', 'grid_case_policy_generated.py', 'national_features_policy_generated.py', 'requirement_delivery_policy.py',
                                  'managed_resource_http.py', 'model_context_diagnostics.py', 'model_context_policy.py',

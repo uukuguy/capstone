@@ -9,6 +9,8 @@ import urllib.request
 from datetime import datetime, timezone
 from collections import OrderedDict
 
+from .internal_http import urlopen
+
 PREVIEW_METADATA = frozenset({'task_id', 'task_step_id', 'task_step_number', 'runtime_mode',
                               'step_id', 'trace_correlation_id', 'trace_sequence', 'correlation_id'})
 
@@ -49,7 +51,7 @@ def http_publisher(origin, token, claim):
             data=json.dumps(body, ensure_ascii=False).encode(), headers={'Content-Type': 'application/json',
                                                     'Authorization': 'Bearer ' + token})
         try:
-            with urllib.request.urlopen(request, timeout=0.2) as response:
+            with urlopen(request, timeout=0.2) as response:
                 response.read(1024)
         except Exception:
             pass  # Preview loss does not weaken required persistence.

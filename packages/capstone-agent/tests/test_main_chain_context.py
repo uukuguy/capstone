@@ -193,6 +193,25 @@ def test_enterprise_main_chain_commits_model_summary_with_formal_answer(summary)
     assert completed.payload.get('answer_core_summary') == (summary if len(summary) <= 480 else None)
 
 
+def test_delegated_summary_never_opens_another_model_round(monkeypatch):
+    from capstone_agent.answer_layout import extract_core_summary
+    from capstone_agent.delegated_runtime import DelegatedRuntime
+    from capstone_agent.harness import _core_summary_payload
+
+    runtime = DelegatedRuntime.__new__(DelegatedRuntime)
+    runtime._resources = {'submission': {'_answer_core_summary': True, 'llm_selection': {'id': 'test'}}}
+    monkeypatch.setattr('capstone_agent.answer_core_summary.summarize_answer',
+                        lambda *args, **kwargs: pytest.fail('Automatic summary made a second LLM call'))
+    short = '已完成核验。'
+    assert _core_summary_payload(runtime, short, short, False) == {}
+    long = short + '\n' + '\n'.join(f'第 {i} 项记录已经核对原始数据。' for i in range(90))
+    local = extract_core_summary(long)
+    assert local is not None
+    assert _core_summary_payload(runtime, long, long, False) == {'answer_core_summary': local}
+    runtime.answer_core_bundle = (long, short)
+    assert _core_summary_payload(runtime, long, long, False) == {'answer_core_summary': short}
+
+
 def test_native_main_chain_persists_recovered_deepseek_formal_answer():
     executor = governed_executor()
     execute = executor.execute

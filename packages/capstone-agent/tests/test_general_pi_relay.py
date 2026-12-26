@@ -55,6 +55,20 @@ def test_private_native_timing_is_fixed_bounded_and_released(capsys):
     assert timing.closed
 
 
+def test_gateway_setup_phases_expose_only_elapsed_time(capsys):
+    import json
+    from capstone_agent.native_timing import NativeTiming
+    times = iter([0, .03, .11, .13])
+    timing = NativeTiming('task', clock=lambda: next(times))
+    phases = ['gateway_profile_started', 'gateway_profile_finished', 'gateway_knowledge_finished']
+    for phase in phases:
+        timing.mark(phase, counts={'instance_id': 1, 'query': 'private'})
+    events = [json.loads(line) for line in capsys.readouterr().err.splitlines()][1:]
+    assert [event['phase'] for event in events] == phases
+    assert [event['elapsed_ms'] for event in events] == [30, 110, 130]
+    assert all(set(event) == {'event', 'task_id', 'scope', 'phase', 'elapsed_ms'} for event in events)
+
+
 def test_native_timing_bounds_values_and_ignores_failed_diagnostic_sink(capsys, monkeypatch):
     import json
     from capstone_agent.native_timing import NativeTiming

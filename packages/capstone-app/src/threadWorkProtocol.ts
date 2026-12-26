@@ -4,7 +4,7 @@ import { parseContext, parseThreadSnapshot, ThreadProtocolError, type ModelConte
 import { parseSessionTitle, type SessionTitle } from './sessionTitle'
 import {parseSessionSkills,type SessionSkills} from './sessionSkills'
 import type { InputSubmission } from './threadInput'
-import {validLlmProfileId} from './threadInput'
+import {isWorkMode,validLlmProfileId} from './threadInput'
 import {validAlignmentResponse} from './alignmentCheckpoint'
 import {parseContextProductRefs} from './threadProducts'
 import {parseGoalMode,goalCommand,type GoalMode,type GoalControl} from './goalMode'
@@ -247,7 +247,7 @@ export function buildSendMessageCommand(threadId: string, runId: string, command
   const command: WorkCommand = {...buildWorkCommand(threadId, runId, commandId, idempotencyKey, workId, expectedRevision, text), kind: 'send_message'}
   if (submission) {
     if(submission.llm_profile_id!==undefined&&!validLlmProfileId(submission.llm_profile_id))throw new ThreadProtocolError('LLM 选择无效')
-    if(submission.work_mode!==undefined&&submission.work_mode!=='standard'&&submission.work_mode!=='aligned')throw new ThreadProtocolError('工作模式无效')
+    if(submission.work_mode!==undefined&&!isWorkMode(submission.work_mode))throw new ThreadProtocolError('工作模式无效')
     if(submission.alignment_response!==undefined&&(submission.work_mode!=='aligned'||!validAlignmentResponse(submission.alignment_response)))throw new ThreadProtocolError('协作确认信息无效')
     const input = object(submission.input)
     const choice = object(submission.context_selection)
@@ -260,6 +260,10 @@ export function buildSendMessageCommand(threadId: string, runId: string, command
         || submission.material_refs.some(ref => typeof ref !== 'string' || !/^material_[a-f0-9]{32}$/.test(ref)) || new Set(submission.material_refs).size !== submission.material_refs.length)) throw new ThreadProtocolError('输入资料无效')
     if(submission.context_product_refs!==undefined)parseContextProductRefs(submission.context_product_refs,threadId)
     if(submission.attachment_refs!==undefined&&(!Array.isArray(submission.attachment_refs)||exceedsCapacity(submission.attachment_refs.length,'ui_attachment_count')||submission.attachment_refs.some(ref=>!/^resource_[a-f0-9]{32}$/.test(ref))||new Set(submission.attachment_refs).size!==submission.attachment_refs.length))throw new ThreadProtocolError('待发送附件无效')
+    if (submission.work_mode === 'answer_only' && (handoff || sourceAttemptId || input.kind !== 'text'
+        || submission.resource_profile || submission.attachment_refs?.length || submission.context_product_refs?.length
+        || submission.material_refs?.length || submission.excluded_session_skills?.length
+        || choice.include_refs.length || choice.exclude_refs.length)) throw new ThreadProtocolError('仅回答只支持文字对话')
     command.payload = {text, ...structuredClone(submission)}
   }
   if (sourceAttemptId !== undefined) command.payload = {...command.payload, text, source_attempt_id: id(sourceAttemptId)}

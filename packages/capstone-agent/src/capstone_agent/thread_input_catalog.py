@@ -10,8 +10,9 @@ import os
 from pathlib import Path
 from threading import RLock
 from typing import cast
-from urllib.request import Request, urlopen
+from urllib.request import Request
 
+from .internal_http import urlopen
 from .runtime_resources import content_hash, resolve_resource_profile
 from .thread_protocol import AttemptSnapshot
 

@@ -86,7 +86,7 @@ def publishable_product_path(path):
 
 def is_scratch_product_path(path: str | PurePosixPath) -> bool:
     """Classify working scripts and temporary scratch paths mechanically."""
-    raw = path.as_posix() if hasattr(path, 'as_posix') else str(path)
+    raw = path if isinstance(path, str) else path.as_posix()
     posix = PurePosixPath(raw.replace('\\', '/'))
     parts = [part.lower() for part in posix.parts if part not in ('', '.', '/')]
     if not parts:
@@ -101,13 +101,14 @@ def is_scratch_product_path(path: str | PurePosixPath) -> bool:
 
 def _normalize_product_path(raw_path: object) -> str | None:
     """Validate and normalize a relative POSIX product path."""
-    if hasattr(raw_path, 'as_posix'):
-        raw = raw_path.as_posix()
+    as_posix = getattr(raw_path, 'as_posix', None)
+    if callable(as_posix):
+        raw = as_posix()
     elif isinstance(raw_path, str):
         raw = raw_path
     else:
         return None
-    if not raw or raw.endswith('/') or '\\' in raw or any(ord(c) < 32 for c in raw):
+    if not isinstance(raw, str) or not raw or raw.endswith('/') or '\\' in raw or any(ord(c) < 32 for c in raw):
         return None
     posix = PurePosixPath(raw)
     if posix.is_absolute() or not posix.parts or '..' in posix.parts:
@@ -229,7 +230,7 @@ def resolve_workspace_product_roles(
             and has_declared
             and PurePosixPath(path).suffix.lower() in _UNDECLARED_INTERMEDIATE_TABLE_SUFFIXES
         )
-        if is_declared:
+        if is_declared and raw_role is not None:
             requested_role = raw_role
         elif not has_declared and not manifest_present and not is_scratch:
             requested_role = 'primary'

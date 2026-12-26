@@ -21,6 +21,9 @@ def registry_revision(binding):
     capability = deepcopy(binding.get('capability', {}))
     gateway = capability.get('data_gateway')
     if isinstance(gateway, dict):
+        # prepare_admission adds both fields for this session. The registered
+        # connection, identity, catalog and tool grants remain in the digest.
+        gateway.pop('session_bound', None)
         gateway.pop('session_binding', None)
         if not gateway:
             capability.pop('data_gateway')

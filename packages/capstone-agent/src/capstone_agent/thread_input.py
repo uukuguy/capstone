@@ -56,18 +56,28 @@ def validate_submission(payload: Mapping, *, mode: str, objects: list[dict],
         # Older clients may resend this field. It does not select execution.
         if 'deep_research' in payload and type(payload['deep_research']) is not bool:
             raise InputRejected('invalid_input')
-        # Verified entry admission: Capstone text commands enter the aligned
-        # state machine by default unless the caller explicitly selects
-        # classic standard fallback. Non-capstone or non-text inputs never
-        # silently upgrade.
+        # Lean-generated table. A restrictive request may never fall through
+        # to an executable mode, including on a non-text submission.
         from .reader_policy import ENTRY_MODE
         requested_mode = 'omitted'
         if 'work_mode' in payload:
-            if payload['work_mode'] not in {'standard', 'aligned'}:
+            if payload['work_mode'] not in {'standard', 'aligned', 'answer_only'}:
                 raise InputRejected('invalid_input')
             requested_mode = payload['work_mode']
-        if ENTRY_MODE[mode == 'capstone', kind == 'text', requested_mode] == 'aligned':
-            result['work_mode'] = 'aligned'
+        admitted = ENTRY_MODE[mode == 'capstone', kind == 'text', requested_mode]
+        if admitted == 'reject':
+            raise InputRejected('invalid_input')
+        if admitted == 'answer_only':
+            if (payload.keys() - {'text', 'input', 'context_selection', 'llm_profile_id', 'work_mode',
+                                  'app_context', 'deep_research', 'enabled_profiles', 'material_refs',
+                                  'context_product_refs', 'attachment_refs', 'excluded_session_skills'}
+                    or payload.get('deep_research') is True or any(result['context_selection'].values())
+                    or any(payload.get(key, []) != [] for key in ('enabled_profiles', 'material_refs',
+                        'context_product_refs', 'attachment_refs', 'excluded_session_skills'))):
+                raise InputRejected('invalid_input')
+            result.update(objects=[], resource_profiles={})
+        if admitted in {'aligned', 'answer_only'}:
+            result['work_mode'] = admitted
         if 'work_selection' in payload:
             if (mode != 'capstone' or payload.get('work_mode') != 'aligned' or kind != 'text'
                     or 'resource_profile' in payload or 'alignment_response' in payload):
@@ -156,6 +166,9 @@ def admission_submission(snapshot, command, provider=None) -> tuple[dict | None,
     try:
         submission = validate_submission(payload, mode=snapshot.runtime_mode,
             objects=catalog['objects'], profiles=catalog['resource_profiles'])
+        if submission.get('work_mode') == 'answer_only':
+            submission['model_context'] = None if context is None else context.to_document()
+            return submission, None
         if (snapshot.session_skills or {}).get('revision') or 'excluded_session_skills' in payload:
             from .session_skill_preferences import freeze_preferences
             try:
@@ -185,7 +198,8 @@ def freeze_activated_submission(submission: dict | None, context) -> dict | None
         # binding from the prior selection. Unselected profiles are not reused.
         result['resource_profiles'].pop('harness_engine', None)
     result['model_context'] = context.to_document()
-    result['objects'] = [current, *[item for item in result['objects'] if item['object_id'] != context.id]]
+    if result.get('work_mode') != 'answer_only':
+        result['objects'] = [current, *[item for item in result['objects'] if item['object_id'] != context.id]]
     return result
 
 

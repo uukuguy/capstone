@@ -36,7 +36,7 @@ export interface CapstoneCopilotPanelProps {
   placeholder?: string
   clientConfig?: CapstoneCopilotClientConfig
   appContext?: CapstoneAppContext | null
-  workMode?: 'standard' | 'aligned'
+  workMode?: 'standard' | 'aligned' | 'answer_only'
   quickActions?: CopilotQuickAction[]
   onApplyProposal?: (proposal: CapstoneActionProposal, operationId: string) => void | Promise<void>
   onDismissProposal?: (proposal: CapstoneActionProposal) => void | Promise<void>

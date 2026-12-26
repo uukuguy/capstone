@@ -1,4 +1,5 @@
 import {commandKey} from '../commandKey'
+import {isWorkMode} from '../threadInput'
 import { HttpThreadTransport, ThreadTransportError } from '../threadHttpTransport'
 import { waitForRetry } from '../httpRetry'
 import { buildSendMessageCommand, parseWorkSnapshot } from '../threadWorkProtocol'
@@ -282,6 +283,8 @@ export class CapstoneCopilotClient {
     prompt: string,
     options: SendCopilotTurnOptions = {},
   ) {
+    const mode = options.workMode
+    if (mode !== undefined && !isWorkMode(mode)) throw new ThreadProtocolError('工作模式无效')
     const idSeed = commandKey()
     const transport = this.threadTransport()
     const { snapshot, work } = await this.resolveConversation(transport, threadId, options.signal)
@@ -289,7 +292,7 @@ export class CapstoneCopilotClient {
       `idem_${idSeed}`, work?.workId ?? 'new', work?.revision ?? 0, prompt)
     command.payload = {
       text: prompt,
-      ...(options.workMode === 'aligned' ? { work_mode: 'aligned' } : {}),
+      ...(mode === undefined ? {} : { work_mode: mode }),
       ...(options.appContext ? { app_context: { ...options.appContext, schema: 'capstone-app-context/1' as const } } : {}),
     }
     let response: unknown

@@ -1525,7 +1525,7 @@ function ComposerSurface({ initialRestoreError, productReferenceReader, disabled
           // The accepted receipt may predate a capability change. Compare
           // its declared mode without using it to enable the next send.
           const current = buildInputSubmission(acceptedDraft.text.trim(), inputDraft,
-            acceptedDraft.submission?.work_mode === 'aligned' || inputCatalog?.alignment_mode?.enabled === true)
+            acceptedDraft.submission?.work_mode === 'aligned' ? true : inputCatalog?.alignment_mode?.enabled ?? null)
           if (!acceptedDraft.submission || JSON.stringify(composerSubmission(current))===JSON.stringify(composerSubmission(acceptedDraft.submission))) {
             aui.composer.setText('')
             onInputChange(nextInputDraft(inputDraft))
@@ -2240,7 +2240,7 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
   const normalizedActivity = activity.map((item) => typeof item === 'string' ? { id: item, label: item, source: 'capstone-harness', status: 'completed' as const } : item)
   const legacyActivity = activity.some((item) => typeof item === 'string')
   const waitingForAlignment = composerMode !== 'text' && inputCatalogLoading === true && !inputCatalog &&
-    activeInput.work_mode !== 'standard' && !lockDraft
+    activeInput.work_mode !== 'standard' && activeInput.work_mode !== 'answer_only' && !lockDraft
   const runtime = useExternalStoreRuntime<ThreadMessageLike>({
     messages,
     convertMessage: (message) => message,
@@ -2256,14 +2256,14 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
         try {
         if (composerMode === 'text') {
           const sent=inputDraft
-          if(activeInput.context_product_refs?.length){await onSend('automatic',text.trim(),buildInputSubmission(text.trim(),{...emptyInputDraft(runtimeMode),context_product_refs:activeInput.context_product_refs},false));setInputDraft(current=>current===sent?{...current,context_product_refs:[]}:current)}
+          if(activeInput.context_product_refs?.length){await onSend('automatic',text.trim(),buildInputSubmission(text.trim(),{...emptyInputDraft(runtimeMode),context_product_refs:activeInput.context_product_refs},null));setInputDraft(current=>current===sent?{...current,context_product_refs:[]}:current)}
           else await onSend('automatic', text.trim())
           returnToLatest()
           return
         }
         const sent = inputDraft
-        const baseMetadata = buildInputSubmission(text.trim(), activeInput, inputCatalog?.alignment_mode?.enabled === true)
-        const replyToCheckpoint = Boolean(activeAlignmentCheckpoint && !alignmentReplyDismissed && !isRunning)
+        const baseMetadata = buildInputSubmission(text.trim(), activeInput, inputCatalog?.alignment_mode?.enabled ?? null)
+        const replyToCheckpoint = activeInput.work_mode !== 'answer_only' && Boolean(activeAlignmentCheckpoint && !alignmentReplyDismissed && !isRunning)
         const metadata: InputSubmission = replyToCheckpoint && activeAlignmentCheckpoint
           ? {
               ...baseMetadata,

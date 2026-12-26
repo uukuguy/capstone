@@ -49,9 +49,9 @@ function nativeClient() {
 it('changes an opened model with all tools disabled and creates no conversation Attempt', async () => {
   const { client, commands } = nativeClient()
   render(<ThreadFixtureApp client={client} threadId="thr_demo_39" disabledToolIds={['pandapower-static-analysis', 'pypsa-business-cases']} />)
-  fireEvent.click(await screen.findByRole('button', { name: '当前模型：IEEE-39' }))
-  fireEvent.click(screen.getByRole('button', { name: '设为当前模型：case57' }))
-  await screen.findByRole('button', { name: '当前模型：case57' })
+  fireEvent.click(await screen.findByRole('button', { name: '当前算例：IEEE-39' }))
+  fireEvent.click(screen.getByRole('button', { name: '设为当前算例：case57' }))
+  await screen.findByRole('button', { name: '当前算例：case57' })
   expect(commands.map((command) => command.kind)).toEqual(['activate_model'])
   expect(document.querySelectorAll('[aria-label="用户指令"]')).toHaveLength(0)
   expect(await screen.findAllByText('当前模型已切换至 case57。')).toHaveLength(1)

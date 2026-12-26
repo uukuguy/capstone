@@ -180,10 +180,10 @@ def create_host_app(
 
     warm_gateways = None
 
-    async def refresh_gateways():
+    async def refresh_gateways(warm):
         while True:
             try:
-                await asyncio.to_thread(warm_gateways)
+                await asyncio.to_thread(warm)
             except Exception as error:
                 logging.getLogger(__name__).warning("Gateway initialization unavailable (%s)", type(error).__name__)
             await asyncio.sleep(60)
@@ -191,7 +191,7 @@ def create_host_app(
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         diagrams.prewarm()
-        refresh = asyncio.create_task(refresh_gateways()) if warm_gateways else None
+        refresh = asyncio.create_task(refresh_gateways(warm_gateways)) if warm_gateways else None
         try:
             yield
         finally:
@@ -1230,6 +1230,7 @@ def create_host_app(
             if len(raw) > 65536:
                 raise HTTPException(413, 'alignment_prior_request_too_large')
             from .alignment_memory import checked_prior_request, recall_prior
+            from .gateway_instance_dossier import ExperienceScope
             try:
                 document = checked_prior_request(json.loads(raw))
             except (ValueError, UnicodeError):
@@ -1239,7 +1240,12 @@ def create_host_app(
             )
 
             def recall() -> dict:
-                seed_gateway(document['workspace'], document['binding'], document.get('source_instance'))
+                scope = ExperienceScope(
+                    source_instance=document.get('source_instance'),
+                    data_catalog_revision=document.get('data_catalog_revision'),
+                    schema_fingerprint=document.get('schema_fingerprint'),
+                )
+                seed_gateway(document['workspace'], document['binding'], **scope)
                 nodes, edges = ([], []) if map_store is None else map_store.all_items(document['workspace'], document['binding'])
                 cards = [] if card_store is None else card_store.list(document['workspace'], document['binding'])
                 dossier_items = ({'recipes': [], 'quirks': []} if dossier_store is None else
@@ -1250,7 +1256,7 @@ def create_host_app(
                 result = recall_prior(
                     nodes, edges, cards, document['query'],
                     recipes=dossier_items['recipes'], quirks=dossier_items['quirks'],
-                    source_instance=document.get('source_instance'),
+                    **scope,
                 )
                 if card_store is not None and result['card_ids']:
                     card_store.touch(document['workspace'], document['binding'], result['card_ids'])

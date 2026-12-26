@@ -55,6 +55,10 @@ export function applicationToolDispatcher(config,limit=8,{observe}={}){
     return existing;
   }
   const scheduler=createToolCallScheduler(limit);
+  // Serialize independent protected proposals before dispatch. Queued source
+  // calls do not hold capacity needed by status, cancellation or saved reads.
+  const protectedNames=new Set(config.dataGateway?.protectedTools??[]);
+  const source=protectedNames.size?createToolCallScheduler(1):null;
   const origin=performance.now(),wallOrigin=Date.now(),owner='native-dispatch:'+randomUUID();
   const dispatcher={limit,observe,wrap(tool){
     // Only host executable factories declare this role. Remote catalog fields
@@ -67,15 +71,16 @@ export function applicationToolDispatcher(config,limit=8,{observe}={}){
       const mark=phase=>{const elapsed=Number((performance.now()-origin).toFixed(3));events.push({
         phase,elapsed_ms:elapsed,at:new Date(wallOrigin+elapsed).toISOString(),provenance:'native_dispatch'});};
       mark('submitted');mark('queued');
-      let release;
+      let release,releaseSource;
       try{
+        if(protectedNames.has(tool.name))releaseSource=await source.acquire({signal});
         release=await scheduler.acquire({signal});mark('acquired');
         signal?.throwIfAborted();
         mark('invocation_started');
         try{return await execute(callId,args,signal,...context);}
         finally{mark('invocation_settled');}
       }finally{
-        release?.();mark('released');
+        release?.();releaseSource?.();mark('released');
         if(typeof taskId==='string'&&taskId&&typeof callId==='string'&&callId){
           dispatcher.observe?.({schema:'capstone-tool-dispatch/1',owner_id:owner,scope_id:taskId,
             task_id:taskId,call_id:callId,policy_version:'native-dispatch/1',capacity:limit,events},tool.name);

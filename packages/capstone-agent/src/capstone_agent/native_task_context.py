@@ -321,8 +321,15 @@ def checked_native_context(value):
             raise ValueError('Invalid frozen LLM selection')
     if 'deep_research' in value and type(value['deep_research']) is not bool:
         raise ValueError('native research choice is invalid')
-    if 'work_mode' in value and value['work_mode'] != 'aligned':
+    if 'work_mode' in value and value['work_mode'] not in ('aligned', 'answer_only'):
         raise ValueError('native work mode is invalid')
+    if value.get('work_mode') == 'answer_only':
+        if (value.keys() - {'work_mode', 'llm_selection', 'app_context', 'policy', 'selected_task_records',
+                            'selected_task_source', 'records_truncated', 'deep_research'}
+                or value.get('deep_research') is not False or value['selected_task_source'] is not None
+                or value['selected_task_records'] or value['records_truncated']
+                or value['policy'] != _answer_policy()):
+            raise ValueError('Answer-only execution cannot include tool or research grants')
     if 'alignment_response' in value:
         from .alignment_memory import checked_alignment_response
         if value.get('work_mode') != 'aligned' or checked_alignment_response(value['alignment_response']) != value['alignment_response']:
@@ -454,7 +461,24 @@ def checked_native_context(value):
     return json.loads(encoded)
 
 
+def _answer_policy():
+    return {'schema': 'capstone-conversation-policy/1', 'system_policy': GENERAL_CHAT_POLICY_TEXT,
+            'allowed_tools': [], 'external_lookup_enabled': False}
+
+
 def native_context_for(claim, binding):
+    submission = claim.submission or {}
+    if submission.get('work_mode') == 'answer_only':
+        if (binding['application_profile']['profile_id'] != 'general-chat'
+                or submission.get('input', {}).get('kind') != 'text'
+                or {'_mission', '_mission_equipment', '_goal_step', '_debug_investigation',
+                    'alignment_response', 'work_selection', 'resource_profile', '_task_handoff',
+                    '_materials', '_resource_manifests', '_domain_execution'}.intersection(submission)):
+            raise ValueError('Conflicting answer-only execution')
+        return checked_native_context({
+            'work_mode': 'answer_only', 'policy': _answer_policy(), 'deep_research': False,
+            'selected_task_records': [], 'selected_task_source': None, 'records_truncated': False,
+            **{k: public_document(submission[k]) for k in ('llm_selection', 'app_context') if k in submission}})
     from datetime import datetime
     from .enterprise_application import resolve_native_profile
     governed = binding['application_profile']['profile_id'] == 'enterprise-research' and binding['application_profile']['profile_version'] != '1.0.0'
@@ -486,7 +510,6 @@ def native_context_for(claim, binding):
         and bool(gateway_tools) and {'bash', 'write'} <= tools)
     if composition:
         tools.update(COMPOSITION_TOOLS)
-    submission = claim.submission or {}
     goal_step = submission.get('_goal_step')
     if goal_step is not None and (claim.task_context is None or
             goal_step['goal']['objective_revision'] != claim.task_context.goal_revision):

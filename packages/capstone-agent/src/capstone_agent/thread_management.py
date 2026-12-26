@@ -50,7 +50,9 @@ def gateway_summary(binding: Mapping[str, Any] | None) -> dict[str, Any] | None:
     inst_id = binding.get('instance_id')
     if not (isinstance(conn_id, str) and conn_id) and not (isinstance(inst_id, str) and inst_id):
         return None
-    identity = binding.get('identity') if isinstance(binding.get('identity'), Mapping) else {}
+    identity = binding.get('identity')
+    if not isinstance(identity, Mapping):
+        identity = {}
     name = identity.get('instance_name') or identity.get('server_name') or identity.get('connection_name')
     out: dict[str, Any] = {'locked': binding.get('locked') is True}
     if isinstance(conn_id, str) and conn_id:

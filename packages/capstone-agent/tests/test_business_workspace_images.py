@@ -61,7 +61,7 @@ def test_cleanup_attempts_every_owned_resource_and_checks_removal():
 
 @pytest.mark.skipif(os.environ.get("CAPSTONE_WORKSPACE_IMAGE_TESTS") != "1",
                     reason="requires fresh local backend and native images")
-def test_combined_hosted_roles_use_real_resources_and_authority(tmp_path):
+def test_combined_hosted_roles_use_real_resources_and_authority(tmp_path, docker_provider_hosts):
     backend = os.environ["CAPSTONE_WORKSPACE_BACKEND_IMAGE"]
     native = os.environ["CAPSTONE_WORKSPACE_NATIVE_IMAGE"]
     prefix = "capstone-workspace-test-" + uuid4().hex[:10]
@@ -69,6 +69,8 @@ def test_combined_hosted_roles_use_real_resources_and_authority(tmp_path):
     volumes = [prefix + "-resources"]
     calls: list[dict] = []
     errors: list[str] = []
+    plain_request = "Explain the difference between a forecast and a measurement, without any lookup."
+    plain_answer = "A forecast estimates a future value. A measurement records an observation."
 
     def content(value):
         return value if isinstance(value, str) else "".join(part.get("text", "") for part in value)
@@ -85,7 +87,10 @@ def test_combined_hosted_roles_use_real_resources_and_authority(tmp_path):
                 tools = {item["function"]["name"]: item["function"] for item in request.get("tools", [])}
                 messages = request["messages"]
                 previous = [message for message in messages if message["role"] == "tool"]
-                if "capstone_context_selection" in tools or "capstone_intent_decision" in tools:
+                if not tools and plain_request in str(messages):
+                    assert not previous
+                    name, arguments = None, plain_answer
+                elif "capstone_context_selection" in tools or "capstone_intent_decision" in tools:
                     raw = content([m for m in messages if m["role"] == "user"][-1]["content"])
                     source = json.loads(raw)
                     selected = source.get("selected_skill", {})
@@ -175,11 +180,16 @@ def test_combined_hosted_roles_use_real_resources_and_authority(tmp_path):
         name = prefix + "-" + role
         names.append(name)
         env = [part for key, value in (environment or {}).items() for part in ("-e", key + "=" + value)]
-        docker("run", "-d", "--name", name, "--network", prefix, *env, *extra, image, *args)
+        hosts = []
+        if role != "postgres":
+            hosts = ["--init", *docker_provider_hosts, "-e", "CAPSTONE_WORKBENCH_LLM_PROFILES=/opt/test-profiles.json",
+                     "-v", str(profiles_file) + ":/opt/test-profiles.json:ro"]
+        docker("run", "-d", "--name", name, "--network", prefix, *hosts, *env, *extra, image, *args)
         return name
 
     def ready(origin, path="/health/ready", timeout=180):
         deadline = time.monotonic() + timeout
+        next_inspect = 0.0
         while time.monotonic() < deadline:
             try:
                 response = httpx.get(origin + path, timeout=5)
@@ -187,8 +197,16 @@ def test_combined_hosted_roles_use_real_resources_and_authority(tmp_path):
                     return response.json()
             except httpx.HTTPError:
                 pass
+            if time.monotonic() >= next_inspect:
+                states = docker("inspect", "-f", "{{.State.Status}}", *names).splitlines()
+                if any(state in {"dead", "exited"} for state in states):
+                    break
+                next_inspect = time.monotonic() + 3
             time.sleep(.2)
-        pytest.fail("Service not ready: " + origin + path + "\n" + "\n".join(docker("logs", name) for name in names))
+        diagnostics = [subprocess.run(["docker", "logs", "--tail", "24", name],
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=10).stdout[-4096:]
+                       for name in names]
+        pytest.fail("Service not ready: " + origin + path + "\n" + "\n".join(diagnostics))
 
     try:
         docker("network", "create", prefix)
@@ -198,16 +216,29 @@ def test_combined_hosted_roles_use_real_resources_and_authority(tmp_path):
         while subprocess.run(["docker", "exec", pg, "pg_isready", "-U", "fixture"], capture_output=True).returncode:
             assert time.monotonic() < deadline
             time.sleep(.2)
-        providers = {"providers": {"deepseek": {"base_url": f"http://host.docker.internal:{provider.server_port}/v1",
+        base_url = f"http://host.docker.internal:{provider.server_port}/v1"
+        # Freeze the same fixture profile in every service. The legacy provider
+        # file alone cannot redirect workbench requests (including title jobs).
+        profiles_file = tmp_path / "profiles.json"
+        profiles_file.write_text(json.dumps({"schema": "capstone-workbench-llm-profiles/1",
+            "defaults": {"local": "fixture"}, "profiles": [{"id": "fixture", "label": "Fixture",
+                "provider": "openai-compatible", "model": "deepseek-flash", "network": "direct",
+                "credential_env": "DEEPSEEK_API_KEY", "base_url": base_url}]}))
+        profiles_file.chmod(0o644)  # Contains only public metadata. Workers use a non-root image user.
+        providers = {"providers": {"deepseek": {"base_url": base_url,
             "auth": {"kind": "api_key_env", "default_env": "DEEPSEEK_API_KEY"}, "compatibility_profile": "pi-built-in"}}}
         provider_file = tmp_path / "providers.json"
         provider_file.write_text(json.dumps(providers))
         general = start("general", native, environment={"CAPSTONE_PUBLIC_PROVIDER": "deepseek",
             "CAPSTONE_PUBLIC_MODEL": "deepseek-flash", "DEEPSEEK_API_KEY": "synthetic-workspace-key",
-            "CAPSTONE_GENERAL_CONTROL_TOKEN": "synthetic-control"}, extra=("--init", "--cap-drop=ALL",
+            "CAPSTONE_GENERAL_CONTROL_TOKEN": "synthetic-control"}, extra=("--cap-drop=ALL",
             "--cap-add=SETUID", "--cap-add=SETGID", "--cap-add=CHOWN", "--cap-add=DAC_OVERRIDE", "--cap-add=KILL",
+            # Match both Compose definitions. The service must install its per-UID nft rules before readiness.
+            "--cap-add=NET_ADMIN",
             "--security-opt=no-new-privileges", "--read-only", "--tmpfs", "/tmp:rw,noexec,nosuid,size=64m",
             "--tmpfs", "/var/lib/general-pi/tasks:rw,nosuid,size=256m,mode=0711",
+            "--tmpfs", "/var/lib/general-pi/inputs:rw,nosuid,size=64m,mode=0700",
+            "--tmpfs", "/var/lib/general-pi/managed-resources:rw,nosuid,size=64m,mode=0700",
             "--tmpfs", "/var/lib/general-pi/receipts:rw,nosuid,size=64m,mode=0700",
             "--tmpfs", "/var/lib/general-pi/profiles:rw,nosuid,size=64m,mode=0700",
             "--mount", "type=volume,src=" + volumes[0] + ",dst=/opt/general/.grid-agent/runtime,volume-nocopy", "-p", "127.0.0.1::8790", "-v",
@@ -220,43 +251,82 @@ def test_combined_hosted_roles_use_real_resources_and_authority(tmp_path):
             "CAPSTONE_ARTIFACT_BUCKET": "fixture-private", "AWS_ACCESS_KEY_ID": "synthetic-object",
             "AWS_SECRET_ACCESS_KEY": "synthetic-object-secret", "AWS_DEFAULT_REGION": "us-east-1",
             "CAPSTONE_PUBLIC_PROVIDER": "deepseek", "CAPSTONE_PUBLIC_MODEL": "deepseek-flash",
-            "DEEPSEEK_API_KEY": "synthetic-workspace-key", "GRID_AGENT_LLM_BASE_URL": "http://127.0.0.1:18080/v1",
-            "GRID_AGENT_LLM_MAX_RETRIES": "0", "CAPSTONE_THREAD_OPEN_ACCESS": "true",
+            "DEEPSEEK_API_KEY": "synthetic-workspace-key", "CAPSTONE_THREAD_OPEN_ACCESS": "true",
             "CAPSTONE_GENERAL_EXECUTOR_ORIGIN": f"http://{general}:8790", "CAPSTONE_GENERAL_CONTROL_TOKEN": "synthetic-control",
-            "CAPSTONE_FEDERATED_CATALOG_CONTEXT": "true", "CAPSTONE_THREAD_ATTEMPT_TIMEOUT_SECONDS": "180"}
+            "CAPSTONE_FEDERATED_CATALOG_CONTEXT": "true"}
         worker = prefix + "-pandapower"
         pypsa = prefix + "-pypsa"
-        environment.update(CAPSTONE_FAMILY_HEALTH_URLS=f"pandapower=http://{worker}:8766,pypsa=http://{pypsa}:8766",
+        native_worker = prefix + "-native"
+        environment.update(CAPSTONE_FAMILY_HEALTH_URLS=f"native=http://{native_worker}:8766,pandapower=http://{worker}:8766,pypsa=http://{pypsa}:8766",
                            CAPSTONE_WORKER_WAKE_URL=f"http://{worker}:8766")
+        workbench = {**environment, "CAPSTONE_RUNTIME_PROFILE": "capstone-workbench-v1",
+                     "CAPSTONE_DEPLOYMENT_STAGE": "local"}
         # Kernel accepts HTTP model transport only on loopback. This fixture
         # forwards the unchanged model HTTP bytes to the controlled host server.
-        # All production composition, RPC and tools still run in the image.
-        proxy = f'''import threading,subprocess,httpx,json
+        # These two family roles need the test-only model address. Compute
+        # the installed fingerprint just like the launcher before using the
+        # baked Authority metadata. Never trust the snapshot's declared hash.
+        professional = {**environment, "GRID_AGENT_LLM_BASE_URL": "http://127.0.0.1:18080/v1",
+                        "GRID_AGENT_LLM_MAX_RETRIES": "0", "CAPSTONE_THREAD_ATTEMPT_TIMEOUT_SECONDS": "180"}
+        proxy = f'''import threading,subprocess,httpx,json,os
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+from deploy.launch_host_runtime import artifact_identity
+os.environ["CAPSTONE_RUNTIME_ARTIFACT_SHA256"]=artifact_identity(
+    Path("/app"),Path(os.environ["CAPSTONE_PYPSA_MODEL_LIBRARY_DIR"]),
+    grid_model_dir=Path(os.environ["CAPSTONE_GRID_MODEL_LIBRARY_DIR"]))
 config=Path('/app/.grid-agent/auth/pi');config.mkdir(parents=True,exist_ok=True,mode=0o700)
 (config/'models.json').write_text(json.dumps({{'providers':{{'deepseek':{{'baseUrl':'http://127.0.0.1:18080/v1','api':'openai-completions','apiKey':'$DEEPSEEK_API_KEY','models':[{{'id':'deepseek-flash','reasoning':False}}]}}}}}}))
 class Proxy(BaseHTTPRequestHandler):
  def log_message(self,*args):pass
  def do_POST(self):
   body=self.rfile.read(int(self.headers['Content-Length']))
-  reply=httpx.post('http://host.docker.internal:{provider.server_port}'+self.path,content=body,headers={{'Authorization':self.headers['Authorization'],'Content-Type':'application/json'}},timeout=120)
+  reply=httpx.post('http://host.docker.internal:{provider.server_port}'+self.path,content=body,headers={{'Authorization':self.headers['Authorization'],'Content-Type':'application/json'}},timeout=120,trust_env=False)
   self.send_response(reply.status_code);self.send_header('Content-Type','text/event-stream');self.end_headers();self.wfile.write(reply.content)
 server=ThreadingHTTPServer(('127.0.0.1',18080),Proxy)
 threading.Thread(target=server.serve_forever,daemon=True).start()
 raise SystemExit(subprocess.call(['/app/deploy/entrypoint.sh','worker']))
 '''
         worker_entry = ("--entrypoint", "/app/packages/capstone-agent/.venv/bin/python")
-        start("pandapower", backend, ("-c", proxy), {**environment, "CAPSTONE_HOSTED_APPLICATION": "pandapower"}, extra=worker_entry)
-        start("pypsa", backend, ("-c", proxy), {**environment, "CAPSTONE_HOSTED_APPLICATION": "pypsa",
+        start("native", backend, ("worker",),
+              {**workbench, "CAPSTONE_HOSTED_APPLICATION": "native", "CAPSTONE_THREAD_FAMILY": "native",
+               "CAPSTONE_WORKER_WAKE_URL": f"http://{native_worker}:8766"})
+        start("pandapower", backend, ("-c", proxy), {**professional, "CAPSTONE_HOSTED_APPLICATION": "pandapower"}, extra=worker_entry)
+        start("pypsa", backend, ("-c", proxy), {**professional, "CAPSTONE_HOSTED_APPLICATION": "pypsa",
             "CAPSTONE_WORKER_WAKE_URL": f"http://{pypsa}:8766"}, extra=worker_entry)
-        api = start("api", backend, ("api",), {**environment, "CAPSTONE_HOSTED_APPLICATION": "capstone"},
+        api = start("api", backend, ("api",), {**workbench, "CAPSTONE_HOSTED_APPLICATION": "capstone"},
                     extra=("-p", "127.0.0.1::8766"))
         origin = "http://" + docker("port", api, "8766")
         ready(origin)
         print("Hosted API readiness passed.", flush=True)
-        identities = [docker("inspect", "-f", "{{.Image}}", name) for name in (api, worker, pypsa)]
+        identities = [docker("inspect", "-f", "{{.Image}}", name) for name in (api, native_worker, worker, pypsa)]
         assert len(set(identities)) == 1
+        with httpx.Client(base_url=origin, headers={"Capstone-Thread-Version": "2"}, timeout=120) as client:
+            created = client.post("/api/v1/threads", json={})
+            assert created.status_code == 201, created.text
+            snapshot = created.json()
+            path = "/api/v1/threads/" + snapshot["thread_id"]
+            message = {"schema": "capstone-command/2", "command_id": "cmd_" + uuid4().hex,
+                "idempotency_key": "idem_" + uuid4().hex, "thread_id": snapshot["thread_id"],
+                "run_id": snapshot["run_id"], "kind": "send_message",
+                "target": {"kind": "work", "id": "new", "expected_revision": 0},
+                "payload": {"text": plain_request, "work_mode": "answer_only"}}
+            for _ in range(2):
+                receipt = client.post(path + "/commands", json=message)
+                assert receipt.status_code == 202 and receipt.json()["status"] == "accepted", receipt.text
+            deadline = time.monotonic() + 180
+            while time.monotonic() < deadline:
+                events = client.get(path + "/events", params={"after": snapshot["last_event_seq"]}).json()["events"]
+                terminal = [event for event in events if event["event_type"] in
+                            {"attempt_completed", "attempt_failed", "attempt_interrupted", "attempt_cancelled"}]
+                if terminal:
+                    break
+                time.sleep(.25)
+            assert [event["event_type"] for event in terminal] == ["attempt_completed"], (terminal, errors)
+            assert plain_answer in str(events)
+            assert not terminal[0]["payload"].get("result_refs") and not terminal[0]["payload"].get("evidence_refs")
+            assert len(calls) == 1 and not calls[0].get("tools") and not errors
+            print("Answer-only request and idempotent replay passed.", flush=True)
         with httpx.Client(base_url=origin, timeout=120) as client:
             created = client.post("/api/v1/threads", json={"model_id": "ieee39"})
             print("Thread creation HTTP status:", created.status_code, flush=True)
@@ -315,6 +385,7 @@ raise SystemExit(subprocess.call(['/app/deploy/entrypoint.sh','worker']))
                 else:
                     pytest.fail("Attempt did not finish: " + str(errors))
                 assert not errors, errors
+        assert sum(plain_request in str(request["messages"]) for request in calls) == 1
         print("Combined backend image:", identities[0])
         print("Native image:", docker("inspect", "-f", "{{.Image}}", general))
         print("Controlled model requests:", len(calls))

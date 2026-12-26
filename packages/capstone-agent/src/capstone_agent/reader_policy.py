@@ -211,20 +211,24 @@ COMMIT_GATE = {
     (True, True, True, True, True): 'rejectRetry',
 }
 
-# Capstone runtime, plain text input, requested work_mode (omitted/aligned/standard).
+# Capstone runtime, plain text input, requested work_mode (omitted/aligned/standard/answer_only).
 ENTRY_MODE = {
     (False, False, 'omitted'): 'standard',
     (False, False, 'aligned'): 'aligned',
     (False, False, 'standard'): 'standard',
+    (False, False, 'answer_only'): 'reject',
     (False, True, 'omitted'): 'standard',
     (False, True, 'aligned'): 'aligned',
     (False, True, 'standard'): 'standard',
+    (False, True, 'answer_only'): 'reject',
     (True, False, 'omitted'): 'standard',
     (True, False, 'aligned'): 'aligned',
     (True, False, 'standard'): 'standard',
+    (True, False, 'answer_only'): 'reject',
     (True, True, 'omitted'): 'aligned',
     (True, True, 'aligned'): 'aligned',
     (True, True, 'standard'): 'standard',
+    (True, True, 'answer_only'): 'answer_only',
 }
 
 # Explicit variable, explicit resource id, dynamic CAPSTONE_INPUT_ prefix, task resources root.

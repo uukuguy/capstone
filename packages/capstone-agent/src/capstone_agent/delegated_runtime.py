@@ -41,15 +41,6 @@ _WRITE_OR_COMPUTE_TOOL_NAMES = frozenset({
     'notebook',
     'notebook_edit',
 })
-_READ_INSPECTION_TOOL_NAMES = frozenset({
-    'read',
-    'read_file',
-    'view_file',
-    'agent_resource_open',
-    'agent_resource_read',
-    'agent_resource_inspect',
-    'agent_show_saved_result',
-})
 
 
 def child_failure_code(error: BaseException) -> str:
@@ -225,6 +216,8 @@ class DelegatedRuntime:
         if getattr(self, '_goal_response_enabled', False):
             from .goal_receipts import goal_response_instruction
             instruction = goal_response_instruction(instruction)
+        # Request the summary with the original answer. The delivery path
+        # uses local extraction when the provider omits it.
         core_reply = (self._plan.source == 'native_conversation'
             and goal['goal_id'] == 'conversation'
             and (resources.get('submission') or {}).get('_answer_core_summary') is True
@@ -264,8 +257,11 @@ class DelegatedRuntime:
             messages.append(product_message)
         context = None if context_document is None else BusinessContext.from_document(context_document)
         submission = resources.get('submission')
+        answer_only = (resources.get('native_context') or {}).get('work_mode') == 'answer_only'
+        if answer_only != ((submission or {}).get('work_mode') == 'answer_only'):
+            raise HarnessRuntimeConfigurationError('Native execution mode changed')
         from .session_skill_preferences import method_guidance
-        guidance = method_guidance(submission)
+        guidance = None if answer_only else method_guidance(submission)
         if guidance:
             instruction += '\n\n' + guidance
         selected_input = (submission if submission and submission['input']['kind'] == 'skill_invocation'
@@ -290,7 +286,7 @@ class DelegatedRuntime:
         if selected_input is not None and 'input' not in task_fields:
             raise HarnessRuntimeConfigurationError('general Pi task schema does not support selected skill')
         from .session_skill_preferences import execution_scope
-        skill_scope = execution_scope(submission)
+        skill_scope = None if answer_only else execution_scope(submission)
         if skill_scope is not None:
             if 'input' not in task_fields:
                 raise HarnessRuntimeConfigurationError('general Pi task schema does not support skill scope')
@@ -300,8 +296,8 @@ class DelegatedRuntime:
             resources.get('application_catalog'),
             self._claim.model_context,
             silent_on_demand_when_no_model=True,
-        ) if task_fields else None
-        structural = resources.get('structural_context') if task_fields else None
+        ) if task_fields and not answer_only else None
+        structural = resources.get('structural_context') if task_fields and not answer_only else None
         from .structural_context import (AUTHORITY_REFERENCE_SOURCE, GATEWAY_OPERATION_SOURCE,
                                          checked_authority_references, checked_gateway_operations)
         dependency_results = []
@@ -316,7 +312,7 @@ class DelegatedRuntime:
         request = PiTaskRequest(task_id, parent, 'direct' if self._direct else 'delegated',
             instruction, tuple(messages), tuple(dependency_results),
             frozen['identity'], frozen['timeout_seconds'],
-            managed_workspace=self._claim.workspace_name if resources.get('native_context') and task_fields else None,
+            managed_workspace=self._claim.workspace_name if resources.get('native_context') and task_fields and not answer_only else None,
             native_context=resources.get('native_context'),
             research_binding=None if self._research_bridge is None else self._research_bridge.binding,
             domain_tools=granted_tools,
@@ -359,8 +355,6 @@ class DelegatedRuntime:
         opening_text = ''
         pending_tools: dict[str, str] = {}
         write_tools_used = False
-        read_tools_started: set[str] = set()
-        read_tools_failed: set[str] = set()
         collected_step_snapshots: list[dict] = []
         started_at_ms = int(time.time() * 1000)
 
@@ -458,17 +452,10 @@ class DelegatedRuntime:
                     pending_tools[tool_call_id] = tool_name
                     if normalized_tool in _WRITE_OR_COMPUTE_TOOL_NAMES:
                         write_tools_used = True
-                    elif normalized_tool in _READ_INSPECTION_TOOL_NAMES:
-                        read_tools_started.add(tool_call_id)
                 elif kind == 'tool_execution_end':
                     pending_tools.pop(tool_call_id, None)
                     if normalized_tool in _WRITE_OR_COMPUTE_TOOL_NAMES:
                         write_tools_used = True
-                    elif normalized_tool in _READ_INSPECTION_TOOL_NAMES:
-                        if event.get('is_error') is True:
-                            read_tools_failed.add(tool_call_id)
-                        else:
-                            read_tools_started.add(tool_call_id)
             public_tool = kind in {'tool_execution_start', 'tool_execution_end'} and (
                 isinstance(tool_name, str) and bool(tool_name) and isinstance(tool_call_id, str) and bool(tool_call_id))
             from .tool_execution_receipt import checked_execution_receipt, checked_dispatch_receipt, checked_tool_batch, checked_investigation_checkpoint
@@ -776,15 +763,13 @@ class DelegatedRuntime:
             if result.status == 'completed':
                 from .product_delivery_gate import detect_table_delivery_claim, evaluate_table_delivery_gate
                 claims_file = detect_table_delivery_claim(final_text)
-                published_artifacts = list(getattr(self, '_published_terminal_artifacts', ()))
-                verified_table_ids = set(getattr(self, '_verified_table_ids', ()))
+                published_artifacts: list[dict[str, Any]] = list(getattr(self, '_published_terminal_artifacts', ()))
+                verified_table_ids: set[str] = set(getattr(self, '_verified_table_ids', ()))
                 performed_write = write_tools_used or bool(published_artifacts)
-                read_only_inspection = bool(read_tools_started - read_tools_failed) and not performed_write
                 requires_table = self._requires_table_delivery(goal, performed_write=performed_write)
                 reuse_refs = self._verified_prior_reuse_refs(
                     claims_file=claims_file,
                     performed_write=performed_write,
-                    read_only_inspection=read_only_inspection,
                 )
                 gate = evaluate_table_delivery_gate(
                     requires_table_delivery=requires_table,
@@ -895,14 +880,6 @@ class DelegatedRuntime:
                 self.answer_core_bundle = (bundle.answer, bundle.summary)
             return delivered(bundle.answer)
         return delivered(result.answer)
-
-    def summarize_answer(self, answer):
-        submission = self._resources.get('submission') or {}
-        selection = submission.get('llm_selection')
-        if not submission.get('_answer_core_summary') or not selection or getattr(self, '_goal_response_enabled', False):
-            return None
-        from .answer_core_summary import summarize_answer
-        return summarize_answer(answer, selection)
 
     def bind_artifact_store(self, objects):
         self._artifact_store = objects
@@ -1199,7 +1176,8 @@ class DelegatedRuntime:
             iter_bytes = getattr(self._artifact_store, 'iter_bytes', None)
             if callable(iter_bytes):
                 try:
-                    with closing(iter_bytes(artifact_object_key(artifact), chunk_size=64 * 1024)) as chunks:
+                    stream = self._artifact_store.iter_bytes(artifact_object_key(artifact), chunk_size=64 * 1024)
+                    with closing(stream) as chunks:
                         return verify_table_stream_nonempty(
                             chunks,
                             file_name=file_name,
@@ -1289,101 +1267,26 @@ class DelegatedRuntime:
             return False
         return False
 
-    def _prior_completed_primary_table_artifact_ids(self) -> set[str] | None:
-        """Return prior-attempt completed primary table artifact_ids from the ledger, or None if unbound."""
+    def _prior_completed_primary_tables(self) -> list[dict[str, Any]]:
+        """Load only service-owned primary table identities for explicit reuse."""
+        from .historical_input_receipts import primary_tables
         service = getattr(self, '_instruction_service', None)
-        claim = getattr(self, '_claim', None)
-        if service is None or claim is None:
-            return None
-        from pathlib import PurePosixPath
-        from .product_delivery_gate import _normalize_sha256
-        from .product_delivery_policy import TABLE_SUFFIXES
-
-        current_attempt_id = claim.attempt.attempt_id
-        events: list[Any] = []
+        if service is None:
+            return []
         try:
-            from .thread_products import _native_artifact_events
-            events = list(_native_artifact_events(service, claim.thread_id))
+            return primary_tables(service, self._claim)
         except Exception:
-            read_events = getattr(service, 'read_events', None)
-            if not callable(read_events):
-                return set()
-            after = 0
-            try:
-                for _ in range(128):
-                    page = read_events(claim.thread_id, after)
-                    events.extend(page.events)
-                    if not page.has_more or page.last_event_seq <= after:
-                        break
-                    after = page.last_event_seq
-            except Exception:
-                return set()
-
-        prior_ids: set[str] = set()
-        for ev in events:
-            if getattr(ev, 'event_type', None) != 'native_artifact_published':
-                continue
-            if getattr(ev, 'visibility', 'public') != 'public':
-                continue
-            payload = getattr(ev, 'payload', None)
-            if not isinstance(payload, Mapping):
-                continue
-            artifact = payload.get('artifact')
-            if not isinstance(artifact, Mapping):
-                continue
-            attempt_id = getattr(ev, 'attempt_id', None) or artifact.get('attempt_id')
-            if not isinstance(attempt_id, str) or not attempt_id.strip() or attempt_id == current_attempt_id:
-                continue
-            if artifact.get('source_status') != 'completed':
-                continue
-            if artifact.get('presentation_role') != 'primary':
-                continue
-            art_id = artifact.get('artifact_id')
-            if not isinstance(art_id, str) or not art_id.strip():
-                continue
-            if _normalize_sha256(artifact.get('sha256')) is None:
-                continue
-            size_bytes = artifact.get('size_bytes')
-            if type(size_bytes) is not int or size_bytes <= 0:
-                continue
-            file_name = str(artifact.get('file_name') or artifact.get('path') or '')
-            if PurePosixPath(file_name.replace('\\', '/')).suffix.lower() not in TABLE_SUFFIXES:
-                continue
-            prior_ids.add(art_id.strip())
-        return prior_ids
+            return []
 
     def _host_read_receipt_artifacts(self) -> dict[str, str]:
-        """Return `{artifact_id: sha256}` from host `historical_input_delivered` receipts in this attempt."""
+        from .historical_input_receipts import delivered_artifacts
         service = getattr(self, '_instruction_service', None)
-        claim = getattr(self, '_claim', None)
-        if service is None or claim is None:
+        if service is None:
             return {}
-        read_events = getattr(service, 'read_events', None)
-        if not callable(read_events):
-            return {}
-        current_attempt_id = claim.attempt.attempt_id
-        delivered: dict[str, str] = {}
-        after = 0
         try:
-            for _ in range(32):
-                page = read_events(claim.thread_id, after)
-                for ev in page.events:
-                    if ev.event_type != 'historical_input_delivered':
-                        continue
-                    if ev.attempt_id != current_attempt_id:
-                        continue
-                    payload = ev.payload if isinstance(ev.payload, Mapping) else {}
-                    source = payload.get('source') if isinstance(payload.get('source'), Mapping) else {}
-                    art_id = source.get('artifact_id')
-                    digest = source.get('sha256')
-                    if isinstance(art_id, str) and art_id.strip() and isinstance(digest, str):
-                        delivered[art_id.strip()] = digest.strip().lower()
-                if not page.has_more or page.last_event_seq <= after:
-                    break
-                after = page.last_event_seq
+            return delivered_artifacts(service, self._claim)
         except Exception:
             return {}
-        return delivered
 
     def _explicit_table_delivery_requested(self, goal: Mapping[str, Any]) -> bool:
         from pathlib import PurePosixPath
@@ -1432,7 +1335,6 @@ class DelegatedRuntime:
         *,
         claims_file: bool,
         performed_write: bool,
-        read_only_inspection: bool = False,
     ) -> list[dict[str, Any]]:
         from pathlib import PurePosixPath
         from .product_delivery_gate import _is_valid_prior_reuse_ref, _normalize_sha256
@@ -1489,22 +1391,15 @@ class DelegatedRuntime:
                 entry['product_id'] = product_id.strip()
             _append_ref(entry)
 
-        prior_primary_table_ids: set[str] | None = None
-        prior_primary_table_ids_loaded = False
+        prior_tables: list[dict[str, Any]] | None = None
 
         def _admit_explicit_reuse_ref(entry: dict[str, Any]) -> None:
-            nonlocal prior_primary_table_ids, prior_primary_table_ids_loaded
-            if not prior_primary_table_ids_loaded:
-                prior_primary_table_ids = self._prior_completed_primary_table_artifact_ids()
-                prior_primary_table_ids_loaded = True
-            if prior_primary_table_ids is not None:
-                if not prior_primary_table_ids:
-                    return
-                artifact_id_raw = entry.get('artifact_id')
-                if artifact_id_raw is not None:
-                    if not isinstance(artifact_id_raw, str) or artifact_id_raw.strip() not in prior_primary_table_ids:
-                        return
-            _append_ref(entry)
+            nonlocal prior_tables
+            from .historical_input_receipts import resolve_prior_table
+            if prior_tables is None:
+                prior_tables = self._prior_completed_primary_tables()
+            if resolved := resolve_prior_table(entry, prior_tables):
+                _append_ref(resolved)
 
         for container in (
             self._resources.get('submission') if isinstance(self._resources, Mapping) else None,
@@ -1549,12 +1444,12 @@ class DelegatedRuntime:
                             continue
                         clean_art_id = art_id.strip()
                         normalized_sha = _normalize_sha256(source_artifact.get('sha256'))
-                        receipt_verified = (
-                            normalized_sha is not None
-                            and host_read_receipts.get(clean_art_id) == normalized_sha
-                        )
-                        inspection_verified = read_only_inspection and not host_read_receipts
-                        if not (receipt_verified or inspection_verified):
+                        from .turn_policy import continuation_allowed
+                        if not continuation_allowed(
+                            claims_file, performed_write, normalized_sha is not None,
+                            clean_art_id in host_read_receipts,
+                            host_read_receipts.get(clean_art_id) == normalized_sha,
+                        ):
                             continue
                         _admit_prior_primary_table(
                             source_artifact,
@@ -1978,12 +1873,11 @@ class DelegatedRuntime:
         if business:
             completed = tuple(identity for identity, result in self._general_results.items() if result.status == 'completed')
             pending = tuple(identity for identity in business if self._statuses.get(identity) != 'completed')
+            codes = ('business_goals_not_executed',) + ((gate_limited_code,) if gate_limited_code else ())
             if completed and pending:
-                codes = tuple(dict.fromkeys(['business_goals_not_executed', *([gate_limited_code] if gate_limited_code else [])]))
                 return AdmittedPartialGoalAnswer(answer, 'limited', 'limited',
                     diagnostic_codes=codes,
                     completed_general_goal_ids=completed, unexecuted_business_goal_ids=pending)
-            codes = tuple(dict.fromkeys(['business_goals_not_executed', *([gate_limited_code] if gate_limited_code else [])]))
             return AdmittedAttemptAnswer(answer, 'limited', 'limited',
                 diagnostic_codes=codes)
         if any(status != 'completed' for status in self._statuses.values()):

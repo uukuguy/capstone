@@ -96,7 +96,8 @@ def test_prior_request_validation():
     assert checked_prior_request(good)['query'] == '问题'
     scoped = {**good, 'catalog_revision': 'rev_a', 'source_instance': 'national-a'}
     assert checked_prior_request(scoped)['source_instance'] == 'national-a'
-    for invalid in ({'source_instance': 42}, {'source_instance': 'x' * 129}, {'extra': 'x'}):
+    for invalid in ({'source_instance': 42}, {'source_instance': 'x' * 129}, {'extra': 'x'},
+                    {'data_catalog_revision': 'x' * 129}, {'schema_fingerprint': []}, {'catalog_revision': 7}):
         with pytest.raises(ValueError):
             checked_prior_request({**scoped, **invalid})
     with pytest.raises(ValueError):
@@ -112,7 +113,7 @@ def test_no_active_source_match_cannot_recall_other_nodes():
 
 def test_prior_matches_source_scoped_object_ids_and_preserves_source_parameter():
     obj = {'id': '1', 'kind': 'object', 'identity': ['live', '01', '001'], 'label': '东部电网'}
-    recipe = {'id': 'r', 'title': 'read', 'tool': 'demo', 'parameter_template': {
+    recipe = {'id': 'r', 'source_instance': 'live', 'title': 'read', 'tool': 'demo', 'parameter_template': {
         'limit': 5, 'page': 1, 'wait': 2, 'mode': 'x', 'object_ids': ['001'],
         'metric_id': '101', 'data_source_id': 'source-A'}}
     recalled = recall_prior([obj], [], [], '东部电网出力', recipes=[recipe], source_instance='live')

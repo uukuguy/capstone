@@ -12,7 +12,9 @@ import json
 import os
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import Request
+
+from .internal_http import urlopen
 
 
 def _wake_token(operator_token: str) -> str:

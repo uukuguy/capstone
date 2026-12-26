@@ -492,7 +492,9 @@ def publish_derived_delivery(
     clean_summary = (edit_summary or '').strip()[:240] or None
 
     source_ref = source_entry['ref']
-    source_meta = source_entry.get('source') if isinstance(source_entry.get('source'), dict) else {}
+    source_meta = source_entry.get('source')
+    if not isinstance(source_meta, dict):
+        source_meta = {}
     work_id = source_entry.get('work_id')
     trigger_attempt_id = source_entry.get('attempt_id')
 

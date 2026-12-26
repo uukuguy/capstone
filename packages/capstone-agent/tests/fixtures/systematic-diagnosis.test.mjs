@@ -1,11 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,mkdir,rm,writeFile} from 'node:fs/promises';
+import {mkdtemp,mkdir,rename,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import * as adapter from '../../src/capstone_agent/resources/general-sdk.mjs';
 import {createDiagnosisTools,diagnosisDigest} from '../../src/capstone_agent/resources/systematic-diagnosis.mjs';
+
+// The host publishes a closed file by atomic rename. A direct asynchronous
+// write can expose the empty file to the real SDK's concurrent reader.
+async function publish(path,body){
+  await writeFile(path+'.tmp',body,{flag:'wx'});
+  await rename(path+'.tmp',path);
+}
 
 test('diagnostic host port recovers exact calls without probe execution or model state',async()=>{
   const root=await mkdtemp(resolve(tmpdir(),'diagnosis-port-'));
@@ -16,7 +23,7 @@ test('diagnostic host port recovers exact calls without probe execution or model
       applicationPolicy:{allowed_tools:['agent_diagnosis_record','agent_diagnosis_guide']}};
     const tools=createDiagnosisTools(config,{emit:async frame=>{
       emitted.push(frame);
-      await writeFile(resolve(root,'responses',frame.request_id+'.json'),JSON.stringify({
+      await publish(resolve(root,'responses',frame.request_id+'.json'),JSON.stringify({
         schema:frame.schema,request_id:frame.request_id,
         request_sha256:diagnosisDigest(frame),
         ok:true,result:{status:'probe_reserved',reported_only:true}}));
@@ -69,7 +76,7 @@ test('exhausted selection allows a limited answer and independent work, but boun
     const pending=[];
     process.stdout.write=function(chunk){
       const frame=JSON.parse(chunk);if(frame.operation==='observe_rejection')observed++;
-      pending.push(writeFile(resolve(root,'responses',frame.request_id+'.json'),JSON.stringify({
+      pending.push(publish(resolve(root,'responses',frame.request_id+'.json'),JSON.stringify({
         schema:frame.schema,request_id:frame.request_id,
         request_sha256:diagnosisDigest(frame),ok:true,
         result:{scope_ref:'scope-observed',scopes:[],status:observed<6?'investigating':'exhausted',reason:'Use diagnosis and retain the gap.'}})));

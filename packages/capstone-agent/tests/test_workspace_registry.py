@@ -9,6 +9,8 @@ import os
 import uuid
 
 from fastapi.testclient import TestClient
+import psycopg
+from psycopg import sql
 import pytest
 
 from capstone_agent.host_api import create_host_app
@@ -87,20 +89,38 @@ def test_in_memory_workspace_store_lifecycle() -> None:
     _seed_lifecycle_assertions(InMemoryWorkspaceStore())
 
 
-def test_postgres_workspace_store_backfills_threads_and_persists_lifecycle() -> None:
+@pytest.fixture
+def workspace_database():
+    # Exercise the actual backfill on an empty schema. Never drop shared tables
+    # (workspace membership has a foreign key to the live registry).
     dsn = _pg_dsn()
-    thread_service = PostgresThreadService(dsn, execution_lane='stable')
+    schema = 'workspace_test_' + uuid.uuid4().hex
+    with psycopg.connect(dsn) as connection:
+        connection.execute(sql.SQL('CREATE SCHEMA {}').format(sql.Identifier(schema)))
+    scoped = psycopg.conninfo.make_conninfo(dsn, options='-c search_path=' + schema)
+    threads = PostgresThreadService(scoped, execution_lane='stable')
+    workspaces = PostgresWorkspaceStore(scoped)
+    try:
+        yield threads, workspaces
+    finally:
+        threads._pool.close()
+        workspaces._pool.close()
+        with psycopg.connect(dsn) as connection:
+            connection.execute(sql.SQL('DROP SCHEMA {} CASCADE').format(sql.Identifier(schema)))
+
+
+def test_postgres_workspace_store_backfills_threads_and_persists_lifecycle(workspace_database) -> None:
+    thread_service, store = workspace_database
     thread_service.initialize()
     legacy_ws = f'空间-{uuid.uuid4().hex[:8]}'
     chinese_ws = '调度三区联调'
     tid_legacy = f'thr_ws_{uuid.uuid4().hex[:10]}'
     tid_chinese = f'thr_ws_{uuid.uuid4().hex[:10]}'
     with thread_service._connect() as conn:
-        conn.execute('DROP TABLE IF EXISTS capstone_workspaces')
+        assert conn.execute("SELECT to_regclass('capstone_workspaces') AS reg").fetchone()['reg'] is None
     thread_service.create_thread(_snapshot(tid_legacy), workspace_name=legacy_ws)
     thread_service.create_thread(_snapshot(tid_chinese), workspace_name=chinese_ws)
 
-    store = PostgresWorkspaceStore(dsn)
     store.initialize()
     # Second initialize must be strictly idempotent.
     store.initialize()
@@ -110,9 +130,6 @@ def test_postgres_workspace_store_backfills_threads_and_persists_lifecycle() -> 
     assert items[legacy_ws]['thread_count'] >= 1
     assert items[chinese_ws]['thread_count'] >= 1 and items[chinese_ws]['display_name'] == chinese_ws
 
-    # Clean non-existent names for isolated lifecycle check.
-    with store._connect() as conn:
-        conn.execute("DELETE FROM capstone_workspaces WHERE name = 'north-grid'")
     _seed_lifecycle_assertions(store)
 
 

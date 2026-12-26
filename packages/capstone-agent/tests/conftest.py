@@ -1,5 +1,21 @@
 """Keep offline workbench admission independent of developer credentials."""
+from ipaddress import IPv4Address
+import os
+
 import pytest
+
+
+@pytest.fixture
+def docker_provider_hosts():
+    """Linux engines can opt in to routing the synthetic provider to the test host."""
+    address = os.environ.get("CAPSTONE_TEST_DOCKER_GATEWAY")
+    if not address:
+        return []
+    if address != "host-gateway":
+        ip = IPv4Address(address)
+        if not ip.is_private or ip.is_unspecified or ip.is_multicast:
+            raise ValueError("Use host-gateway or the local test host's private IPv4 address")
+    return ["--add-host=host.docker.internal:" + address]
 
 
 @pytest.fixture(autouse=True)
