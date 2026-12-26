@@ -3121,4 +3121,4 @@ check passed. No CI, integration or remote deployment performed.
 - 04:06 从 `dev 5126a8e74` 联调 [Data Gateway `4f71669`](https://github.com/uukuguy/data-gateway/commit/4f71669671090ad2ba98118c17b1f0dea221e653)。专业包登记唯一求解入口 `e9f1cecde`。应用、Copilot 与 SDK 收紧本轮权限、按需加载先验，逐页校验有效动作与来源。双存储核对领取和移交，内部调用直连 `ec1ee2637`。
 - 04:06 `12ce10f83` 将证明与反例检查接入发布门禁。分轮复核 11 份 Lean 规格和 12 个 TLC 模型。两个目录模式的真实 MCP 进程、SDK 806 项、前端 2,146 项、后端修复后定向 127 项通过。早期全量失败与复测边界见[验证记录](../reviews/2026-12-27-p0-verification.md)。保留 `dev` 原有的模拟器保护差异，发布前单独核对。
 - 04:06 未部署。内网先升级网关，再整套重建 Capstone。先测普通问答、口径冲突、缺测与取消，后做历史长任务和 Sample 02 对照。地理、振荡、P10 及其它独立工作继续按各自交接推进。
-- 04:14 [PR #865](https://github.com/uukuguy/capstone/pull/865) 的多容器测试实测 v2“仅回答”。同一命令提交两次，脚本化服务仅收到一次生成请求，零工具、一个完成事件、无业务结果或证据。专业冷启动时出现空目录，复验只等待读取目录就绪，不重新发执行指令。\n
+- 04:14 [PR #865](https://github.com/uukuguy/capstone/pull/865) 的多容器测试实测 v2“仅回答”。同一命令提交两次，脚本化服务仅收到一次生成请求，零工具、一个完成事件、无业务结果或证据。专业冷启动时出现空目录，复验只等待读取目录就绪，不重新发执行指令。
