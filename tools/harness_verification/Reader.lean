@@ -388,20 +388,30 @@ theorem validCommitAccepted :
     commitGate true false false true true = .accept := by rfl
 
 /- Work-mode entry admission. Capstone text commands enter the verified aligned
-   state machine by default unless the caller explicitly requests classic
-   standard fallback. Non-capstone or non-text inputs never silently upgrade. -/
+   state machine by default. Answer-only is a restrictive request. A caller
+   outside the supported text path must never fall back to enabled tools. -/
 inductive RequestedMode where
-  | omitted | aligned | standard
+  | omitted | aligned | standard | answer_only
   deriving DecidableEq, Repr
 
 inductive AdmittedMode where
-  | aligned | standard
+  | aligned | standard | answer_only | reject
   deriving DecidableEq, Repr
 
 def resolveEntryMode (isCapstone isText : Bool) : RequestedMode → AdmittedMode
+  | .answer_only => if isCapstone && isText then .answer_only else .reject
   | .standard => .standard
   | .aligned => .aligned
   | .omitted => if isCapstone && isText then .aligned else .standard
+
+theorem answerOnlyExact (c t : Bool) :
+    resolveEntryMode c t .answer_only = .answer_only ↔ c = true ∧ t = true := by
+  cases c <;> cases t <;> decide
+
+theorem restrictiveNeverWidens (c t : Bool) :
+    resolveEntryMode c t .answer_only = .answer_only ∨
+    resolveEntryMode c t .answer_only = .reject := by
+  cases c <;> cases t <;> decide
 
 theorem defaultEntersAligned :
     resolveEntryMode true true .omitted = .aligned := by rfl
@@ -578,6 +588,8 @@ end Reader
 #print axioms Reader.commitImpliesAdmitted
 #print axioms Reader.unadmittedAlwaysRejected
 #print axioms Reader.validCommitAccepted
+#print axioms Reader.answerOnlyExact
+#print axioms Reader.restrictiveNeverWidens
 #print axioms Reader.defaultEntersAligned
 #print axioms Reader.explicitStandardFallback
 #print axioms Reader.explicitAlignedPreserved
@@ -662,7 +674,7 @@ def main : IO Unit := do
             IO.println s!"{b} {t} {m} {a} {d} {repr (commitGate b t m a d)}"
   for c in [false, true] do
     for t in [false, true] do
-      for req in [RequestedMode.omitted, .aligned, .standard] do
+      for req in [RequestedMode.omitted, .aligned, .standard, .answer_only] do
         IO.println s!"{c} {t} {repr req} {repr (resolveEntryMode c t req)}"
   for l in [false, true] do
     for r in [false, true] do

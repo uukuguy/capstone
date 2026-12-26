@@ -10,6 +10,23 @@ curl -fLsS https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools
 packages/capstone-agent/.venv/bin/python tools/harness_verification/check.py runs/verification/tla2tools.jar
 ```
 
+## 本轮指令与网关
+
+`make check-harness-formal` 运行 Lean 证明、实现对照、TLC 和反例回放。`make check-harness` 追加应用与 SDK 回归。`make check-release` 也依赖 `check-harness-formal`。发布前缺少工具、工具版本不符或任一证明失败都会中断正常的发布检查。开发分支 PR 仍走快速差异检查，不能作为发布验收记录。
+
+在本机预装 Lean、Java 和 TLC 后运行。检查命令不会联网安装证明工具。GitHub 的正式发布检查和执行链专项检查由 [CI 脚本](ci_toolchain.sh) 在临时目录准备工具，先核验 Lean 归档摘要，`check.py` 在启动 Java 前核对 JAR。下载与证明均不进入业务运行时。直接调用容器构建工具不会执行 Make 的发布检查。
+
+`make check-harness TLA2TOOLS_JAR=...` 包含下列检查。Lean 使用 4.36.0。TLC 使用 1.8.0，按 `check.py` 中的 `JAR_SHA256S` 同时承认已核对的两个发布构建。执行工具所用的 Python、Node 和数据库环境见 [P0 验收](../../docs/reviews/2026-12-27-p0-verification.md)。
+
+- [Turn.lean](Turn.lean) 定义权限上界、后台标题任务准入、先验的按需加载与来源约束、后继动作、重复读取、受保护通道、不完整结果、连接探测的写回资格、历史表格的隐式复用、事件入队与确认、任务模型身份及常驻上下文的回收顺序。`turn_check.py` 检查 31 条定理及公理依赖、53 个指定错误变体、504 项 Python 决策和 133 项随包 SDK 决策。后者含 45 项双向限制对照。布尔条件的提取还要通过协议测试。
+- [Turn.tla](Turn.tla) 对一条静默指令、最多两次受保护读取、一个竞争者以及本窗口内的冷却进行有限检查。当前 182 个不同状态。11 个安全变异和 1 个停滞变异必须违反预定属性。`turn_replay.py` 将反例交给运行时判定，停滞用例检查异步取消、占位释放、30 秒内不重发及期满后接受新的独立读取。`Completes` 依赖下一步弱公平，不能推导实际网络耗时或任意多实例的总量。
+- [Refresh.tla](Refresh.tla) 覆盖单个连接 ID、三次登记和最多三项探测，允许撤销后的在途任务乱序返回。检查 783 个不同状态，要求当前登记的在途任务与名额相符、旧任务不能回写、前台读取结果不被覆盖、关闭后禁止写入。在操作次数有界、下一步弱公平的前提下，关闭后所有已发任务最终退出。五个安全变异和一个停滞变异都必须得到指定反例。`refresh_replay.py` 用受控 Future 将反例中的顺序交给实际注册表。另用线程屏障测试执行器调度及删后重建。
+- [Claim.tla](Claim.tla) 检查一次 Attempt、两个 Worker、最多一次专业转交，每代至多一次领取准备失败，另有一次终态组装失败。44 个不同状态。领取时的可见启动事件、执行权与冻结身份必须一致。旧租约不得在转交后完成任务，失败需能重试。`Settles` 要求故障次数受限且可执行的步骤最终被调度。七个安全变异和一个停滞变异由 [claim_replay.py](claim_replay.py) 交给实际内存服务。双存储回归见 `test_thread_work_execution.py` 和 `test_thread_postgres.py`。
+- [EventBuffer.tla](EventBuffer.tla) 检查单个任务、一个确认方，最多发布四帧，缓冲区上限为两帧、三个容量单位。覆盖 44 个不同状态。确认仅释放已连续读取的前缀，剩余项必须恰为未确认的有序后缀。关闭不丢失未确认事件，也不能追加。有限输入与下一步弱公平下最终关闭并排空。六个安全变异和一个停滞变异必须得到预期反例，`event_replay.py` 对照实际的 `TaskEventBuffer`。线程测试分别覆盖先取消和先确认的次序，字节边界以实际 JSON 序列化复验。
+- TLC 对不变量违反返回 12，动作性质和活性性质违反都可返回 13。检查器同时核对类别、属性名、退出码和 JSON 轨迹。健康模型要求退出码 0 和无错误声明。
+- `answer_only` 在指令入口、任务组装和 SDK 发出请求前分别核对。显式请求不能降级到可执行模式。自然语言与工具相关性仍由模型理解，只有宿主接纳的模式及权限可控制执行。直接回答可以作为默认对齐流程的合法终态。
+- `make check-gateway-handoff DATA_GATEWAY_ROOT=../data-gateway` 使用相邻网关已准备的环境、实际本地 MCP 和合成上游。逐一检查经典目录和渐进目录中的搜索、口径冲突、混合批次、半窗缺测、回执传递与重复调用拦截。此项需两个源码树。搜索命中和用户授权分别验证。
+
 ## Lean 4 的归纳证明和实现对照
 
 离线入口 `make check-harness-lean` 使用本机已安装的 Lean 4.36.0 和标准库。可以用
@@ -25,11 +42,11 @@ packages/capstone-agent/.venv/bin/python tools/harness_verification/check.py run
 | `readyFirst`、`modelBudget` | 可执行读取优先。已有票据、无预算或保留最终判断时不会重复唤醒 | 普通调度 `_route` |
 | `scheduleRefines`、`oneOwner`、`parallelReads` | 任意预算在有限判定表上保持调度结果。已占用请求不会另领模型，已许可独立读可并行推进 | 由 `lean_check.py --write` 生成 `scheduling_policy.py` 中的 144 个决定 |
 | `orderedRecovery`、`boundedRecovery`、`concurrentReceipt`、`heldSchedule` | 连续拒绝进入修正、换方案、停止重试。并发到达的回执另行处理。停止重试仍可推进独立读取或等待回执 | 同一生成文件中的 8 个恢复判定、`Work.reject` 和工作日志 |
-| `trace`、`terminalStable` | 修订不回退，同一修订的完成状态不变 | 指令、接管、领取、更新和交付的控制投影 |
+| `preserves`、`monotone`、`trace`、`terminalStable` | 单步保持安全，修订不回退，同一修订的完成状态不变 | 指令、接管、领取、更新和交付的控制投影 |
 | `staleIgnored`、`unownedIgnored` | 旧修订、错误派发者、错误请求、撤回、未授权或依据变化均不能推进交付 | 托管票据 `_claimed`、`verify_transition` |
 | `deliveredBasis`、`noOpenWork` | 完整交付无待处理操作，每个有效必做项有同标识、同规则修订的成功回执 | `reconcile`、`_answer` 与工作日志核对 |
 
-[lean_check.py](lean_check.py) 核对所有定理及依赖，只允许标准的命题外延、商类型和选择公理。
+[lean_check.py](lean_check.py) 逐个核对定理声明与 `#print axioms` 审计，辅助定理也要覆盖。缺项或重复均中止。只允许标准的命题外延、商类型和选择公理。
 负向检查在临时副本中各删除一处必要条件，必须导致指定证明失败。正向检查把相同的合成输入
 交给可执行规格与实际 Python 函数。当前共对照 19,072 组，其中调度 13,824 组、交付 4,224 组、
 托管票据 1,024 组。票据同时通过在线入口和日志验证器。程序不把生产数据送入证明器。
@@ -258,7 +275,7 @@ Lean 只证明决策与标签规则。部署时由[浏览器检查](../../deploy
 
 [Reader.lean](Reader.lean) 新增两组在线判定表，通过 `reader_check.py --write` 生成至 `packages/capstone-agent/src/capstone_agent/reader_policy.py`：
 
-- **默认入口准入（`resolveEntryMode` / `ENTRY_MODE`，12 项决策）**：定理 `defaultEntersAligned`、`explicitStandardFallback`、`explicitAlignedPreserved`、`nonCapstoneNeverUpgrades`、`nonTextNeverUpgrades` 证明在 `capstone` 运行时处理普通文本指令时，省略 `work_mode` 默认进入已验证的 `aligned` 状态机主链；仅显式声明 `work_mode = "standard"` 时回退经典模式；非 `capstone` 或技能调用不会静默升级。实现映射为 `thread_input.py` 的 `validate_submission`。
+- **默认入口准入**　`resolveEntryMode` 和 `ENTRY_MODE` 对照 16 项决策。Capstone 文本省略模式时仍进入 `aligned`，显式 `standard` 保持经典模式。`answerOnlyExact`、`restrictiveNeverWidens` 保证 `answer_only` 只能成为受限文本请求或被拒绝。非 Capstone 或非文本输入不会因缺省模式而被升级。见 `thread_input.validate_submission`。
 - **提交前展示门禁（`commitGate` / `COMMIT_GATE`，32 项决策）**：定理 `commitImpliesAdmitted`、`unadmittedAlwaysRejected`、`validCommitAccepted` 证明草稿只有在通过与下游 `delegated_runtime` 一致的展示准入检查后才能提交结束；未通过展示准入的草稿（例如在普通 Markdown 的 `json` 代码块中误用保留协议键 `metrics` 导致 `answer_presentation_invalid` 的反例）必须在模型仍存活时被 `_stage_delivery` / `review_text` 拒绝并返回修复诊断，避免执行结束后丢失已核验工作。
 
 证明的前提是宿主准确提供 `runtime_mode`、`input.kind`、展示准入结果与草稿核对结果；不证明模型修复后的业务语义正确性。脱敏反例回归测试位于 `packages/capstone-agent/tests/test_formal_entry_and_delivery_gate.py`。

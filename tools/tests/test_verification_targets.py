@@ -92,8 +92,29 @@ def test_offline_aggregate_covers_all_packages_without_grid_e2e() -> None:
     assert "pytest packages/pandapower-application/tests/e2e -q" not in output
 
 
+def test_formal_gate_tracks_every_declared_theorem_including_helpers(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(ROOT / "packages/capability-agent-kernel/src"))
+    monkeypatch.syspath_prepend(str(ROOT / "tools/harness_verification"))
+    from lean_check import checked_source
+
+    for source in (ROOT / "tools/harness_verification").glob("*.lean"):
+        checked_source(source)
+    spec = tmp_path / "Example.lean"
+    valid = "namespace Example\ntheorem base : True := by trivial\nend Example\n#print axioms Example.base\n"
+    spec.write_text(valid)
+    assert checked_source(spec) == valid
+    for changed in (valid.replace("end Example", "lemma extra : True := by trivial\nend Example"),
+                    valid + "#print axioms Example.base\n", valid.replace("Example.base", "Example.other")):
+        spec.write_text(changed)
+        with pytest.raises(AssertionError, match="Incomplete theorem audit"):
+            checked_source(spec)
+
+
 def test_release_graph_has_all_named_layers_without_recursion() -> None:
     output = _dry_run("check-release")
+    for gate in ("turn_check.py", "lean_check.py", "check.py"):
+        assert output.count("tools/harness_verification/" + gate) == 1
+    assert output.index("tools/harness_verification/check.py") < output.index("test_package_artifacts.sh")
     for expected in (
         "pyright",
         "packages/pandapower-application/tests/e2e -q",
@@ -115,7 +136,8 @@ def test_child_failure_propagates_from_aggregate(tmp_path: Path) -> None:
     leaves = {
         "check-fast": ("check-package-boundaries", "check-types", "test"),
         "check-integration": ("test-pi-capture-runtime", "test-e2e", "validate", "validate-application"),
-        "check-release": ("test-packages", "test-source-setup", "test-capstone-agent-native", "test-native-presentation", "test-native-report"),
+        "check-release": ("check-harness-lean", "check-harness-formal", "test-packages", "test-source-setup",
+                          "test-capstone-agent-native", "test-native-presentation", "test-native-report"),
     }
     for aggregate, dependencies in leaves.items():
         all_targets = [target
@@ -194,6 +216,10 @@ def test_verify_workflow_installs_pinned_uv_and_declares_release_matrix() -> Non
     assert "steps.scope.outputs.gate != 'docs'" in install_pi
     assert 'run: make check-pr' in workflow
     assert 'run: make check-release build-capstone-app' in workflow
+    prep = workflow.split('      - name: Prepare pinned Lean and TLC for formal verification', 1)[1].split('- name:', 1)[0]
+    assert "if: steps.scope.outputs.gate == 'work-harness' || steps.scope.outputs.gate == 'release'" in prep
+    assert "run: bash tools/harness_verification/ci_toolchain.sh" in prep
+    assert 'run: make check-harness-formal' in workflow
     assert 'branches: [dev, main]' in workflow
     dev, scoped = workflow.split("  scoped_verify:\n", 1)
     assert "github.base_ref == 'dev'" in dev and "runs-on: ubuntu-latest" in dev

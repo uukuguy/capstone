@@ -808,7 +808,7 @@ CHAIN_REQUIRED = {
 
 def harness_makefile_addition(old: str, new: str) -> bool:
     """Limit the Makefile change to the local harness checks. Keep all other targets intact."""
-    start = '.PHONY: check-harness check-harness-lean check-harness-handoff\n'
+    start = '.PHONY: check-harness check-harness-lean check-harness-handoff check-harness-formal\n'
     end = '# Local edits require explicit'
     prefix, marker, rest = new.partition(start)
     block, last, suffix = rest.partition(end)
@@ -816,7 +816,8 @@ def harness_makefile_addition(old: str, new: str) -> bool:
         return False
     rules = [line for line in block.splitlines() if line and not line.startswith('\t')]
     if rules != ['TLA2TOOLS_JAR ?= runs/verification/tla2tools.jar', 'check-harness-lean:',
-                 'check-harness-handoff:', 'check-harness: check-harness-lean']:
+                 'check-harness-handoff:', 'check-harness-formal: check-harness-lean',
+                 'check-harness: check-harness-formal']:
         return False
     return all(line.lstrip().startswith(('uv run --project packages/', 'OPENBLAS_NUM_THREADS=1 ',
                                           'node --test packages/', 'npm test --prefix packages/',

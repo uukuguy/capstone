@@ -7,7 +7,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 from capstone_agent.reader_handoff import Product, handoff
-from check import JAR_SHA256
+from check import JAR_SHA256S
 from trace_check import SPEC, tla
 
 
@@ -34,7 +34,7 @@ def cases():
 
 def compare_handoffs(jar):
     jar = Path(jar).resolve()
-    if sha256(jar.read_bytes()).hexdigest() != JAR_SHA256:
+    if sha256(jar.read_bytes()).hexdigest() not in JAR_SHA256S:
         raise ValueError("Expected pinned TLC release")
     rows = tuple(cases())
     # For each length, all sources must match. Pending work needs every action.

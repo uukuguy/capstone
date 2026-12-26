@@ -18,7 +18,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-from check import JAR_SHA256
+from check import JAR_SHA256S
 from trace_goal import check_goal, observation_goal, publication_goal
 from trace_progress import field_offers, progress_projection
 
@@ -969,7 +969,7 @@ def project(events, *, current_materials=False, current_references=False, expect
 
 def validate(rows, jar, *, closed=True, managed=True):
     jar = Path(jar).resolve()
-    if hashlib.sha256(jar.read_bytes()).hexdigest() != JAR_SHA256:
+    if hashlib.sha256(jar.read_bytes()).hexdigest() not in JAR_SHA256S:
         raise ValueError("Expected pinned TLC release")
     if len(rows) <= 1:
         raise TraceError(0, "Empty")

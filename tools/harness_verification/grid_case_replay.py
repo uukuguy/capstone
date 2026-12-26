@@ -428,10 +428,10 @@ def main() -> None:
         raise RuntimeError("Run the verifier with Python assertions enabled")
     if len(sys.argv) != 2:
         raise SystemExit(f"Usage: {sys.argv[0]} <path/to/tla2tools.jar>")
-    from check import GRID_CASE_FAULTS, JAR_SHA256, suite
+    from check import GRID_CASE_FAULTS, JAR_SHA256S, suite
 
     jar = Path(sys.argv[1]).resolve()
-    if hashlib.sha256(jar.read_bytes()).hexdigest() != JAR_SHA256:
+    if hashlib.sha256(jar.read_bytes()).hexdigest() not in JAR_SHA256S:
         raise ValueError("Expected the pinned tla2tools.jar release")
     traces = suite(jar, "GridCase", GRID_CASE_FAULTS)
     compare_grid_case(traces)

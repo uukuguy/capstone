@@ -8,6 +8,21 @@
 packages/capstone-agent/.venv/bin/python -m pytest -q tools/reasoning_chain
 ```
 
+## 单独统计模型时间
+
+在已获授权的内网环境中使用会话调试导出的 ZIP。脚本只需 Python 3.10 以上标准库。每次输入同一实验组的不重叠会话，每个会话只选一个导出版本。原包和统计均留在原环境。
+
+```sh
+python3 tools/reasoning_chain/timing.py session-1.zip session-2.zip
+```
+
+仅检查 `manifest.json` 的包标识和 `execution/capstone/events.jsonl` 的长度与摘要，不解压或读取其他成员。不能据此证明其他成员完整或导出来源真实。重复包、跨包重叠的尝试编号和同一次尝试中冲突的请求编号会被拒绝。只输出按输入顺序分组的数值、固定枚举和分位数。每组里按尝试首次出现的顺序排列，不输出会话、任务或请求标识。
+
+- `attempt_ms` 从应用尝试开始计到终态。`busy_ms` 取该尝试内已知起止的请求池运行区间并集。`request_sum_ms` 保留重叠。模型池只记录进入该池的工作。`tool_starts` 包含本地工具，不能换算成网关或总线次数。
+- `queue_sum_ms` 包含依赖等待。`to_first_delta_sum_ms` 从开始运行计到首次非空文字、思考或工具增量。`after_first_delta_sum_ms` 为首增量到请求结束。三列分别累加各请求，覆盖数见对应的 `*_n`。它们不能直接相加还原用户等待。浏览器首屏需另外测量。
+- `tokens` 按 SDK 原始口径分列统计，缺失时保留 `null`。`observed_contexts` 和 `observed_pool_requests` 可能重叠，不累加。按尝试给最近秩 P50 和 P95，保留失败与取消，模型耗时和启动数分位数排除无池事件或有未结束请求的尝试。先看 `n`、终态和采集缺口，再对比相同任务和版本。导出缺少细粒度事件时，零次观察不能证明没有调用。
+- `estimated_input` 是分项估计。`main_prefix` 只比较本次尝试内相邻且都有指纹的主请求。模型、工具表、系统提示或运行进程变化都会影响结果，不能替代供应商缓存读数。`slowest_timed_request` 取已计时请求中最慢的一次，仅在终态上下文能唯一关联时附上种类与用量。缺失时不推断。
+
 ## 审计输入与局限
 
 `audit.py` 在拥有本地只读访问权的环境中运行。第一个参数是专用 receipts 目录，第二个参数是本机从公开事件提取的最小 JSON 对象。仅含 workspace、attempt_id、task_id、phase 和 open_count。先确认目标执行只有一个对应的主 task，禁止从多个候选中随意选择。phase 来自工作状态中的执行阶段，open_count 是同一终态的公开待办数量。不要传入回答、凭据或原始事件。

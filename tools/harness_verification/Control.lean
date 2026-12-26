@@ -274,6 +274,8 @@ end Control
 
 #print axioms Control.readyFirst
 #print axioms Control.modelBudget
+#print axioms Control.preserves
+#print axioms Control.monotone
 #print axioms Control.trace
 #print axioms Control.staleIgnored
 #print axioms Control.unownedIgnored

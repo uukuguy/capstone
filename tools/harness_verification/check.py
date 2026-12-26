@@ -8,7 +8,11 @@ import sys
 from tempfile import TemporaryDirectory
 
 HERE = Path(__file__).resolve().parent
-JAR_SHA256 = "b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7"
+# Preserve the original offline binary and pin the upstream v1.8.0 refresh.
+JAR_SHA256S = frozenset({
+    "b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7",
+    "9b36e67cd0e1200c7c9cb7cb33ee3b23ace9df55d15e90a9a939f04a5a771ea1",
+})
 FAULTS = {
     "timeout": "NoFalseSuccess",
     "grant": "AuthorizedSend",
@@ -83,6 +87,55 @@ OSCILLATION_DELIVERY_FAULTS = {
 }
 
 
+TURN_FAULTS = {
+    "answer_granted": "AnswerIsolated",
+    "prior_on_answer": "KnowledgeAfterSelection",
+    "prior_on_work": "KnowledgeAfterSelection",
+    "overlap": "AtMostOne",
+    "during_cooldown": "NoCoolingRead",
+    "auto_review": "AutomaticOnlyUnique",
+    "auto_many": "AutomaticOnlyUnique",
+    "ignore_stop": "SelectedAction",
+    "invent": "SelectedAction",
+    "repeat_live": "NoUncertainReplay",
+    "repeat_unknown": "NoUncertainReplay",
+    "stuck": "Completes",
+}
+
+
+EVENT_FAULTS = {
+    "count": "Bounded",
+    "overflow": "Bounded",
+    "oversize": "Bounded",
+    "stale": "ExactSuffix",
+    "future": "ExactSuffix",
+    "late": "NoLatePublish",
+    "stuck": "Drains",
+}
+
+
+CLAIM_FAULTS = {
+    "owner_early": "LeaseOwned",
+    "event_early": "ExactStarts",
+    "drift": "FrozenModel",
+    "twice": "ExactStarts",
+    "keep_owner": "LeaseOwned",
+    "early_release": "LeaseOwned",
+    "stale": "CurrentLease",
+    "stuck": "Settles",
+}
+
+
+REFRESH_FAULTS = {
+    "duplicate": "ExactSlot",
+    "drop_other": "ExactSlot",
+    "old_ticket": "CurrentPublication",
+    "lost_foreground": "PreserveForeground",
+    "after_close": "ClosedImmutable",
+    "stuck": "Drains",
+}
+
+
 def check(jar, directory, fault, expected, *, model="Harness"):
     config = (HERE / f"{model}.cfg").read_text().replace('"none"', json.dumps(fault))
     (directory / f"{model}.cfg").write_text(config)
@@ -96,10 +149,18 @@ def check(jar, directory, fault, expected, *, model="Harness"):
             raise RuntimeError(run.stdout)
         print(model, next(line for line in reversed(run.stdout.splitlines()) if "states generated," in line))
         return
-    signature = (f"Temporal property {expected} was violated." if fault in {"strand", "stuck"}
-                 else f" {expected} is violated.")
-    if run.returncode not in (12, 13) or signature not in run.stdout:
-        raise RuntimeError(run.stdout)
+    # TLC reports action properties with code 13 as well (EC 2112).
+    # An action violation must never stand in for the expected liveness failure.
+    if (model, expected) == ("Harness", "WakeDiscipline"):
+        code, signature = 13, f"Action property {expected} is violated."
+    elif fault in {"strand", "stuck"}:
+        code, signature = 13, f"Temporal property {expected} was violated."
+    else:
+        code, signature = 12, f"Invariant {expected} is violated."
+    if run.returncode != code or signature not in run.stdout:
+        raise RuntimeError(
+            f"{model}.{fault} expected TLC exit {code} ({signature}), got {run.returncode}\n{run.stdout}"
+        )
     states = [state for _, state in json.loads(trace.read_text())["counterexample"]["state"]]
     print(f"{fault} detected by {expected} in {len(states)-1} transitions")
     return states
@@ -117,8 +178,16 @@ def main():
     if not __debug__:
         raise RuntimeError("Run the verifier with Python assertions enabled")
     jar = Path(sys.argv[1]).resolve()
-    if hashlib.sha256(jar.read_bytes()).hexdigest() != JAR_SHA256:
+    if hashlib.sha256(jar.read_bytes()).hexdigest() not in JAR_SHA256S:
         raise ValueError("Expected the pinned tla2tools.jar release")
+    from turn_replay import compare_turn
+    compare_turn(suite(jar, 'Turn', TURN_FAULTS))
+    from event_replay import compare_events
+    compare_events(suite(jar, 'EventBuffer', EVENT_FAULTS))
+    from refresh_replay import compare_refresh
+    compare_refresh(suite(jar, 'Refresh', REFRESH_FAULTS))
+    from claim_replay import compare_claims
+    compare_claims(suite(jar, 'Claim', CLAIM_FAULTS))
     from replay import compare
     compare(suite(jar, "Harness", FAULTS))
     from session_replay import compare_session
