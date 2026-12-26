@@ -4,6 +4,7 @@ The SDK can propose edits and ask for dispatch. Only the owning host can bind
 instruction text, task identity, tool receipts, provider IDs and delivery.
 """
 
+from collections.abc import Callable
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
@@ -1289,6 +1290,8 @@ class NativeWork:
         self.sequence = 0
         self.claim = None
         self.timeout_dispatch: str | None = None
+        self.activate_research: Callable[[], None] | None = None
+        self.verify_graph_delivery: Callable[[dict], None] | None = None
         self.terminal: dict[str, Any] | None = None
         self.last_reply = None
         self.last_hash = None
@@ -2220,7 +2223,14 @@ class NativeWork:
                 self.last_reply = {"type": "work_reply", "seq": self.sequence, "result": {"accepted": True}}
                 return self.last_reply
             require(False, "The model permit has timed out")
-        if operation == "next" and not payload:
+        if operation == "activate_research":
+            if (set(payload) != {"id"} or not isinstance(payload["id"], str) or self.activate_research is None
+                    or self.calls.get(payload["id"], {}).get("tool") != "agent_research_read"):
+                raise InvalidPlan("Research activation is not admitted")
+            activate, self.activate_research = self.activate_research, None
+            activate()
+            result = {"ready": True}
+        elif operation == "next" and not payload:
             result = self._next()
         elif operation == "continue_reads":
             require(set(payload) == {"request"} and self.claim and payload["request"] == self.claim,
@@ -2601,6 +2611,25 @@ class NativeWork:
         answer = self.work.deliver_timeout(self.claim, self.timeout_dispatch, build)
         self.claim = None
         return answer
+
+    def finish_graph(self, delivery, call_id):
+        """The finish call already consumed its decision. Bind the committed graph exactly once."""
+        if (self.activate_research is not None or self.verify_graph_delivery is None or self.claim or self.calls
+                or self.timeout_dispatch or self.terminal):
+            raise InvalidPlan("Graph delivery is not admitted")
+        self.verify_graph_delivery(delivery)
+        state = self.work.journal.load()
+        finish = [key for key, row in state["nodes"].items() if row.get("tool") == "agent_research_finish"
+                  and row["status"] == "ok" and row["revision"] == state["revision"]
+                  and row["receipt"]["ref"] == call_id]
+        require(len(finish) == 1, "Missing unique graph finish receipt")
+        answer = self._delivery(state["nodes"], delivery["summary"], False, finish)
+        if delivery["outcome"] == "limited":
+            answer["outcome"] = "limited"
+        # The checked graph is the application delivery contract. The
+        # selected-read shortcut requires a separate scope-covering read.
+        self.work.deliver(answer)
+        return self.work.journal.load()["result"]["text"]
 
     def finish(self, answer, *, alignment=False, record=None):
         """Save normalized delivery with explicit findings from this same decision, if any."""

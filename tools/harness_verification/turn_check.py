@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 from types import SimpleNamespace
 
+from capstone_agent.conversation_entry import _Completion
 from capstone_agent.instance_access import source_route
 from capstone_agent.model_capability import CapstoneModelCapabilityCatalog
 from capstone_agent.model_capability_context import ModelCapabilityContextOwner
@@ -25,13 +26,20 @@ SDK = SPEC.parents[2] / "packages/capstone-agent/src/capstone_agent/resources/ob
 PROOFS = {"eventPublish", "noImpossibleWait", "ackRange", "retainedSuffix",
           "modelClaimExact", "emptyClaimExact",
           "conflictBeforeEviction", "pinnedPreserved", "idleEviction",
-          "priorExact", "probeExact", "retiredCannotCommit", "answerExact", "titleExact", "skippedWithoutAuthority",
+          "priorExact", "probeExact", "retiredCannotCommit", "answerExact", "directoryExact", "directReplyExact", "titleExact", "skippedWithoutAuthority",
           "immediateOnlyWhenAdmitted", "deferredOnlyOnDemand", "selectedOnly", "automaticExact", "closedNeverFollows",
           "unknownNeverReplayed", "navigationOnlyFromCache", "exclusive", "localAvailable",
           "readyRequiresUnambiguousAction", "noActionOnStop", "clarifyWithoutAction",
           "candidateForDelivery", "refusedPageIncomplete", "reuseExact", "noImplicitReuseWithoutDelivery"}
 FAULTS = [
+    ("directoryExact", "toolStop && call && authorized", "call && authorized"),
+    ("directoryExact", "toolStop && call && authorized", "toolStop && authorized"),
+    ("directoryExact", "toolStop && call && authorized", "toolStop && call"),
+    ("directReplyExact", "!toolStop && !call && nonempty", "!toolStop && nonempty"),
+    ("directReplyExact", "!toolStop && !call && nonempty", "!call && nonempty"),
+    ("directReplyExact", "!toolStop && !call && nonempty", "!toolStop && !call"),
     ("titleExact", "completed && !restricted && !userNamed", "!restricted && !userNamed"),
+    ("titleExact", "!userNamed && !automatic", "!userNamed"),
     ("titleExact", "completed && !restricted && !userNamed", "completed && !userNamed"),
     ("titleExact", "completed && !restricted && !userNamed", "completed && !restricted"),
     ("modelClaimExact", "active && target && identity", "target && identity"),
@@ -91,10 +99,28 @@ def word(value):
     return str(value).lower()
 
 
-def title(completed, restricted, user_named):
+def entry(tool_stop, call, authorized, nonempty):
+    response = _Completion(lambda event: None)
+    delta = {"content": "agent_open_tools" if nonempty else ""}
+    if call:
+        delta["tool_calls"] = [{"id": "call", "type": "function", "function": {
+            "name": "agent_open_tools" if authorized else "bash", "arguments": '{"query":"task"}'}}]
+    response.feed({"choices": [{"message": delta, "finish_reason": "tool_calls" if tool_stop else "stop"}]})
+    try:
+        result = response.finish(None)
+    except ValueError:
+        return "reject"
+    return "directory" if result.search else "answer"
+
+
+def title(completed, restricted, user_named, automatic):
     calls = []
     service = SimpleNamespace(_title_summary_scheduler=SimpleNamespace(submit=lambda *args: calls.append(args)))
-    claim = SimpleNamespace(submission={"work_mode": "answer_only" if restricted else "aligned"})
+    submission = {"work_mode": "answer_only" if restricted else "aligned", "input": {"kind": "text"}}
+    if automatic:
+        submission["_native_execution"] = {"capability": {"conversation_entry": "capstone-conversation-entry/1"},
+            "application_profile": {"profile_id": "enterprise-research", "profile_version": "1.20.0"}}
+    claim = SimpleNamespace(submission=submission)
     snapshot = SimpleNamespace(session_title=SimpleNamespace(source="user" if user_named else "automatic"))
     schedule_completed_title(service, claim, "completed" if completed else "failed", snapshot)
     if len(calls) > 1:
@@ -107,10 +133,11 @@ def cases():
         yield "ack", args, can_acknowledge
     for a, b, c in product((False, True), repeat=3):
         yield "event", (a, b, c), event_step
-        yield "title", (a, b, c), title
         yield "probe", (a, b, c), probe_current
         yield "source", (a, b, c), source_route
         for d in (False, True):
+            yield "entry", (a, b, c, d), entry
+            yield "title", (a, b, c, d), title
             yield "prior", (a, b, c, d), prior_eligible
             yield "knowledge", (a, b, c, d), knowledge_route
             for e in (False, True):

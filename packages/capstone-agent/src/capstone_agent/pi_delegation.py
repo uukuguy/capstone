@@ -1154,6 +1154,8 @@ class HttpGeneralPiExecutor:
         complete = False
         seen_events = {}
         research_ready = False
+        deferred_research = bool((request.native_context or {}).get('conversation_entry'))
+        research_requested = not deferred_research
         transport_sequence = 0
         sent_instructions = set()
         mission_receipts = []
@@ -1283,7 +1285,7 @@ class HttpGeneralPiExecutor:
 
         def service_research():
             nonlocal research_ready, last_research_service
-            if bridge is None:
+            if bridge is None or not research_requested:
                 return
             checkpoint()
             path = '/tasks/' + request.task_id + '/research'
@@ -1356,6 +1358,12 @@ class HttpGeneralPiExecutor:
                     complete = True
                     return result
                 checkpoint()
+                if 'research_requested' in response:
+                    if (not deferred_research or bridge is None or research_ready
+                            or response.get('status') != 'running' or response.get('result') is not None
+                            or response.pop('research_requested') is not True):
+                        raise ValueError('Unexpected research activation')
+                    research_requested = True
                 paged = 'event_cursor' in response
                 requested_resources = response.pop('resource_requests', [])
                 range_requests = response.pop('range_requests', [])

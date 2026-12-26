@@ -19,11 +19,9 @@ export const useSkillCatalogAction = () => useContext(SkillCatalogActionContext)
 
 export type ExecutionModeAction = {
   enabled: boolean
-  canAnswerOnly: boolean
-  isAnswerOnly: boolean
   isClassicFallback: boolean
   disabled: boolean
-  selectMode: (mode?: InputDraft['work_mode']) => void
+  selectMode: (mode?: 'standard') => void
 }
 const ExecutionModeActionContext = createContext<ExecutionModeAction | null>(null)
 export const useExecutionModeAction = () => useContext(ExecutionModeActionContext)
@@ -145,19 +143,18 @@ export default function ThreadCommandMenu({ children, catalog, loading, passthro
   const draftError = inputDraftError(draft, catalog)
   const alignmentCapable = Boolean(catalog?.alignment_mode?.enabled) && draft.mode === 'capstone'
   const isClassicFallback = alignmentCapable && draft.work_mode === 'standard'
-  const canAnswerOnly = !passthrough && draft.mode === 'capstone'
-  const isAnswerOnly = draft.work_mode === 'answer_only'
-  const selectMode = (mode?: InputDraft['work_mode']) => {
+  const selectMode = (mode?: 'standard') => {
     if (onBeforeChange?.() === false) return
     onChange({ ...draft, work_mode: mode })
   }
   const inputTools = <div className="thread-input-tools">
       <LlmProfileMenu catalog={catalog?.llm_profiles} value={draft.llm_profile_id} disabled={disabled||loading} onChange={id=>{if(onBeforeChange?.()!==false)onChange({...draft,llm_profile_id:id})}}/>
-      {isAnswerOnly && (
+      {/* Old drafts must not regain tool access silently. New drafts have no such switch. */}
+      {draft.work_mode === 'answer_only' && (
         <button type="button" className="thread-classic-fallback-pill" disabled={disabled}
-          aria-label="退出仅回答，恢复默认执行" title="仅使用对话内容，点击恢复默认执行"
+          aria-label="解除旧草稿的工具限制" title="旧版草稿禁用了工具。解除后可按需调用工具。"
           onClick={() => selectMode()}>
-          <span>仅回答</span><X size={11} aria-hidden="true" />
+          <span>旧草稿已禁用工具</span><X size={11} aria-hidden="true" />
         </button>
       )}
       {isClassicFallback && (
@@ -220,7 +217,7 @@ export default function ThreadCommandMenu({ children, catalog, loading, passthro
     {panel === 'context' && <ThreadContextPanel disabled={disabled} catalog={catalog} value={draft.context} materialRefs={draft.material_refs} onMaterialRefsChange={material_refs=>{if(onBeforeChange?.()!==false)onChange({...draft,material_refs})}} onRemoveMaterial={onRemoveMaterial} onChange={context => { if (onBeforeChange?.() !== false) onChange({ ...draft, context }) }} onClose={close} />}
     {panel === 'unknown' && <section role="dialog" aria-label="未知命令" className="thread-settings-popover thread-input-panel"><p>未识别此命令。可使用 /skills 或 /context，或按普通文本发送。</p><button disabled={disabled} type="button" onClick={() => { if (onBeforeChange?.() === false) return; onChange({ ...draft, literal: true, skill: undefined }); close() }}>按普通文本发送</button></section>}
     <SkillCatalogActionContext.Provider value={{ open: () => open('skills'), isOpen: panel === 'skills', disabled: Boolean(disabled) }}>
-      <ExecutionModeActionContext.Provider value={{ enabled: alignmentCapable, isClassicFallback, canAnswerOnly, isAnswerOnly, disabled: Boolean(disabled || loading), selectMode }}>
+      <ExecutionModeActionContext.Provider value={{ enabled: alignmentCapable, isClassicFallback, disabled: Boolean(disabled || loading), selectMode }}>
         {typeof children === 'function' ? children(inputTools, () => open('context')) : children}
       </ExecutionModeActionContext.Provider>
     </SkillCatalogActionContext.Provider>

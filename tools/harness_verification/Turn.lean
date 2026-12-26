@@ -9,11 +9,26 @@ theorem answerExact (r t g e x : Bool) :
     answer r t g e x = true ↔ r = true ∧ t = true ∧ g = true ∧ e = false ∧ x = false := by
   simp [answer, and_assoc]
 
-def titleAllowed (completed restricted userNamed : Bool) :=
-  completed && !restricted && !userNamed
+/- Only completed provider frames participate. Text is never parsed as a tool.
+   Invalid frames, revocation and partial streams are tested at the transport. -/
+def entryAction (toolStop call authorized nonempty : Bool) : String :=
+  if toolStop && call && authorized then "directory"
+  else if !toolStop && !call && nonempty then "answer"
+  else "reject"
 
-theorem titleExact (c r u : Bool) :
-    titleAllowed c r u = true ↔ c = true ∧ r = false ∧ u = false := by
+theorem directoryExact (s f a t : Bool) :
+    entryAction s f a t = "directory" ↔ s = true ∧ f = true ∧ a = true := by
+  cases s <;> cases f <;> cases a <;> cases t <;> decide
+
+theorem directReplyExact (s f a t : Bool) :
+    entryAction s f a t = "answer" ↔ s = false ∧ f = false ∧ t = true := by
+  cases s <;> cases f <;> cases a <;> cases t <;> decide
+
+def titleAllowed (completed restricted userNamed automatic : Bool) :=
+  completed && !restricted && !userNamed && !automatic
+
+theorem titleExact (c r u a : Bool) :
+    titleAllowed c r u a = true ↔ c = true ∧ r = false ∧ u = false ∧ a = false := by
   simp [titleAllowed, and_assoc]
 
 /- Implicit continuation only. Explicit references are resolved by the host
@@ -175,6 +190,8 @@ theorem clarifyWithoutAction (r a : Bool) :
 end Turn
 
 #print axioms Turn.answerExact
+#print axioms Turn.directoryExact
+#print axioms Turn.directReplyExact
 #print axioms Turn.titleExact
 #print axioms Turn.reuseExact
 #print axioms Turn.noImplicitReuseWithoutDelivery
@@ -217,10 +234,11 @@ def main : IO Unit := do
     for b in bits do
       for c in bits do
         IO.println s!"event {a} {b} {c} {eventStep a b c}"
-        IO.println s!"title {a} {b} {c} {titleAllowed a b c}"
         IO.println s!"probe {a} {b} {c} {probe a b c}"
         IO.println s!"source {a} {b} {c} {sourceRoute a b c}"
         for d in bits do
+          IO.println s!"entry {a} {b} {c} {d} {entryAction a b c d}"
+          IO.println s!"title {a} {b} {c} {d} {titleAllowed a b c d}"
           IO.println s!"prior {a} {b} {c} {d} {priorEligible a b c d}"
           IO.println s!"knowledge {a} {b} {c} {d} {knowledgeRoute a b c d}"
           for e in bits do

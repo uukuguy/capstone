@@ -40,6 +40,8 @@ def test_general_pi_image_carries_the_structural_context_module():
     root = Path(__file__).resolve().parents[3]
     image = (root / 'deploy/general-pi.Dockerfile').read_text()
     assert 'packages/capstone-agent/src/capstone_agent/structural_context.py' in image
+    assert 'packages/capstone-agent/src/capstone_agent/conversation_entry.py' in image
+    assert '${CAPSTONE_AUTONOMOUS_WORK:-1}' in (root / 'compose.yaml').read_text()
     server = (root / 'packages/capstone-agent/src/capstone_agent/general_pi_server.py').read_text()
     assert "'pi_delegation.py', 'structural_context.py'" in server
 

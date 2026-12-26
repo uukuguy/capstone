@@ -39,21 +39,28 @@ class ResearchRequestChannel:
         self.requests_path = ensure_bound_directory(self.root / "requests")
         self.receipts_path = ensure_bound_directory(self.root / "receipts")
         self.view_path = self.root / "view.json"
-        read_schema, update_schema = research_tool_schemas(self.runtime_limits)
-        self._write(self.root / "binding.json", {
+        self._write(self.root / "binding.json", self.binding_document(
+            run_id=controller.store.snapshot.run_id, turn_id=controller.turn_id, attempt_id=attempt_id,
+            research_id=controller.research_id, runtime_limits=self.runtime_limits))
+        self.publish_view()
+
+    @staticmethod
+    def binding_document(*, run_id, turn_id, attempt_id, research_id, runtime_limits):
+        """Describe a channel without opening its store or committing a turn."""
+        read_schema, update_schema = research_tool_schemas(runtime_limits)
+        return {
             "schema_version": "capability-research-channel/1.0",
-            "run_id": controller.store.snapshot.run_id,
-            "turn_id": controller.turn_id,
+            "run_id": run_id,
+            "turn_id": turn_id,
             "attempt_id": attempt_id,
-            "research_id": controller.research_id,
+            "research_id": research_id,
             "read_tool_schema": read_schema,
             "update_tool_schema": update_schema,
             "depth_tool_schema": research_depth_tool_schema(),
-            "progress_tool_schema": task_progress_tool_schema(self.runtime_limits),
-            "runtime_limits": dict(self.runtime_limits),
+            "progress_tool_schema": task_progress_tool_schema(runtime_limits),
+            "runtime_limits": dict(runtime_limits),
             "runtime_limit_mode": runtime_limit_mode(),
-        })
-        self.publish_view()
+        }
 
     def publish_view(self) -> None:
         state = self.controller.read()

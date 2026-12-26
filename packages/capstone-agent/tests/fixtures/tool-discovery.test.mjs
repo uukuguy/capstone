@@ -946,3 +946,45 @@ test('a domain publication cannot inject an unbound gateway guide into the reaso
     discovery.close();
   }
 });
+
+test('deferred research requires a live overview read and opens once before graph operations',async()=>{
+  const tools=new Map(),events=new Map(),calls=[];
+  let activate=0,confirm;
+  const gate=host.deferredResearch({registerTool:t=>tools.set(t.name,t),on:(event,fn)=>events.set(event,fn)},
+    ()=>{activate++;return new Promise(resolve=>{confirm=resolve});});
+  for(const name of ['agent_research_read','agent_research_plan','agent_task_progress'])
+    gate.pi.registerTool({name,execute:async id=>{calls.push(id);return id}});
+  gate.pi.on('context',()=>calls.push('context'));
+  const read=tools.get('agent_research_read'),plan=tools.get('agent_research_plan');
+  events.get('context')();
+  await tools.get('agent_task_progress').execute('status',{});
+  await assert.rejects(plan.execute('early',{}),/overview/);
+  await assert.rejects(read.execute('other',{section:'reference'}),/overview/);
+  await assert.rejects(read.execute('extra',{section:'overview',offset:1}),/overview/);
+  await assert.rejects(read.execute('cancelled',{},AbortSignal.abort()),{name:'AbortError'});
+  assert.equal(activate,0);
+  const one=read.execute('first',{section:'overview'}),two=read.execute('second',{});
+  await assert.rejects(plan.execute('racing',{}),/overview/);
+  assert.equal(activate,1);
+  assert.deepEqual(calls,['status']);
+  confirm({ready:true});
+  assert.deepEqual(await Promise.all([one,two]),['first','second']);
+  assert.equal(gate.active(),true);
+  events.get('context')();
+  await plan.execute('admitted',{});
+  assert.equal(activate,1);
+  assert.deepEqual(calls,['status','first','second','context','admitted']);
+});
+
+test('a failed research activation never replays the request or admits a mutation',async()=>{
+  let attempts=0;
+  const tools={};
+  const gate=host.deferredResearch({registerTool:t=>{tools[t.name]=t}},async()=>{attempts++;return {ready:false}});
+  for(const name of ['agent_research_read','agent_research_plan'])
+    gate.pi.registerTool({name,execute:()=>assert.fail('unacknowledged research')});
+  for(let i=0;i<2;i++)
+    await assert.rejects(tools.agent_research_read.execute('read',{}),/acknowledged/);
+  await assert.rejects(tools.agent_research_plan.execute('early',{}),/overview/);
+  assert.equal(gate.active(),false);
+  assert.equal(attempts,1);
+});

@@ -177,6 +177,48 @@ def validate_binding(value: object) -> dict:
     return json.loads(json.dumps(checked))
 
 
+class DeferredResearchBridge:
+    """Match a frozen channel identity now and open its controller only on demand."""
+
+    def __init__(self, claim, open_channel):
+        from hashlib import sha256
+        from capability_agent.runtime.research_channel import ResearchRequestChannel
+        from .application_capacity import current_capacity
+        from .attempt_research import storage_identity
+        from .native_research_bridge import checked_binding
+        self._open_channel = open_channel
+        self._channel = None
+        self.owner_id = sha256(claim.lease_token.encode()).hexdigest()
+        task = claim.task_context
+        owner = task.binding
+        parent = claim.turn_plan.intent_resources['general_executor']['original_attempt_id']
+        channel = ResearchRequestChannel.binding_document(
+            run_id=storage_identity({'thread_id': claim.thread_id, 'work_id': owner.work_id}),
+            turn_id='turn-' + sha256(json.dumps((claim.thread_id, claim.run_id, parent)).encode()).hexdigest()[:48],
+            attempt_id=parent, research_id=owner.research_id, runtime_limits=dict(current_capacity().values))
+        self.binding = checked_binding({**channel,
+            'cycle_owner': {**owner.to_document(), 'goal_revision': task.goal_revision},
+            'graph_schema': 'capstone-enterprise-graph/2', 'graph_work_edition': 'capstone-graph-work/1'})
+
+    def bootstrap(self):
+        if self._channel is None:
+            channel = self._open_channel()
+            if channel.binding != self.binding or channel.owner_id != self.owner_id:
+                raise ValueError('Deferred research binding changed')
+            self._channel = channel
+        return self._channel.bootstrap()
+
+    def admit_sources(self, records):
+        if self._channel is None:
+            raise ValueError('Research is not active')
+        self._channel.admit_sources(records)
+
+    def process(self, requests):
+        if self._channel is None:
+            raise ValueError('Research is not active')
+        return self._channel.process(requests)
+
+
 class NativeResearchRuntime:
     """Bind the existing ordinary runtime to the same durable Work research."""
     def bind_instruction_service(self, service, claim):
@@ -186,10 +228,27 @@ class NativeResearchRuntime:
         self._runtime.enable_goal_response()
 
     def __init__(self, runtime, claim, root, *, governed=False):
-        from .attempt_research import AttemptResearch
         self._runtime, self._claim = runtime, claim
         self._completed = False
         self._governed = governed
+        self._root = root
+        self._research = None
+        self._check = None
+        self._terminal_phase = None
+        if governed and claim.turn_plan.intent_resources['native_context'].get('conversation_entry'):
+            self._bridge = DeferredResearchBridge(claim, self._open_research)
+        else:
+            self._bridge = self._open_research()
+        if governed:
+            runtime.bind_research(self._bridge)
+
+    def _open_research(self):
+        from .attempt_research import AttemptResearch
+        claim, root, governed = self._claim, self._root, self._governed
+        if self._research is not None or self._completed:
+            raise RuntimeError('Research channel cannot be opened twice')
+        if self._check is not None and not self._check():
+            raise InterruptedError('Research activation cancelled')
         allowed_refs = set()
         if governed:
             resources = claim.turn_plan.intent_resources
@@ -200,6 +259,8 @@ class NativeResearchRuntime:
         self._research = AttemptResearch(root, thread_id=claim.thread_id, run_id=claim.run_id,
             attempt_id=claim.attempt.attempt_id, task_context=claim.task_context,
             is_active=lambda: False, admit_reference=lambda ref: ref in allowed_refs)
+        if self._check is not None:
+            self._research.bind_active_check(self._check, self._terminal_phase)
         if governed:
             from hashlib import sha256
             from .native_research_bridge import WorkerResearchBridge, SourceReceiptCache, read_json
@@ -237,28 +298,32 @@ class NativeResearchRuntime:
                 binding['graph_schema'] = 'capstone-enterprise-graph/2'
                 if claim.turn_plan.intent_resources['general_executor']['application_profile']['profile_version'] in {'1.12.0', '1.13.0', '1.14.0', '1.15.0', '1.16.0', '1.17.0', '1.18.0', '1.19.0', '1.20.0'}:
                     binding['graph_work_edition'] = 'capstone-graph-work/1'
-            self._bridge = WorkerResearchBridge(self._research.channel,
+            return WorkerResearchBridge(self._research.channel,
                 owner_id=sha256(claim.lease_token.encode()).hexdigest(), producer_binding=binding,
-                admit_sources=admit_sources)
-            runtime.bind_research(self._bridge)
+                admit_sources=admit_sources, on_commit=lambda: self._on_commit())
 
     def __getattr__(self, name):
         return getattr(self._runtime, name)
 
     def bind_attempt_guard(self, check, terminal_phase=None):
         self._check = check
-        self._research.bind_active_check(check, terminal_phase)
+        self._terminal_phase = terminal_phase
+        if self._research is not None:
+            self._research.bind_active_check(check, terminal_phase)
 
     def start(self):
         return self._runtime.start()
 
     def prompt(self, question, *, on_event, correlation_id=None, on_heartbeat=None):
-        if not self._check():
+        if self._check is None or not self._check():
             raise InterruptedError('native conversation cancelled')
         if self._governed:
-            self._bridge.on_commit = lambda: on_event({'event_type': 'research_state_updated',
-                'runtime_mode': self._runtime.runtime_mode, 'visibility': 'public',
-                'payload': self._research.current_projection()})
+            def publish():
+                if self._research is None:
+                    raise RuntimeError('No active research channel')
+                on_event({'event_type': 'research_state_updated', 'runtime_mode': self._runtime.runtime_mode,
+                          'visibility': 'public', 'payload': self._research.current_projection()})
+            self._on_commit = publish
         answer = self._runtime.prompt(question, correlation_id=correlation_id,
                                       on_event=on_event, on_heartbeat=on_heartbeat)
         if not self._check():
@@ -266,6 +331,8 @@ class NativeResearchRuntime:
         if self._governed:
             self._completed = True
             return answer
+        if self._research is None:
+            raise RuntimeError('No active research channel')
         state = self._research.controller.read()
         from .application_capacity import limits
         notes = [] if state is None else [note.model_dump(mode='json') for note in state.notes][-(limits.research_note_count - 1):]
@@ -292,4 +359,5 @@ class NativeResearchRuntime:
         try:
             self._runtime.stop()
         finally:
-            self._research.close(failed=not self._completed)
+            if self._research is not None:
+                self._research.close(failed=not self._completed)

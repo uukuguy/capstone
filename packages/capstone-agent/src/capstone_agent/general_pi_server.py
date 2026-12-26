@@ -775,6 +775,9 @@ class GeneralPiHost:
             from .native_work import SCHEMA as WORK_SCHEMA
             from .work_selection import SCHEMA as WORK_SELECTION_SCHEMA, REPORT_SCHEMA
             self.capability['work_runtime'] = {'schema': WORK_SCHEMA}
+            if getattr(run_task, 'conversation_entry', False) is True:
+                from .native_task_context import CONVERSATION_ENTRY
+                self.capability['conversation_entry'] = CONVERSATION_ENTRY
             self.capability['work_selection_schema'] = WORK_SELECTION_SCHEMA
             self.capability['work_report_schema'] = REPORT_SCHEMA
         if getattr(run_task, 'experimental_llm_pool', False) is True or 'work_runtime' in self.capability:
@@ -821,7 +824,7 @@ class GeneralPiHost:
             shutil.rmtree(self.resource_staging.root / task_id, ignore_errors=True)
         bind_research = getattr(run_task, 'bind_research_reader', None)
         if callable(bind_research):
-            bind_research(self.research_mirror)
+            bind_research(self._prepare_research_mirror)
         bind_context = getattr(run_task, 'bind_graph_context_provider', None)
         if callable(bind_context):
             bind_context(self.graph_context)
@@ -891,6 +894,13 @@ class GeneralPiHost:
             # PiTaskRequest admits native context only with a typed v2 profile.
             assert request.resource_profile is not None
             native = checked_native_context(request.native_context)
+            if 'conversation_entry' in native and (
+                    self.capability.get('conversation_entry') != native['conversation_entry']
+                    or request.entrypoint != 'delegated' or not request.input or request.input['kind'] != 'text'
+                    or request.dependency_results or request.research_binding is None
+                    or request.research_binding.get('graph_schema') != 'capstone-enterprise-graph/2'
+                    or request.research_binding.get('graph_work_edition') != 'capstone-graph-work/1'):
+                raise ValueError('Conversation entry is unavailable for this task')
             role = 'direct_pi' if request.entrypoint == 'direct' else 'delegated_pi'
             store = getattr(self._run, 'resources', None)
             profile = (store.accepted(role, request.resource_profile['revision']) if store is not None
@@ -981,7 +991,7 @@ class GeneralPiHost:
             if execution_authority is not None:
                 record['execution_authority'] = ExecutionAuthority(
                     execution_authority['generation'], execution_authority['capability'], AUTHORITY_SECONDS)
-            if request.research_binding is not None:
+            if request.research_binding is not None and not (request.native_context or {}).get('conversation_entry'):
                 from .native_research_bridge import ResearchMirror
                 record['research'] = ResearchMirror(self._research_path(request.task_id),
                     json.loads(json.dumps(request.to_document()['research_binding'])))
@@ -1110,6 +1120,26 @@ class GeneralPiHost:
         with self.open_artifact(task_id, artifact_id) as (source, _):
             return source.read()
 
+    @staticmethod
+    def _pending_research(item, mirror):
+        authority = item.get('execution_authority')
+        return (item['status'] == 'running' and not item['cancel'].is_set()
+                and mirror.requested.is_set() and not mirror.ready.is_set()
+                and (authority is None or authority.active()))
+
+    def _prepare_research_mirror(self, task_id):
+        # Only the local task runner can prepare this transport. A status read
+        # or a remote bootstrap must never allocate a channel.
+        with self._lock:
+            item = self._tasks[task_id]
+            request = item['request']
+            if ('research' not in item and (request.native_context or {}).get('conversation_entry')
+                    and item['status'] == 'running' and not item['cancel'].is_set()):
+                from .native_research_bridge import ResearchMirror
+                item['research'] = ResearchMirror(self._research_path(task_id),
+                    request.to_document()['research_binding'])
+            return item['research']
+
     def research_mirror(self, task_id):
         with self._lock:
             item = self._tasks[task_id]
@@ -1118,7 +1148,14 @@ class GeneralPiHost:
             return item['research']
 
     def research_control(self, task_id, document):
-        mirror = self.research_mirror(task_id)
+        with self._lock:
+            task = self._tasks[task_id]
+            mirror = task['research']
+            if (task['request'].native_context or {}).get('conversation_entry'):
+                if not mirror.requested.is_set():
+                    raise ValueError('Research has not been requested')
+                if document.get('operation') == 'bootstrap' and not self._pending_research(task, mirror):
+                    raise ValueError('Research activation is no longer pending')
         operation, owner = document.get('operation'), document.get('owner')
         if operation == 'pending' and set(document) == {'operation', 'owner'}:
             pending = mirror.pending(owner)
@@ -1802,7 +1839,7 @@ class GeneralPiHost:
         public_failure = None
         runner_failed = False
         try:
-            if request.research_binding is not None:
+            if request.research_binding is not None and not (native or {}).get('conversation_entry'):
                 mirror = self.research_mirror(request.task_id)
                 while not mirror.ready.wait(.02):
                     if cancelled():
@@ -2125,6 +2162,9 @@ class GeneralPiHost:
             events = item['events']
             frames = events.page(after)
             document = {key: item[key] for key in ('status', 'result')}
+            mirror = item.get('research')
+            if mirror is not None and self._pending_research(item, mirror):
+                document['research_requested'] = True
             references=getattr(self._run,'task_resource_references',{}).get(task_id)
             if references is not None:
                 requested=references.pending()
@@ -2244,6 +2284,7 @@ class _PiRoleOptions(TypedDict, total=False):
 
 class NativeTaskRunner:
     """Pi uses a task UID; host secrets remain in a different root process."""
+    conversation_entry = True
     instruction_transport = True
     work_storage: GeneralPiStorage | None = None
 
@@ -2876,6 +2917,7 @@ class NativeTaskRunner:
 
     def __call__(self, request, cancelled, emit, *, inventory_only=False):
         from .native_timing import NativeTiming
+        started = time.monotonic()
         timing = NativeTiming(request.task_id)
         selection = (request.native_context or {}).get('llm_selection')
         profile = None
@@ -2919,6 +2961,7 @@ class NativeTaskRunner:
         self.task_resource_inputs[request.task_id]=inputs
         process = None
         work_port = None
+        entry = None
         try:
             role = 'direct_pi' if request.entrypoint == 'direct' else 'delegated_pi'
             document = request.to_document()
@@ -2953,6 +2996,21 @@ class NativeTaskRunner:
                 from .native_mission import CATALOG
                 sdk_config['missionTools'] = {'url': self.relay_origin + '/mission-tools/' + request.task_id,
                     'grant': grant, 'catalog': CATALOG}
+            if (native or {}).get('conversation_entry'):
+                from .conversation_entry import respond
+                if (inventory_only or not self.autonomous_work or request.research_binding is None
+                        or task_input['kind'] != 'text' or request.dependency_results):
+                    raise ValueError('Invalid conversation entry')
+                entry = respond(request, endpoint=self.relay_origin + '/provider/' + request.task_id + '/chat/completions',
+                    grant=grant, model=profile['model'] if profile else self.model,
+                    policy=profile.get('context_policy') if profile else None, cancelled=cancelled, emit=emit)
+                if entry is not None and entry.answer is not None:
+                    return entry.answer, entry.summary()
+                if cancelled():
+                    raise InterruptedError('Tool activation cancelled')
+                sdk_config['deferResearch'] = True
+                if entry is not None:
+                    sdk_config['entrySearch'] = entry.search
             if not answer_only and self.resources is not None:
                 accepted = document.get('resource_profile', {
                     'profile_id': role, 'revision': self.resources.profiles[role].revision})
@@ -3240,7 +3298,7 @@ class NativeTaskRunner:
                 emit({'type': 'network_policy', **state})
             if request.research_binding is not None:
                 mirror = self._research_reader(request.task_id)
-                if not mirror.ready.is_set():
+                if not mirror.ready.is_set() and not sdk_config.get('deferResearch'):
                     raise RuntimeError('research view is not ready')
                 sdk_config['researchChannelPath'] = str(mirror.root)
                 sdk_config['researchTaskId'] = request.task_id
@@ -3286,6 +3344,20 @@ class NativeTaskRunner:
                 from .native_work import configure_work
                 work_port = configure_work(self.root, request, sdk_config, self.task_gateways.get(request.task_id),
                                            cancelled, storage=self.work_storage)
+            if sdk_config.get('deferResearch'):
+                if not work_port or request.research_binding is None:
+                    raise ValueError('Conversation tools require an admitted work runtime')
+                def verify_graph_delivery(delivery):
+                    from .native_product_roles import graph_delivery_presentation
+                    from .native_research_bridge import read_json
+                    if cancelled() or not mirror.ready.is_set():
+                        raise InterruptedError('Research delivery is not active')
+                    view = read_json(mirror.root / 'view.json', maximum=mirror.limits['research_response_bytes'])
+                    if graph_delivery_presentation(view, task_id=request.task_id, attempt_id=request.parent_attempt_id,
+                            binding=mirror.binding, expected_delivery=delivery) is None:
+                        raise ValueError('No committed graph delivery')
+                work_port.activate_research = lambda: mirror.activate(cancelled)
+                work_port.verify_graph_delivery = verify_graph_delivery
             if not work_port and 'work_selection' in (request.native_context or {}):
                 raise ValueError('Selected work is unavailable for this executor')
             if work_port and request.answer_format == 'formal-and-core/1':
@@ -3394,9 +3466,10 @@ class NativeTaskRunner:
                         run_emit = _lazy_emit
             def process_started() -> None:
                 timing.mark('process_spawned')
-            answer = process.run(request.instruction, timeout=request.timeout_seconds,
+            answer = process.run(request.instruction, timeout=request.timeout_seconds - (time.monotonic() - started),
                                  cancelled=cancelled, on_event=run_emit, inventory_only=inventory_only,
                                  on_process_started=process_started, answer_format=request.answer_format,
+                                 **({'initial_usage': entry.usage} if entry is not None else {}),
                                  **({'work_port': work_port} if work_port else {}))
             writer = getattr(self, '_gateway_operation_writer', None)
             issuer = getattr(task_gateway, 'issued_operations', None)
@@ -3408,8 +3481,10 @@ class NativeTaskRunner:
                 return WorkReply(answer, process.usage)
             return answer, ({'native_tools': process.tools, 'inventory': process.inventory} if inventory_only else process.usage)
         except Exception as error:
-            if process is not None:
+            if process is not None and process.usage:
                 setattr(error, 'saved_usage', process.usage)
+            elif entry is not None:
+                setattr(error, 'saved_usage', entry.summary())
             if work_port is not None:
                 try:
                     work_port.interrupt(error)
@@ -4814,13 +4889,14 @@ def main():
     from capability_agent.runtime import (acceptance_policy, execution_queue, reference_policy, scheduling_policy,
                                           work_acceptance, work_contract, work_graph, work_journal, work_reference,
                                           work_runtime)
-    revision.update(b'autonomous-work=' + str(os.environ.get('CAPSTONE_AUTONOMOUS_WORK') == '1').encode())
+    autonomous_work = os.environ.get('CAPSTONE_AUTONOMOUS_WORK', '1') == '1'
+    revision.update(b'autonomous-work=' + str(autonomous_work).encode())
     identity = {'engine': 'pi', 'model': provider['model'],
                 'provider': provider['provider'],
                 'pi_commit': lock['source']['commit'], 'config_revision': revision.hexdigest(),
                 'runtime_lock_sha256': sha256(Path('/opt/general/pi-runtime.lock.json').read_bytes()).hexdigest(),
                 'executor_revision': sha256(b''.join((Path(__file__).parent / name).read_bytes()
-                    for name in ('general_pi_server.py', 'general_pi_executor.py', 'general_pi_storage.py', 'general_pi_relay.py', 'native_network_policy.py', 'bounded_http_loop.py', 'pi_delegation.py', 'structural_context.py', 'business_context.py', 'request_intent.py', 'native_task_context.py', 'workbench_llm_profiles.py', 'native_failure_origin.py', 'runtime_cleanup.py', 'resource_permissions.py', 'managed_resources.py', 'managed_resource_manifest.py', 'managed_resource_installation.py', 'managed_resource_service.py', 'managed_resource_dispatch.py', 'managed_resource_runtime.py', 'managed_resource_mcp.py', 'managed_resource_task.py', 'managed_resource_probe.py', 'managed_resource_session.py', 'managed_resource_contract.py', 'managed_resource_dependencies.py', 'managed_resource_secrets.py', 'managed_resource_bundle.py', 'native_diagnosis.py', 'native_tool_composition.py', 'native_llm_pool.py', 'native_model_request_pool.py', 'incremental_artifacts.py',
+                    for name in ('general_pi_server.py', 'general_pi_executor.py', 'general_pi_storage.py', 'general_pi_relay.py', 'native_network_policy.py', 'bounded_http_loop.py', 'pi_delegation.py', 'structural_context.py', 'business_context.py', 'request_intent.py', 'native_task_context.py', 'workbench_llm_profiles.py', 'native_failure_origin.py', 'conversation_entry.py', 'runtime_cleanup.py', 'resource_permissions.py', 'managed_resources.py', 'managed_resource_manifest.py', 'managed_resource_installation.py', 'managed_resource_service.py', 'managed_resource_dispatch.py', 'managed_resource_runtime.py', 'managed_resource_mcp.py', 'managed_resource_task.py', 'managed_resource_probe.py', 'managed_resource_session.py', 'managed_resource_contract.py', 'managed_resource_dependencies.py', 'managed_resource_secrets.py', 'managed_resource_bundle.py', 'native_diagnosis.py', 'native_tool_composition.py', 'native_llm_pool.py', 'native_model_request_pool.py', 'incremental_artifacts.py',
                                  'native_mission.py', 'resources/mission-tools.mjs', 'presentation_template_contract.py', 'native_presentation_tasks.py', 'resources/presentation-templates.mjs',
                                  'native_resources.py', 'session_skill_preferences.py', 'tool_execution_receipt.py', 'runtime_resources.py', 'resource_installation.py', 'general_pi_resource_seed.py', 'bounded_mcp.py', 'native_environment.py', 'data_gateway_mcp.py', 'data_gateway_relay.py', 'data_gateway_views.py', 'gateway_connections.py', 'gateway_connections_runtime.py', 'gateway_diagnostics.py', 'grid_source_topology.py', 'grid_electrical_view.py', 'resources/gateway-electrical-view-v1.schema.json', 'resources/gateway-electrical-view-v2.schema.json', 'resources/general-data-gateway.mjs', 'resources/national-features-adapter.mjs', 'resources/national-features-policy-generated.mjs',
                                  'resources/investigation-skills.mjs', 'progress.py', 'answer_presentation.py', 'native_tool_diagnostics.py', 'native_timing.py', 'stream_progress.py', 'resource_manifest.py', 'native_resource_staging.py', 'native_resource_references.py', 'native_resource_ranges.py', 'resource_range_contract.py',
@@ -4867,7 +4943,7 @@ def main():
         command=('node', '/opt/pi/packages/coding-agent/dist/cli.js'), model=identity['model'],
         relay_origin=f'http://127.0.0.1:{port}', network_policy=network_policy, gateway=gateway, llm_profiles=llm_profiles,
         experimental_llm_pool=os.environ.get('CAPSTONE_EXPERIMENTAL_LLM_POOL', '0') == '1',
-        autonomous_work=os.environ.get('CAPSTONE_AUTONOMOUS_WORK', '0') == '1',
+        autonomous_work=autonomous_work,
         presentation_api_origin=os.environ.get('CAPSTONE_PRESENTATION_API_ORIGIN'))
     runner.gateway_publication = gateway_publication
     runner.gateway_registry = gateway_registry

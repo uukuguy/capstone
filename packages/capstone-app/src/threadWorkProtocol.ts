@@ -263,7 +263,7 @@ export function buildSendMessageCommand(threadId: string, runId: string, command
     if (submission.work_mode === 'answer_only' && (handoff || sourceAttemptId || input.kind !== 'text'
         || submission.resource_profile || submission.attachment_refs?.length || submission.context_product_refs?.length
         || submission.material_refs?.length || submission.excluded_session_skills?.length
-        || choice.include_refs.length || choice.exclude_refs.length)) throw new ThreadProtocolError('仅回答只支持文字对话')
+        || choice.include_refs.length || choice.exclude_refs.length)) throw new ThreadProtocolError('工具已禁用，此请求只支持文字对话')
     command.payload = {text, ...structuredClone(submission)}
   }
   if (sourceAttemptId !== undefined) command.payload = {...command.payload, text, source_attempt_id: id(sourceAttemptId)}

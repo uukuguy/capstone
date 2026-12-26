@@ -149,8 +149,11 @@ def summary_input(service, claim):
 
 
 def _title_allowed(claim, phase, snapshot=None):
-    # Background naming consumes a separate model request after completion.
-    return (phase == 'completed' and (claim.submission or {}).get('work_mode') != 'answer_only'
+    # A normal text turn already has a local title. Never add a second provider exchange.
+    from .native_task_context import automatic_conversation
+    submission = claim.submission or {}
+    return (phase == 'completed' and submission.get('work_mode') != 'answer_only'
+            and not automatic_conversation(submission, submission.get('_native_execution') or {})
             and not (snapshot is not None and snapshot.session_title and snapshot.session_title.source == 'user'))
 
 

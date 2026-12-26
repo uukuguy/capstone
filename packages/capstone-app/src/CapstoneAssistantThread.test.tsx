@@ -2754,13 +2754,26 @@ it('keeps private protocol data out of a failed attempt detail', () => {
   expect(JSON.stringify(failed[0].content)).toContain('执行失败')
 })
 
-it('keeps the answer-only restriction visible across sends and an unavailable alignment catalog',async()=>{
+it('sends ordinary text through automatic execution with no manual answer mode', async () => {
+  const onSend = vi.fn().mockResolvedValue(undefined)
+  render(<CapstoneAssistantThread events={[]} disabled={false} isRunning={false} activity={[]}
+    onSend={onSend} onCancel={async()=>{}} inputCatalog={alignmentCatalog}/>)
+  fireEvent.click(screen.getByRole('button', {name:'对话设置'}))
+  expect(screen.queryByRole('button', {name:'仅回答'})).toBeNull()
+  fireEvent.click(screen.getByRole('button', {name:'对话设置'}))
+  fireEvent.change(screen.getByLabelText('Thread 指令'), {target:{value:'帮我写首诗'}})
+  fireEvent.click(screen.getByRole('button', {name:'发送指令'}))
+  await waitFor(()=>expect(onSend).toHaveBeenCalledTimes(1))
+  expect(onSend.mock.calls[0][2]).toMatchObject({work_mode:'aligned', input:{kind:'text',text:'帮我写首诗'}})
+})
+
+it('preserves a restriction saved by an older client until the user clears it',async()=>{
+  sessionStorage.setItem('only-answer.input', JSON.stringify({mode:'capstone', work_mode:'answer_only',
+    context:{include_refs:[], exclude_refs:[]}}))
   const onSend=vi.fn().mockResolvedValue(undefined)
   const props={events:[],disabled:false,isRunning:false,activity:[],onSend,onCancel:async()=>{},storageKey:'only-answer'}
   const view=render(<CapstoneAssistantThread {...props} inputCatalog={alignmentCatalog}/>)
-  fireEvent.click(screen.getByRole('button',{name:'对话设置'}))
-  fireEvent.click(screen.getByRole('button',{name:'仅回答'}))
-  const exit=()=>screen.getByRole('button',{name:'退出仅回答，恢复默认执行'})
+  const exit=()=>screen.getByRole('button',{name:'解除旧草稿的工具限制'})
   expect(exit()).toBeTruthy()
   const send=async(text:string, count:number)=>{
     fireEvent.change(screen.getByLabelText('Thread 指令'),{target:{value:text}})
