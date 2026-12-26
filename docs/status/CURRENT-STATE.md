@@ -2,16 +2,13 @@
 
 ## Project Snapshot
 
-- 2026-12-25 · [P0-G 地理底图](../superpowers/specs/2026-12-25-grid-geography.md)完成离线构建与检查。全国两档各 154 个分块，首批八个省级入口。工具位于 `tools/grid_geography/`，数据在忽略目录 `data/grid-twin/geography/`。尚未加载全国业务网架或接入产品。
-
-- 2026-12-25 · [电网振荡传播推演](../superpowers/specs/2026-12-24-grid-oscillation-report.md)为电网算例扩展方向；P0 离线基准（Lean 4 / TLA+ 门禁、线性化摇摆求解、静态布局与零外联 HTML/UTF-8 ZIP 打包回读）位于 `tools/grid_oscillation/`，尚未接入产品入口或部署。
-
 - Project: Capstone Agent Framework
 - Current branch: `dev`
 - Theme-level focus: Continuous enterprise work across conversations, Goals and Missions, with on-demand Copilot support, governed data access and grid analysis.
 - Project route: managed
 - Canonical worklist: `docs/superpowers/plans/2026-10-16-enterprise-unified-execution.md`
-- Active work package: `shared-agent` — [autonomous reasoning and execution](../superpowers/specs/2026-12-18-autonomous-reasoning.md). The work journal owns explicit business judgments and read receipts. See the [canonical worklist](../superpowers/plans/2026-10-16-enterprise-unified-execution.md).
+- Active work package: `shared-agent`
+- [Autonomous reasoning and execution](../superpowers/specs/2026-12-18-autonomous-reasoning.md) records explicit business judgments and read receipts in the runtime work journal.
 - Release baseline: `v1.1.0` accepted on `main` and tagged; `dev` owns active development and project control; cloud and demo stages keep separate sources and data
 
 ## Current Architecture
@@ -58,6 +55,7 @@
 - External domain-neutral platform interfaces (`capstone-agent` + `packages/capstone-app/src/copilot/`) expose: model-free external Domain Pack wake/catalog grants (`requires_model=false`, `allowed_families`), zero-copy workspace domain-file/material channels, fail-closed `general-pi` readonly gateway control endpoints (`invoke-readonly` with `ReadonlyArtifactStore` spillover, `inspect-tools`, `run-retrieval-plan`, `profile-readonly`), host-verified `/gateway-calls` trace export, advisory `app_context` (`capstone-app-context/1`), canvas action proposals (`capstone-action-proposal/1`), external `/api/v1/gateway-knowledge/*` recall routes, and the embeddable React/TS Copilot SDK as an optional integration reference. The [application handoff](../handoffs/2026-12-12-capstone-supervision-contract-handoff.md) separates the provider contract from independent business interfaces, workflows and acceptance.
 - Tool composition supports independent requests and bounded dependent cursor chains (`tools.map`) with shared application leaf scheduling and separate process-local relay and source-adapter budgets. Published read-only calls may overlap; unknown or mutating calls run exclusively.
 - Grid source views retain raw equipment identity, source relationships, selection rules, snapshots, and gaps via worker indexing and WebGL; calculation views require exact registered model context and admitted layers.
+- [Offline geography](../superpowers/specs/2026-12-25-grid-geography.md) in `tools/grid_geography/` supplies map resources under ignored `data/grid-twin/geography/`. The [oscillation baseline](../superpowers/specs/2026-12-24-grid-oscillation-report.md) in `tools/grid_oscillation/` owns the simulation and report. A navigation map alone establishes neither electrical coverage nor a validated simulation.
 
 ### Development and Recovery
 - `dev` owns active worklists and project control; `main` holds release snapshots; `VERSION-CONTROL.md` owns branch and deployment identities.
@@ -76,7 +74,7 @@
 ## Key Files
 
 ### Governance and Architecture
-- [Repository contract](../../AGENTS.md), [framework architecture](../architecture/capstone-framework.md), [development lifecycle](../architecture/capstone-development-lifecycle.md)
+- [Repository guide](../../AGENTS.md), [framework architecture](../architecture/capstone-framework.md), [development lifecycle](../architecture/capstone-development-lifecycle.md)
 - [Enterprise design](../superpowers/specs/2026-10-15-enterprise-design-final.md), [UI contract](../superpowers/specs/2026-10-15-enterprise-task-ui-design.md), [continuous task context](../superpowers/specs/2026-11-21-continuous-task-context-design.md), [grid view contract](../superpowers/specs/2026-10-25-grid-topology-view-requirements.md)
 - [Canonical worklist](../superpowers/plans/2026-10-16-enterprise-unified-execution.md), [evolution notebook](../superpowers/specs/2026-10-07-capstone-core-evolution-discussion.md)
 
@@ -96,7 +94,4 @@
 
 ## Resume Instructions
 
-1. Read `docs/status/CURRENT-STATE.md` for architecture, theme focus, and open problems.
-2. Read `docs/status/RESUME-NEXT-SESSION.md` for active-session intent and immediate next action.
-3. Run `git status --short` and `git log --oneline -5`.
-4. Read `AGENTS.md` (and `CLAUDE.md` symlink) and `docs/status/INDEX.md` as needed.
+Start with the [handoff](RESUME-NEXT-SESSION.md) and check the actual branch, changes and relevant receipts as described in the [index](INDEX.md). The branch above identifies the integration line. A local checkout can be on another branch.

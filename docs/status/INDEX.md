@@ -1,13 +1,22 @@
 # docs/status INDEX
 
-Catalog of every file in `docs/status/`. Categorized so agents know which to read on resume, which remain current working theory or active references, and which are archived.
+## 如何接手
+
+1. 先读[下一次交接](RESUME-NEXT-SESSION.md)的 TL;DR。在仓库根目录用 `git status -sb`、`git log -5 --oneline` 核对分支和本地改动。根据本次请求选择要继续的任务。
+2. 怀疑交接滞后时，查看 `git log -1 -- docs/status/RESUME-NEXT-SESSION.md` 之后的提交、未提交差异和[日志](JOURNAL.md)末尾。重检目标实例后再引用运行状态。文件修改时间会随检出变化。
+3. 有新证据或排除的路径，在日志末尾按日期追加短条目，纠错也另记。交接时更新同一份 RESUME，写清目标、已验证的版本与范围、阻塞项、下一步和复验入口。长任务中断前标记为检查点。并行工作按主题合并，保留其他人未完的事项。
+4. 结构或工作包变化时更新[结构快照](CURRENT-STATE.md)，长期取舍写入[决策](DECISIONS.md)，增删专题时维护本索引。按需查阅下方资料，无需在每次会话加载全部历史。
+
+直接读写 Markdown 即可交接。原有 `project-state` 和可选的 `project-handoff` 沿用相同文件，一次会话只需一种方式。跨仓只同步契约、版本和待对方验证的事项，各仓独立记录结果。
+
+工作包归[统一执行计划](../superpowers/plans/2026-10-16-enterprise-unified-execution.md)。分支、交付或部署事实变更时维护[版本台账](VERSION-CONTROL.md)及生成的总览。普通会话交接不需要重绘总览。
 
 **Status legend**:
-- 🟢 **active** — read on resume or maintained as live control/reference state
+- 🟢 **active** — current reference, consult by topic
 - 🟡 **current working theory / active reference** — retained in `docs/status/` as open backlog or active cross-referenced record
 - 🔴 **superseded / archived** — moved to `_archive/<label>/`
 
-## Active (read on resume & live project control)
+## Active references
 
 - [推理执行链重设计](../superpowers/specs/2026-12-21-reasoning-execution.md)记录职责、迁移顺序和验证边界。
 - [交付原则的 TLA+ 和 Lean 实例](../../tools/harness_verification/HANDOFF.md)说明如何核对本轮成果、来源和下一步。设计决策见 [DECISIONS.md](DECISIONS.md)。

@@ -516,6 +516,18 @@ def test_documentation_and_overview_changes():
     assert classify(["tools/project_overview/template.html", "tools/render_project_overview.py"]) == "docs"
 
 
+def test_agent_guides_share_one_source_and_only_root_guides_count_as_docs():
+    from tools.ci_scope import classify as gate
+
+    for name in ("CLAUDE.md", "GEMINI.md"):
+        assert os.readlink(ROOT / name) == "AGENTS.md"
+        assert (ROOT / name).is_file()
+        assert gate([name, "AGENTS.md", "docs/status/RESUME-NEXT-SESSION.md"]) == "docs"
+        assert gate([name, "Makefile"]) == "product"
+        assert gate([name], target="main") == "release"
+    assert gate(["packages/GEMINI.md"]) == "product"
+
+
 def test_intranet_readme_is_documentation_without_admitting_runtime_files():
     assert classify(["deploy/intranet/README.md"]) == "docs"
     assert classify(["deploy/intranet/README.md", "tools/ci_scope.py"]) == "governance"
