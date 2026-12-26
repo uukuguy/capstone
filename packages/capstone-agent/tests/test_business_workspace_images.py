@@ -308,7 +308,7 @@ raise SystemExit(subprocess.call(['/app/deploy/entrypoint.sh','worker']))
             path = "/api/v1/threads/" + snapshot["thread_id"]
             message = {"schema": "capstone-command/2", "command_id": "cmd_" + uuid4().hex,
                 "idempotency_key": "idem_" + uuid4().hex, "thread_id": snapshot["thread_id"],
-                "run_id": snapshot["run_id"], "kind": "send_message",
+                "run_id": snapshot["run"]["run_id"], "kind": "send_message",
                 "target": {"kind": "work", "id": "new", "expected_revision": 0},
                 "payload": {"text": plain_request, "work_mode": "answer_only"}}
             for _ in range(2):
