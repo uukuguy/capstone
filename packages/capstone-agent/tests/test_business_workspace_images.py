@@ -348,9 +348,17 @@ raise SystemExit(subprocess.call(['/app/deploy/entrypoint.sh','worker']))
                 print("Checking role:", role, flush=True)
                 if client.get(path).json()["runtime_mode"] != mode:
                     submit("switch_runtime", {"runtime_mode": mode})
-                catalog_response = client.get(path + "/input-catalog")
-                assert catalog_response.status_code == 200, catalog_response.text
-                catalog = catalog_response.json()
+                # Professional preparation can outlive a bounded catalog read on
+                # a cold worker. Poll only an empty directory, never a command.
+                deadline = time.monotonic() + 180
+                while True:
+                    catalog_response = client.get(path + "/input-catalog")
+                    assert catalog_response.status_code == 200, catalog_response.text
+                    catalog = catalog_response.json()
+                    if catalog["resource_profiles"]:
+                        break
+                    assert time.monotonic() < deadline, f"Empty resource catalog for {role}"
+                    time.sleep(1)
                 profile = catalog["resource_profiles"][role]
                 published = [item for item in profile["resources"] if item["id"] == "powerskills-pandapower"]
                 if role != "harness_engine":
