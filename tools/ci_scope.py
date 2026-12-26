@@ -16,7 +16,7 @@ if __name__ == '__main__':
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 
-DOC_FILES = {"README.md", "README.zh-CN.md", "AGENTS.md", "CLAUDE.md",
+DOC_FILES = {"README.md", "README.zh-CN.md", "AGENTS.md", "CLAUDE.md", "GEMINI.md",
              "deploy/intranet/README.md",
              "tools/render_project_overview.py"}
 GOVERNANCE_FILES = {"tools/tests/test_ci_presentation_library.py",".github/workflows/verify.yml", "tools/ci_scope.py",

@@ -463,8 +463,8 @@ acceptance remain separate requirements.
 
 ## Operating references
 
-- [Repository agent contract](../../AGENTS.md) — mandatory constraints for
-  agents and future changes.
+- [Repository guide](../../AGENTS.md) — engineering boundaries, verification
+  and session handoff for coding assistants.
 - [Railway deployment runbook](../../deploy/railway/README.md) — service
   topology, variable checklist, health checks, and promotion operations.
 - [Runbook](../RUNBOOK.md) — local rebuild, hosted App, and deployment entry
