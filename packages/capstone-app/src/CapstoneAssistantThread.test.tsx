@@ -1526,16 +1526,23 @@ describe('CapstoneAssistantThread', () => {
   it('keeps loaded history continuous while folding answers and retaining individual overrides', () => {
     const events = Array.from({ length: 60 }, (_, index) => event('attempt_completed', index + 1, { answer: `历史 ${index}。` + '完整条件。'.repeat(100) }, `history_${index}`))
     render(<CapstoneAssistantThread events={events} disabled={false} isRunning={false} activity={[]} onSend={async () => {}} onCancel={async () => {}} />)
-    // By default, all completed answers (0..59) start folded.
+    // Verify accessibility on both end states. During the intermediate
+    // transitions check the actual button labels without recomputing the
+    // accessibility tree of sixty answers for every interaction.
+    const toggles = (name: string) => screen.getAllByLabelText(name, { selector: 'button' })
+    const changeAll = (name: string) => {
+      fireEvent.click(screen.getByLabelText('对话设置', { selector: 'button' }))
+      const menu = screen.getByRole('group', { name: '对话设置' })
+      fireEvent.click(within(menu).getByRole('button', { name }))
+    }
     expect(screen.getAllByRole('button', { name: '展开完整回答' })).toHaveLength(60)
-    fireEvent.click(screen.getByRole('button', { name: '对话设置' }))
-    fireEvent.click(screen.getByRole('button', { name: '折叠历史回答' }))
-    expect(screen.getAllByRole('button', { name: '展开完整回答' })).toHaveLength(60)
-    fireEvent.click(screen.getAllByRole('button', { name: '展开完整回答' }).at(-1)!)
-    expect(screen.getAllByRole('button', { name: '折叠回答' })).toHaveLength(1)
-    expect(screen.getAllByRole('button', { name: '展开完整回答' })).toHaveLength(59)
-    fireEvent.click(screen.getByRole('button', { name: '对话设置' }))
-    fireEvent.click(screen.getByRole('button', { name: '展开历史回答' }))
+    changeAll('折叠历史回答')
+    const collapsed = toggles('展开完整回答')
+    expect(collapsed).toHaveLength(60)
+    fireEvent.click(collapsed.at(-1)!)
+    expect(toggles('折叠回答')).toHaveLength(1)
+    expect(toggles('展开完整回答')).toHaveLength(59)
+    changeAll('展开历史回答')
     expect(screen.getAllByRole('button', { name: '折叠回答' })).toHaveLength(60)
     expect(screen.getByText(/历史 0。/)).toBeTruthy()
     // This state regression renders sixty long answers and performs repeated
@@ -2646,7 +2653,7 @@ it('defaults to aligned execution without a composer toggle and retains an expli
   fireEvent.change(text(),{target:{value:'first'}})
   fireEvent.click(screen.getByRole('button',{name:'发送指令'}))
   await waitFor(()=>expect(onSend).toHaveBeenCalledTimes(2))
-  expect(onSend.mock.calls[1][2]).not.toHaveProperty('work_mode')
+  expect(onSend.mock.calls[1][2].work_mode).toBe('standard')
   await waitFor(()=>expect(text().value).toBe(''))
   expect(saved().work_mode).toBe('standard')
   fireEvent.change(text(),{target:{value:'recovered'}})
@@ -2683,7 +2690,7 @@ it('does not activate an old aligned draft while its capability is unavailable',
   expect(screen.getByText(/协作对齐暂不可用/)).toBeTruthy()
   fireEvent.click(screen.getByRole('button',{name:'发送指令'}))
   await waitFor(()=>expect(onSend).toHaveBeenCalledTimes(1))
-  expect(onSend.mock.calls[0][2]).not.toHaveProperty('work_mode')
+  expect(onSend.mock.calls[0][2].work_mode).toBe('standard')
   view.rerender(<CapstoneAssistantThread {...props} inputCatalog={alignmentCatalog}/>)
   fireEvent.change(screen.getByLabelText('Thread 指令'),{target:{value:'with'}})
   fireEvent.click(screen.getByRole('button',{name:'发送指令'}))
@@ -2745,4 +2752,27 @@ it('keeps private protocol data out of a failed attempt detail', () => {
   }, 'detail')])
   expect(JSON.stringify(failed[0].content)).not.toContain('PRIVATE_VIEW')
   expect(JSON.stringify(failed[0].content)).toContain('执行失败')
+})
+
+it('keeps the answer-only restriction visible across sends and an unavailable alignment catalog',async()=>{
+  const onSend=vi.fn().mockResolvedValue(undefined)
+  const props={events:[],disabled:false,isRunning:false,activity:[],onSend,onCancel:async()=>{},storageKey:'only-answer'}
+  const view=render(<CapstoneAssistantThread {...props} inputCatalog={alignmentCatalog}/>)
+  fireEvent.click(screen.getByRole('button',{name:'对话设置'}))
+  fireEvent.click(screen.getByRole('button',{name:'仅回答'}))
+  const exit=()=>screen.getByRole('button',{name:'退出仅回答，恢复默认执行'})
+  expect(exit()).toBeTruthy()
+  const send=async(text:string, count:number)=>{
+    fireEvent.change(screen.getByLabelText('Thread 指令'),{target:{value:text}})
+    fireEvent.click(screen.getByRole('button',{name:'发送指令'}))
+    await waitFor(()=>expect(onSend).toHaveBeenCalledTimes(count))
+    expect(onSend.mock.calls[count-1][2].work_mode).toBe('answer_only')
+    await waitFor(()=>expect((screen.getByLabelText('Thread 指令') as HTMLTextAreaElement).value).toBe(''))
+  }
+  await send('请解释功率因数',1)
+  expect(JSON.parse(sessionStorage.getItem('only-answer.input')!).work_mode).toBe('answer_only')
+  view.rerender(<CapstoneAssistantThread {...props}/>)
+  await send('接着解释',2)
+  fireEvent.click(exit())
+  expect(JSON.parse(sessionStorage.getItem('only-answer.input')!).work_mode).toBeUndefined()
 })

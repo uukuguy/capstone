@@ -19,6 +19,10 @@ from datetime import datetime, timezone
 from .application_capacity import limits, require_capacity, CapacityExceeded
 from .data_gateway_mcp import GatewayError, TASK_STOP_ERRORS, encode, fingerprint
 from .data_gateway_mcp import declared_object_ids, declared_object_tables, measurement_source_error
+from .turn_policy import (
+    can_repeat, discovery_identity, follow_permitted, navigation_incomplete, navigation_state,
+    requires_review, retry_prohibited,
+)
 from capability_agent.runtime.execution_queue import ExecutionQueue
 
 
@@ -26,6 +30,35 @@ from capability_agent.runtime.execution_queue import ExecutionQueue
 # It bounds host transport only. Remote execution after cancellation is unknown.
 _DISPATCH_QUEUE = ExecutionQueue(capacity=int(os.environ.get('CAPSTONE_GATEWAY_DISPATCH_CAPACITY', '8')),
     provenance='host_transport')
+
+
+def _repeatable_choice(source, data, action, resolve):
+    """Recheck every receipt, including pages reached without a new model turn."""
+    if not follow_permitted(source, action, automatic=True):
+        return False
+    if data.get('state') not in (None, 'running', 'queued'):
+        return False
+    provenance = source.get('provenance', {})
+    guidance = provenance.get('agent_guidance', {})
+    # An explicit one-step selection can name one alternative. Automatic
+    # continuation also needs all other structured offers to agree.
+    offers = [data[k] for k in ('next', 'next_action') if isinstance(data.get(k), dict)]
+    for group in (provenance, guidance):
+        actions = group.get('next_actions', [])
+        if not isinstance(actions, list) or len(actions) > 1:
+            return False
+        offers.extend(actions)
+    expected = resolve(action['tool'])
+    for other in offers:
+        if other is action:
+            continue
+        if (not isinstance(other, dict) or not isinstance(other.get('tool'), str)
+                or resolve(other['tool']) != expected or requires_review(other) or other.get('choice_points')
+                or encode(other.get('arguments')) != encode(action['arguments'])
+                or encode(other.get('wait_ms', 0)) != encode(action.get('wait_ms', 0))
+                or encode(other.get('not_before_seconds', 0)) != encode(action.get('not_before_seconds', 0))):
+            return False
+    return True
 
 
 def work_capability_options(catalog, allowed):
@@ -377,7 +410,12 @@ class DataGatewayAccess:
                 raise GatewayError('gateway_tool_not_admitted')
             if task_id in self._tasks:
                 raise GatewayError('gateway_task_already_bound')
+            protection = getattr(self.client, 'protected_tools', None)
+            protected = protection(catalog) if callable(protection) else frozenset()
+            if not isinstance(protected, (frozenset, set)):
+                raise GatewayError('gateway_tool_not_admitted')
             self._tasks[task_id] = {'attempt_id': attempt_id, 'catalog': deepcopy(catalog), 'allowed_tools': frozenset(allowed_tools),
+                                    'protected': protected.intersection(allowed_tools),
                                     'started': set(), 'issued': {}, 'diagnostics': context, 'diagnostic_calls': [],
                                     'registered_dispatch': registered_dispatch, 'map_observer': map_observer,
                                     'dossier_observer': dossier_observer}
@@ -588,34 +626,35 @@ class DataGatewayAccess:
             if not re.fullmatch(r'/(?:data/(?:next|next_action)|provenance/(?:agent_guidance/)?next_actions/(?:0|[1-9][0-9]{0,4}))', pointer):
                 return None
             action = source
-            unique = True
             for key in pointer[1:].split('/'):
                 if isinstance(action, list) and key.isdigit() and int(key) < len(action):
-                    unique = len(action) == 1
                     action = action[int(key)]
                 elif isinstance(action, dict) and key in action:
                     action = action[key]
                 else:
                     return None
-            if not isinstance(action, dict) or not isinstance(action.get('tool'), str):
+            if (not isinstance(action, dict) or not isinstance(action.get('tool'), str)
+                    or not follow_permitted(source, action, automatic=offer)):
                 return None
-            matches = {registered for registered in record['allowed_tools']
-                       if action['tool'] in (registered, catalog['tools'][registered].get('name'))}
+            def resolve(tool):
+                return {registered for registered in record['allowed_tools']
+                        if tool in (registered, catalog['tools'][registered].get('name'))}
+
+            matches = resolve(action['tool'])
             args = action.get('arguments')
             if len(matches) != 1 or not isinstance(args, dict):
                 return None
             name, = matches
-            for declaration in (source, data, action):
-                if (any(declaration.get(k) for k in ('approval_required', 'requires_confirmation',
-                        'requires_approval', 'cost_exceeded', 'replan_required'))
-                        or declaration.get('execution_allowed') is False
-                        or declaration.get('retry_same_request') is False):
-                    return None
             # A prepared operation can entail an approval, cost or query
             # comparison. It remains with the application protocol until that
             # protocol can attest equivalence for a declarative plan.
             if 'preparation_ref' in args:
                 return None
+            if 'job_id' in args:
+                issued_job = issued['arguments'].get('job_id', data.get('job_id'))
+                if (not isinstance(issued_job, str) or not issued_job or args['job_id'] != issued_job
+                        or data.get('job_id', issued_job) != issued_job):
+                    return None
             if 'job_ref' in args:
                 job = args['job_ref']
                 if (not isinstance(job, str) or data.get('job_ref') != job
@@ -635,13 +674,18 @@ class DataGatewayAccess:
                             or (offer and not any(target_owner))):
                         return None
             waits = [action.get('not_before_seconds', 0), data.get('poll_after_seconds', 0)]
+            if 'wait_ms' in action:
+                delay = action['wait_ms']
+                if type(delay) not in (float, int) or not 0 <= delay <= 120000:
+                    return None
+                waits.append(delay / 1000)
             if not all(type(v) in (float, int) and 0 <= v <= 120 and math.isfinite(v) for v in waits):
                 return None
             since = datetime.fromisoformat(receipt['observed_at']).timestamp()
-            minimum = 1.5 if 'job_ref' in args and data.get('state') in ('running', 'queued') else 0
+            live = 'job_ref' in args or 'job_id' in args
+            minimum = 1.5 if live and data.get('state') in ('running', 'queued') else 0
             wait_ms = max(0, math.ceil((since + max(minimum, *waits) - time.time()) * 1000))
-            live = 'job_ref' in args
-            repeatable = unique and (not live or bool(minimum))
+            repeatable = (not live or bool(minimum)) and _repeatable_choice(source, data, action, resolve)
             return name, BoundAction(deepcopy(args), wait_ms, fresh=live, repeatable=repeatable)
 
     def work_continuation(self, task_id, name, ref, source, grants):
@@ -692,7 +736,11 @@ class DataGatewayAccess:
             outcome = 'conflict'
         elif status == 'partial':
             outcome = 'partial'
-        elif (source.get('gaps') or status == 'unavailable'
+        elif status == 'ok' and navigation_incomplete(source):
+            # Keep the receipt and its usable items, but never infer end of
+            # pagination from a refused continuation or a protected window.
+            outcome = 'partial'
+        elif (source.get('gaps') or status == 'unavailable' or navigation_state(source) in ('stop', 'clarify', 'invalid')
               or isinstance(data, dict) and data.get('query_executed') is False
               and data.get('execution_allowed') is False):
             outcome = 'gap'
@@ -866,17 +914,20 @@ class DataGatewayAccess:
         base = {k: v for k, v in document.items() if k != 'observation_policy'}
         with self._lock:
             record = self._tasks.get(task_id)
-            tool = record['catalog']['tools'].get(base.get('name'), {}) if record and isinstance(base.get('name'), str) else {}
+            tool = {}
+            if record and isinstance(base.get('name'), str):
+                tool = record.get('exact_tools', {}).get(base['name'], record['catalog']['tools'].get(base['name'], {}))
             hints = tool.get('annotations') or {}
             reusable = (hints.get('readOnlyHint') is True and hints.get('idempotentHint') is True
                         and hints.get('destructiveHint') is not True)
             # Operation polling is live even when directly invoked. These are
             # adapter-owned protocol references, not business tool names.
-            if isinstance(base.get('arguments'), dict) and any(k in base['arguments'] for k in ('job_ref', 'preparation_ref')):
+            if isinstance(base.get('arguments'), dict) and any(k in base['arguments'] for k in ('job_ref', 'job_id', 'preparation_ref')):
                 reusable = False
         if not reusable:
             return await self._call(task_id, base, diagnostics=diagnostics, retry_of=retry_of)
         key = fingerprint({'name': base.get('name'), 'arguments': base.get('arguments')})
+        pending_key = fingerprint({'name': base.get('name'), 'arguments': discovery_identity(tool, base.get('arguments'))})
         if record is None:
             raise GatewayError('gateway_task_not_admitted')
         while True:
@@ -884,9 +935,9 @@ class DataGatewayAccess:
                 if self._tasks.get(task_id) is not record:
                     raise GatewayError('gateway_task_not_admitted')
                 pending = record.setdefault('read_pending', {})
-                previous = pending.get(key)
+                previous = pending.get(pending_key)
                 if previous is None:
-                    pending[key] = owned = Future()
+                    pending[pending_key] = owned = Future()
                     break
             await asyncio.shield(asyncio.wrap_future(previous))
         try:
@@ -906,7 +957,7 @@ class DataGatewayAccess:
             return response
         finally:
             with self._lock:
-                pending.pop(key, None)
+                pending.pop(pending_key, None)
                 owned.set_result(None)
 
     async def _call(self, task_id, document, *, diagnostics=None, retry_of=None, reused=None, refresh_reason=None):
@@ -948,9 +999,13 @@ class DataGatewayAccess:
             )
             if problem:
                 raise GatewayError('gateway_arguments_invalid', validation_errors=[problem])
-            operation_key = fingerprint({'name': name, 'arguments': document['arguments']})
-            if operation_key in record.get('blocked_requests', {}):
-                raise GatewayError('gateway_operation_retry_blocked', record['blocked_requests'][operation_key])
+            operation_key = fingerprint({'name': name, 'arguments': discovery_identity(exact, document['arguments'])})
+            stopped = record.get('blocked_requests', {})
+            restricted = name in record['protected'] and record.get('source_stopped', False) and reused is None
+            if not can_repeat(operation_key in stopped, restricted, operation_key in record.get('navigation_seen', ()),
+                              any(k in document['arguments'] for k in ('job_ref', 'job_id', 'preparation_ref')),
+                              reused is not None):
+                raise GatewayError('gateway_operation_retry_blocked', stopped.get(operation_key))
             if consumes_job:
                 job_ref = document['arguments'].get('job_ref')
                 if ('job_ref' not in properties or not isinstance(job_ref, str)
@@ -997,15 +1052,18 @@ class DataGatewayAccess:
                 async with _DISPATCH_QUEUE.acquire_async(dispatch_receipt, resource='gateway-transport', read_only=read_only):
                     _DISPATCH_QUEUE.record(dispatch_receipt, 'dispatch_started')
                     try:
-                        register = record.get('registered_dispatch')
-                        result = None
-                        if (register is not None and read_only and hints.get('destructiveHint') is False
-                                and hints.get('openWorldHint') is False and exact.get('progressive', {}).get('provider_id')):
-                            result = await register(self.client, catalog, name, deepcopy(arguments), context,
-                                                    operation=f'{task_id}:{call_id}')
-                        if result is None:
-                            result = await self.client.call(name, deepcopy(arguments), catalog,
-                                **({'diagnostics': context} if context is not None else {}))
+                        from contextlib import nullcontext
+                        from .instance_access import frozen_guard
+                        with frozen_guard(catalog, name) if name in record['protected'] else nullcontext():
+                            register = record.get('registered_dispatch')
+                            result = None
+                            if (register is not None and read_only and hints.get('destructiveHint') is False
+                                    and hints.get('openWorldHint') is False and exact.get('progressive', {}).get('provider_id')):
+                                result = await register(self.client, catalog, name, deepcopy(arguments), context,
+                                                        operation=f'{task_id}:{call_id}')
+                            if result is None:
+                                result = await self.client.call(name, deepcopy(arguments), catalog,
+                                    **({'diagnostics': context} if context is not None else {}))
                     finally:
                         _DISPATCH_QUEUE.record(dispatch_receipt, 'dispatch_ended')
             with self._lock:
@@ -1018,6 +1076,8 @@ class DataGatewayAccess:
         except asyncio.CancelledError:
             with self._lock:
                 span['status'] = 'cancelled'
+                if name in record['protected']:
+                    record['source_stopped'] = True
             raise
         except GatewayError as error:
             with self._lock:
@@ -1035,7 +1095,16 @@ class DataGatewayAccess:
                 and hints.get('idempotentHint') is True
                 and hints.get('destructiveHint') is not True
             )
-            if transient_pre_call:
+            if error.result_unknown and name in record['protected'] and not error.source_limit:
+                error.source_limit = {'reason': 'result_unknown', 'retry_after_seconds': 30}
+                error.retryable = False
+            if error.source_limit and name in record['protected']:
+                # A source-specific pause must leave materialized job results,
+                # cancellation and unprotected local status operations available.
+                with self._lock:
+                    record['source_stopped'] = True
+                    span['source_limit'] = dict(error.source_limit)
+            elif transient_pre_call:
                 error.retryable = True
             elif str(error) in TASK_STOP_ERRORS:
                 with self._lock:
@@ -1142,6 +1211,16 @@ class DataGatewayAccess:
             # Keep only IDs here. The verified trace already lives in issued.
             record.setdefault('pending_trace_ids', {})[call_id] = None
             self._remember_contract_context(contract_entry)
+            if isinstance(content, dict):
+                if navigation_state(content) is not None:
+                    record.setdefault('navigation_seen', set()).add(operation_key)
+                if retry_prohibited(content):
+                    from .instance_access import cooldown_seconds
+                    if name in record['protected'] and cooldown_seconds(result):
+                        record['source_stopped'] = True
+                    provenance = content.get('provenance')
+                    record.setdefault('blocked_requests', {})[operation_key] = (
+                        provenance.get('request_id') if isinstance(provenance, dict) else None)
             # A partial answer can contain an uncertain failed operation.
             # Replay policy is declared execution state, independent of the
             # aggregate success flag. Inspect declared gaps, never business rows.

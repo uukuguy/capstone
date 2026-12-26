@@ -2,7 +2,7 @@ import {createHash,createHmac} from 'node:crypto';
 import {mkdir,lstat,open,readFile,realpath,writeFile} from 'node:fs/promises';
 import {constants} from 'node:fs';
 import {join,dirname} from 'node:path';
-import {readObservation,observationPointer,ObservationPointerError} from './observed-action.mjs';
+import {navigationState,readObservation,observationPointer,ObservationPointerError} from './observed-action.mjs';
 
 // Symbols survive native result wrappers, but never enter JSON, model messages
 // or public metadata. Only the host event projection reads this original.
@@ -57,8 +57,8 @@ export async function resolveTaskObservation(records,ref,{cwd,useLedger}){
     value:await readSavedObservation(saved.reference,saved.base_pointer??'',{cwd})};
 }
 const PREVIEW_PRIORITY_KEYS=new Set([
-  'status','state','error','error_code','gaps','binding_status','table_object_conflict',
-  'next_action','next_actions','agent_guidance','aggregates','hourly_summary','same_table_alternatives',
+  'status','state','error','error_code','gaps','binding_status','table_object_conflict','source_access_policy',
+  'navigation','next_action','next_actions','agent_guidance','aggregates','hourly_summary','same_table_alternatives',
   'batch_summary','by_data_source','provenance','data','partition_summary','business_resolution_summary',
   'query_options','metric_ref','mapping_id','measurement_id','measurement_object_type','object_ref',
   'source_instance','source_revision','revision','missing_tables','missing_years','reason','scope',
@@ -150,10 +150,17 @@ function resolutionPreview(source,callId){
   const pointer='/data/'+key;
   const summary=rows.slice(0,16).map((row,index)=>{
     const item={business_goal:row.business_goal,state:row.state,missing_inputs:row.missing_inputs};
+    for(const key of ['requested_scope','selected_scope','metric_read_from','metric_defaults_version','evidence_stage']){
+      if(typeof row[key]==='string'&&row[key].length<=128)item[key]=row[key];
+    }
+    if(typeof row.data_coverage_verified==='boolean')item.data_coverage_verified=row.data_coverage_verified;
     const metric=row.metric;
-    if(metric?.MEAS_ID!=null&&typeof metric.NAME_CHN==='string')
+    if(metric?.MEAS_ID!=null&&typeof metric.NAME_CHN==='string'){
       item.metric={MEAS_ID:metric.MEAS_ID,NAME_CHN:metric.NAME_CHN};
-    else{
+      for(const key of ['unit','unit_basis']){
+        if(typeof metric[key]==='string'&&metric[key].length<=128)item.metric[key]=metric[key];
+      }
+    }else{
       const field=['atlas_metric_candidates','metric_candidates'].find(k=>Array.isArray(row[k])&&row[k].length);
       const linked=row.atlas_metric_candidates_ref;
       if(!field&&typeof linked==='string'&&/^\/data\/choice_points\/\d+\/candidates$/.test(linked)){
@@ -228,7 +235,24 @@ export async function boundToolResult(result,{cwd=process.cwd(),toolName,callId,
       ?'Call '+reader+' with reference equal to full_result and a JSON pointer from this observation. Page arrays or text with offset and limit. Original output may be incomplete if the shell capture was truncated.'
       :'Use tools.inspect(full_result) and tools.read(full_result,pointer): structured data is at root. Legacy structure.base_pointer paths still work. Arrays accept {offset,limit}. Original file bytes keep the transport envelope; prefer these helpers over shell paths. Reuse this observation; not Authority evidence.'};
   const resolution=resolutionPreview(source,callId);
+  const decision=navigationState(source);
+  if(decision)envelope.navigation={decision,repeat_same_input:false,
+    ...(decision==='invalid'?{}:{requires_choice:source.provenance.navigation.requires_choice,
+      action_count:source.provenance.navigation.action_count})};
+  let previewSource=source;
   if(resolution){
+    // The provider repeats its static directory on individual resolutions.
+    // Keep it for discovery and saved reads. Preserve the current choices,
+    // limitations and actions in the result preview.
+    const data=source.data;
+    if(data.provider_id==='epri-national-dispatch-bus'&&
+        data.business_map?.version==='national-business-map/1'&&
+        data.agent_guidance?.version==='provider-description/1'){
+      previewSource={...source,data:{...data,
+        business_map:{read_pointer:'/data/business_map'},
+        agent_guidance:{read_pointer:'/data/agent_guidance'},
+      }};
+    }
     // Reserve the declaration and its read path before spending space on samples.
     const structure={type:envelope.structure.type,base_pointer:basePointer,partial:true};
     for(const declarations of [resolution.detail,resolution.ref]){
@@ -248,7 +272,7 @@ export async function boundToolResult(result,{cwd=process.cwd(),toolName,callId,
     return source.slice(0,head)+sep+source.slice(-tail);
   };
   for(const [depth,items,chars,compactHeavy] of [[7,12,400,false],[7,12,400,true],[7,6,180,true],[6,6,180,true],[5,6,160,true],[4,4,120,true],[2,2,80,true],[0,8,80,true]]){
-    const sample=stringHeadTail(chars)??preview(source,depth,items,chars,compactHeavy);
+    const sample=stringHeadTail(chars)??preview(previewSource,depth,items,chars,compactHeavy);
     content=[{type:'text',text:JSON.stringify({...envelope,preview:sample})}];
     if(size(content)<=maxChars)break;
   }

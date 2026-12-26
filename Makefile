@@ -254,9 +254,15 @@ check-types-validation:
 
 check-fast: check-package-boundaries check-types test
 
-.PHONY: check-harness check-harness-lean check-harness-handoff
+.PHONY: check-gateway-handoff
+check-gateway-handoff:
+	@test -n "$(DATA_GATEWAY_ROOT)" || (echo "Set DATA_GATEWAY_ROOT to a trusted, prepared checkout"; exit 2)
+	uv run --project packages/capstone-agent python -I tools/harness_verification/gateway_replay.py "$(DATA_GATEWAY_ROOT)"
+
+.PHONY: check-harness check-harness-lean check-harness-handoff check-harness-formal
 TLA2TOOLS_JAR ?= runs/verification/tla2tools.jar
 check-harness-lean:
+	uv run --project packages/capstone-agent python tools/harness_verification/turn_check.py
 	uv run --project packages/capstone-agent python tools/harness_verification/lean_check.py
 	uv run --project packages/capstone-agent python tools/harness_verification/version_check.py
 	uv run --project packages/capstone-agent python tools/harness_verification/reader_check.py
@@ -273,13 +279,27 @@ check-harness-handoff:
 	uv run --project packages/capstone-agent python -m pytest -q packages/capstone-agent/tests/test_reader_handoff.py
 	uv run --project packages/capstone-agent python tools/harness_verification/trace_replay.py --handoff "$(TLA2TOOLS_JAR)"
 
-check-harness: check-harness-lean
+check-harness-formal: check-harness-lean
 	uv run --project packages/capstone-agent python tools/harness_verification/check.py "$(TLA2TOOLS_JAR)"
+
+check-harness: check-harness-formal
 	OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 uv run --project packages/pandapower-application python -m pytest -q tools/tests/test_native_series.py
 	uv run --project packages/capstone-agent python -m pytest -q \
 		tools/tests/test_image_layer_order.py::test_native_image_includes_executor_fingerprint_sources \
 		packages/capstone-agent/tests/test_general_pi_server.py::test_executor_revision_changes_when_the_published_v2_schema_changes \
 		packages/capability-agent-kernel/tests/runtime/test_work_*.py \
+		packages/capstone-agent/tests/test_stream_progress.py \
+		packages/capstone-agent/tests/test_model_capability_context.py \
+		packages/capstone-agent/tests/test_memory_pressure.py \
+		packages/capstone-agent/tests/test_native_network_policy.py \
+		packages/capstone-agent/tests/test_session_title_summary.py \
+		packages/capstone-agent/tests/test_worker_wake.py \
+		packages/capstone-agent/tests/test_registered_diagram_cache.py \
+		packages/capstone-agent/tests/test_general_pi_server.py::test_event_acknowledgement_and_cancel_release_a_blocked_writer \
+		packages/capstone-agent/tests/test_gateway_instance_dossier.py \
+		packages/capstone-agent/tests/test_gateway_readonly_invoke.py::test_bad_profile_cannot_fall_back_to_legacy_memory_through_http \
+		packages/capstone-agent/tests/test_instance_access.py \
+		packages/capstone-agent/tests/test_gateway_connections.py \
 		packages/capstone-agent/tests/test_native_work.py \
 		packages/capstone-agent/tests/test_work_selection.py \
 		packages/capstone-agent/tests/test_work_progress.py \
@@ -337,7 +357,7 @@ test-native-report:
 test-native-presentation: test-native-report
 	uv run --project packages/pandapower-application --with pillow==12.3.0 --with python-pptx==1.0.2 python -m pytest tools/tests/test_presentation_library_render.py tools/tests/test_native_presentation.py -q
 
-check-release: check-fast check-integration test-packages test-source-setup test-capstone-agent-native test-native-presentation
+check-release: check-harness-formal check-fast check-integration test-packages test-source-setup test-capstone-agent-native test-native-presentation
 
 # Manual Issue work. These commands never start a timer or unattended worker.
 .PHONY: issues-doctor issues-scan issues-show issues-context issues-create issues-prepare-image issues-triage issues-begin issues-record-verification issues-complete issues-fix issues-retry issues-pause issues-status issues-release-status test-issue-automation

@@ -627,6 +627,10 @@ def _gateway_view(source, arguments, call_id, preview) -> tuple[str, dict[str, A
     if denoised_source.get("gaps"):
         outline["gaps_excerpt"] = _sample(denoised_source["gaps"], 220)
     outline.update(_locators(denoised_source))
+    from .turn_policy import navigation_state
+    if decision := navigation_state(source):
+        outline["navigation"] = {"decision": decision, "repeat_same_input": False,
+            "pointer": "/provenance/navigation"}
     # Reserve space for the issued continuation and replay identity.
     for field in ("fields_at", "result_excerpt", "query_excerpt", "returned_items", "gaps_excerpt"):
         if len(_compact(outline).encode()) <= 3456:
@@ -1309,6 +1313,7 @@ class NativeWork:
         gk = config.get("gatewayKnowledge")
         self._pending_gateway_prior = gk if isinstance(gk, dict) and isinstance(gk.get("hits"), dict) else None
         self._gateway_prior_emitted = False
+        self._knowledge_loader = None
         self._gateway_activated = not bool((config.get("dataGateway") or {}).get("silentDiscovery"))
         self._shared_prefixes = _shared_catalog_prefixes(config)
         self._zh = bool(re.search(r"[\u3400-\u9fff]", self.input))
@@ -1607,6 +1612,33 @@ class NativeWork:
             if call["request"] in validated:
                 call["revalidated"] = validated[call["request"]]
         return dispatched
+
+    def defer_gateway_knowledge(self, loader):
+        """Bind a host-owned one-shot read. It cannot grant tools or write evidence."""
+        require(callable(loader) and not self.sequence and self._knowledge_loader is None,
+                "Invalid deferred knowledge binding")
+        self._knowledge_loader = loader
+
+    def _attach_knowledge(self, reply):
+        # Consume even on a miss or transient failure. A replay gets last_reply.
+        loader, self._knowledge_loader = self._knowledge_loader, None
+        if loader is None or self.cancelled():
+            return
+        try:
+            from .application_capacity import limits
+            knowledge = loader()
+            if not isinstance(knowledge, dict):
+                return
+            view = {key: knowledge[key] for key in ("prior", "catalog_revision", "snapshot")}
+            candidate = {**reply, "result": {**reply["result"], "gateway_knowledge": view}}
+            if len(json.dumps(candidate, ensure_ascii=False, allow_nan=False).encode()) + 1 > limits.rpc_frame_bytes:
+                return
+            reply.update(candidate)
+            if isinstance(knowledge.get("hits"), dict):
+                self._pending_gateway_prior = knowledge
+                self._activate_gateway()
+        except Exception as error:
+            logging.getLogger(__name__).warning("Deferred instance knowledge unavailable (%s)", type(error).__name__)
 
     def _activate_gateway(self) -> None:
         """Unlock on-demand gateway capability directory and emit instance prior once."""
@@ -2258,6 +2290,11 @@ class NativeWork:
             raise ValueError("Unexpected work operation")
         self.sequence, self.last_hash = frame["seq"], signature
         self.last_reply = {"type": "work_reply", "seq": self.sequence, "result": result}
+        if self._knowledge_loader is not None and (
+                (operation == "next" and result.get("action") == "model" and self._gateway_activated)
+                or (operation == "choose" and result.get("accepted") and any(
+                    item["tool"] == "agent_workspace_memory" for item in payload.get("calls", ())))):
+            self._attach_knowledge(self.last_reply)
         return self.last_reply
 
     def _late_receipt(self, call_id, event):

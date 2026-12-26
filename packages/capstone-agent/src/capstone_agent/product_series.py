@@ -5,7 +5,7 @@ calling this pure transition, then atomically save state and command receipt.
 """
 from copy import deepcopy
 
-from .thread_products import checked_ref
+from .product_reference import checked_ref
 
 
 def transition(state, *, thread_id, series_id, expected_revision, operation, product):

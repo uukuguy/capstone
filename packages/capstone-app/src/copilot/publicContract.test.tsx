@@ -103,7 +103,14 @@ describe('published Copilot source contract', () => {
     expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('Inspect selected item')
   })
 
-  it('keeps the command identity and context when an acknowledgment is lost', async () => {
+  it('rejects unknown modes from JavaScript clients before reading or sending a turn', async () => {
+    const fetchImpl = vi.fn()
+    const client = new CapstoneCopilotClient({fetchImpl})
+    await expect(client.sendTurn('thr_contract', 'Explain', {workMode:'unknown' as never})).rejects.toThrow('工作模式无效')
+    expect(fetchImpl).not.toHaveBeenCalled()
+  })
+
+  it.each(['standard', 'aligned', 'answer_only', undefined] as const)('keeps mode %s, identity and context when an acknowledgment is lost', async (workMode) => {
     const commands: {body:string; idempotency:string|null}[] = []
     const onDelta = vi.fn()
     const fetchImpl: typeof fetch = async (input, init) => {
@@ -134,12 +141,13 @@ describe('published Copilot source contract', () => {
       throw new Error(`Unexpected endpoint ${path}`)
     }
     const result = await new CapstoneCopilotClient({fetchImpl}).sendTurn(
-      'thr_contract','Inspect selected item',{appContext:context,onDelta})
+      'thr_contract','Inspect selected item',{appContext:context,onDelta,workMode})
     expect(commands).toHaveLength(2)
     expect(commands[1]).toEqual(commands[0])
     const command = JSON.parse(commands[0].body)
     expect(commands[0].idempotency).toBe(command.idempotency_key)
     expect(command.payload.app_context).toEqual({...context,schema:'capstone-app-context/1'})
+    expect(command.payload.work_mode).toBe(workMode)
     expect(result).toMatchObject({attempt_id:'attempt_contract',answer:'Observed data.'})
     expect(onDelta).toHaveBeenCalledWith('Observed data.')
   })

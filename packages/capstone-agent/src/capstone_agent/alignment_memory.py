@@ -239,19 +239,16 @@ def checked_card_candidate(value) -> dict:
 
 
 def checked_prior_request(value) -> dict:
-    value = _exact(value, {'schema', 'workspace', 'binding', 'query'}, {'catalog_revision', 'source_instance'})
+    value = _exact(value, {'schema', 'workspace', 'binding', 'query'}, {'catalog_revision', 'source_instance', 'data_catalog_revision', 'schema_fingerprint'})
     if value['schema'] != PRIOR_REQUEST_SCHEMA:
         raise ValueError('prior request schema is invalid')
     binding = _exact(value['binding'], {'connection_id', 'instance_id'})
     result = {'workspace': _text(value['workspace'], 'workspace', 256),
               'binding': {key: _text(binding[key], key, 256) for key in ('connection_id', 'instance_id')},
               'query': _text(value['query'], 'query', 8192)}
-    if value.get('catalog_revision') is not None:
-        rev = str(value['catalog_revision']).strip()
-        if rev:
-            result['catalog_revision'] = _text(rev, 'catalog_revision', 128)
-    if 'source_instance' in value:
-        result['source_instance'] = _text(value['source_instance'], 'source_instance', 128)
+    for key in ('catalog_revision', 'source_instance', 'data_catalog_revision', 'schema_fingerprint'):
+        if key in value:
+            result[key] = _text(value[key], key, 128)
     return result
 
 
@@ -384,7 +381,9 @@ def _size(value) -> int:
 
 def _node_line(doc, *, rich=False):
     label = str(doc.get('label') or '')
-    identity = doc.get('identity') if isinstance(doc.get('identity'), list) else []
+    identity = doc.get('identity')
+    if not isinstance(identity, list):
+        identity = []
     kind = doc.get('kind')
     if kind == 'object':
         kind_label = doc.get('type_label') or (identity[1] if len(identity) > 1 else '')
@@ -506,7 +505,7 @@ def _hit_recipe(recipe: dict) -> dict:
         bits = [f"指标 {metrics or tmpl['metric_id']}", f"数据源 {tmpl['data_source_id']}"]
         if anchors or ids:
             bits.append(f"对象 {anchors or ids}")
-    item = {
+    item: dict[str, str | int] = {
         'kind': 'recipe',
         'title': _safe_prior_text(title, 80),
         'detail': _safe_prior_text(' · '.join(bits) or '已验证查询路径', 180),
@@ -524,7 +523,7 @@ def _hit_card(card: dict) -> dict:
         for decision in card.get('decisions', ())
         if isinstance(decision, dict) and decision.get('title')
     )
-    item = {
+    item: dict[str, str | int] = {
         'kind': 'card',
         'title': _safe_prior_text(card.get('intent_summary') or '已确认口径', 80),
         'detail': _safe_prior_text(choices or card.get('note') or '历史口径约定', 180),
@@ -549,7 +548,9 @@ def _hit_quirk(quirk: dict) -> dict:
 
 def _semantic_node_key(doc: dict) -> tuple[str, str]:
     kind = str(doc.get('kind') or 'node')
-    identity = doc.get('identity') if isinstance(doc.get('identity'), list) else []
+    identity = doc.get('identity')
+    if not isinstance(identity, list):
+        identity = []
     if kind in {'object', 'metric'} and len(identity) > 2 and identity[2]:
         return (kind, str(identity[2]))
     if kind == 'object_type' and len(identity) > 1 and identity[1]:
@@ -595,7 +596,9 @@ def _select_balanced_atlas_nodes(matched: list[dict], *, limit: int = 8) -> list
 
 def _hit_atlas_node(doc: dict) -> dict:
     label = str(doc.get('label') or '')
-    identity = doc.get('identity') if isinstance(doc.get('identity'), list) else []
+    identity = doc.get('identity')
+    if not isinstance(identity, list):
+        identity = []
     raw_kind = doc.get('kind')
     kind = raw_kind if raw_kind in {'object', 'metric', 'object_type'} else 'object'
     if kind == 'object':
@@ -629,9 +632,20 @@ def _hit_atlas_edge(edge: dict, labels: dict) -> dict:
 
 
 def recall_prior(map_nodes, map_edges, cards, query_text, *, recipes=None, quirks=None,
-                 source_instance: str | None = None,
-                 prior_bytes=2800, snapshot_bytes=49152) -> dict:
+                 source_instance: str | None = None, data_catalog_revision: str | None = None,
+                 schema_fingerprint: str | None = None, prior_bytes=2800, snapshot_bytes=49152) -> dict:
     """Return advisory prior text, structured prior_hits, and a bounded in-memory snapshot."""
+    from .gateway_instance_dossier import experience_current
+
+    def admitted(items):
+        return [item for item in items or () if isinstance(item, dict) and experience_current(
+            item, source_instance=source_instance, data_catalog_revision=data_catalog_revision,
+            schema_fingerprint=schema_fingerprint)]
+
+    # Filter before ranking and the workspace-memory snapshot. Pinning never
+    # turns a stale recipe into a current one.
+    layered = recipes is not None or quirks is not None
+    recipes, quirks = admitted(recipes), admitted(quirks)
     if source_instance:
         scoped_nodes = [
             doc for doc in (map_nodes or ())
@@ -694,8 +708,6 @@ def recall_prior(map_nodes, map_edges, cards, query_text, *, recipes=None, quirk
                 base += 4
         if base or recipe.get('pinned'):
             weight = (base * 1.5) + (2.0 if recipe.get('pinned') else 0.0) + math.log1p(max(0, int(recipe.get('hit_count') or 1)))
-            if recipe.get('status') == 'needs_revalidation':
-                weight *= 0.55
             recipe_scored.append((weight, recipe))
     recipe_scored.sort(key=lambda item: (-item[0], str(item[1]['id'])))
     matched_recipes = [item for _, item in recipe_scored]
@@ -719,8 +731,6 @@ def recall_prior(map_nodes, map_edges, cards, query_text, *, recipes=None, quirk
         linked = (quirk.get('target') in matched_recipe_targets) or (quirk.get('tool') in matched_recipe_tools)
         if base or linked or quirk.get('pinned'):
             weight = base + (2.0 if linked else 0.0) + (1.5 if quirk.get('pinned') else 0.0)
-            if quirk.get('status') == 'needs_revalidation':
-                weight *= 0.6
             quirk_scored.append((weight, quirk))
     quirk_scored.sort(key=lambda item: (-item[0], str(item[1]['id'])))
     matched_quirks = [item for _, item in quirk_scored]
@@ -732,7 +742,6 @@ def recall_prior(map_nodes, map_edges, cards, query_text, *, recipes=None, quirk
     snapshot_edges = [edge for edge in map_edges or ()
                       if isinstance(edge, dict) and edge.get('source') in labels and edge.get('target') in labels][:400]
 
-    layered = recipes is not None or quirks is not None
     # Track (line_text, bucket, hit_payload, card_id_or_None) so deduplication
     # and prior_bytes truncation keep prior_text and prior_hits 100% consistent.
     seen_lines: set[str] = set()

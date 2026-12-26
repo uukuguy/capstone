@@ -688,9 +688,13 @@ jobs:
           uv run --project packages/pypsa-sector-coupling-domain-pack pytest -q packages/pypsa-model-authority/tests packages/pypsa-sector-coupling-domain-pack/tests
           uv run --project packages/pypsa-capacity-planning-domain-pack pytest -q packages/pypsa-capacity-planning-domain-pack/tests
           uv run --project packages/pypsa-power-operations-domain-pack pytest -q packages/pypsa-power-operations-domain-pack/tests
+      - name: Prepare pinned Lean and TLC for formal verification
+        if: steps.scope.outputs.gate == 'work-harness' || steps.scope.outputs.gate == 'release'
+        timeout-minutes: 15
+        run: bash tools/harness_verification/ci_toolchain.sh
       - name: Verify autonomous work decisions with the pinned Pi SDK
         if: steps.scope.outputs.gate == 'work-harness'
-        timeout-minutes: 8
+        timeout-minutes: 45
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || github.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -716,7 +720,7 @@ jobs:
             "$tests"/fixtures/{model-request-pool,alignment-checkpoint,tool-call-scheduler,tool-result-context,tool-discovery,tool-composition}.test.mjs
       - name: Verify instruction, session and reader integration
         if: steps.scope.outputs.gate == 'work-harness' && hashFiles('tools/harness_verification/WorkTrace.tla') != ''
-        timeout-minutes: 5
+        timeout-minutes: 20
         env:
           PYTHONPATH: .
           NO_PROXY: 127.0.0.1,localhost,::1
@@ -736,10 +740,10 @@ jobs:
           npm test --prefix packages/capstone-app -- src/CapstoneAssistantThread.test.tsx src/MarkdownContent.test.tsx \
             src/csvMarkdown.test.tsx src/threadWorkProtocol.test.ts src/ThreadWorkExecution.test.tsx \
             src/readerAdmission.test.ts src/InstructionMarkers.test.ts src/processModelRequests.test.ts
-          mkdir -p runs/verification
-          curl --fail --location --silent --show-error --retry 2 --max-time 45 \
-            https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar -o runs/verification/tla2tools.jar
-          uv run --project packages/capstone-agent python tools/harness_verification/check.py runs/verification/tla2tools.jar
+      - name: Verify executable specifications and replay counterexamples
+        if: steps.scope.outputs.gate == 'work-harness'
+        timeout-minutes: 75
+        run: make check-harness-formal
       - name: Verify collaborative alignment mode
         if: steps.scope.outputs.gate == 'aligned-work-mode'
         timeout-minutes: 8

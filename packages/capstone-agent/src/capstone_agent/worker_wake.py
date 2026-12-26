@@ -9,12 +9,14 @@ import time
 import json
 import re
 from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from urllib.request import Request
 from urllib.parse import urlsplit
 from collections.abc import Callable, Collection
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from fastapi import FastAPI, Header, HTTPException
+
+from .internal_http import urlopen
 
 _IMPLEMENTATION_FAMILY_RE = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
 

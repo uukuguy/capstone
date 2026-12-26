@@ -134,3 +134,29 @@ test('real composition nested calls and direct leaves use one rolling budget',as
   try{assert.equal((await nested).isError,false);assert.equal(peak,8);}
   finally{await rm(cwd,{recursive:true,force:true});}
 });
+
+
+test('one scheduled source call per task keeps local status and cancellation available',async()=>{
+  const config={dataGateway:{protectedTools:['first','second']}};
+  const dispatch=applicationToolDispatcher(config,3),entered=deferred(),release=deferred();
+  const seen=[];
+  const leaf=name=>dispatch.wrap({name,async execute(){
+    seen.push(name);
+    if(name==='first'){entered.resolve();await release.promise;}
+  }});
+  const first=leaf('first').execute('1',{});
+  await entered.promise;
+  const controller=new AbortController();
+  const cancelled=leaf('second').execute('2',{},controller.signal);
+  const second=leaf('second').execute('3',{});
+  await leaf('local_status').execute('4',{});
+  controller.abort();
+  try{
+    await assert.rejects(cancelled,error=>error.name==='AbortError');
+    assert.deepEqual(seen,['first','local_status']);
+  }finally{
+    release.resolve();
+    await Promise.all([first,second]);
+  }
+  assert.deepEqual(seen,['first','local_status','second']);
+});

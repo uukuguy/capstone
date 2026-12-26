@@ -9,7 +9,8 @@ import json
 from pathlib import Path
 import re
 import sqlite3
-from typing import Any
+from types import EllipsisType
+from typing import Any, Literal, LiteralString
 import uuid
 
 from .artifacts_sources import SourceImmutabilityError, verify_verified_sources_preserved
@@ -202,23 +203,32 @@ class ArtifactLifecycleError(ValueError):
     pass
 
 
+def _written_row(row: sqlite3.Row | dict[str, Any] | None) -> dict[str, Any]:
+    """An acknowledged write must be readable in the same transaction."""
+    if row is None:
+        raise ArtifactLifecycleError("artifact_write_not_visible")
+    return dict(row)
+
+
 class ArtifactStore:
     def __init__(self, dsn: str | None = None, sqlite_path: str | None = None) -> None:
         if not dsn and not sqlite_path:
             raise ValueError('Either dsn or sqlite_path must be set')
         self.dsn = dsn
         self.sqlite_path = sqlite_path
-        self._ph = '%s' if dsn else '?'
+        self._ph: Literal['%s', '?'] = '%s' if dsn else '?'
 
     @contextmanager
     def _connect(self):
         if self.dsn:
             import psycopg
-            from psycopg.rows import dict_row
-            with psycopg.connect(self.dsn, row_factory=dict_row) as conn:
+            from psycopg.rows import DictRow, dict_row
+            with psycopg.Connection[DictRow].connect(self.dsn, row_factory=dict_row) as conn:
                 yield conn
                 conn.commit()
         else:
+            if self.sqlite_path is None:
+                raise ValueError("Missing artifact database path")
             conn = sqlite3.connect(self.sqlite_path)
             conn.row_factory = sqlite3.Row
             try:
@@ -229,11 +239,11 @@ class ArtifactStore:
 
     def initialize(self) -> None:
         with self._connect() as conn:
-            if self.dsn:
+            if isinstance(conn, sqlite3.Connection):
+                conn.executescript(SQLITE_DDL)
+            else:
                 conn.execute("SELECT pg_advisory_xact_lock(hashtext('capstone-artifacts-schema/1'))")
                 conn.execute(ADDITIVE_PG_DDL)
-            else:
-                conn.executescript(SQLITE_DDL)
 
     def _folder_depth(
         self,
@@ -296,7 +306,7 @@ class ArtifactStore:
                 f'SELECT * FROM capstone_artifact_folders WHERE folder_id = {self._ph}',
                 (folder_id,),
             ).fetchone()
-            return self._normalize_folder(dict(row))
+            return self._normalize_folder(_written_row(row))
 
     def update_folder(
         self,
@@ -304,7 +314,7 @@ class ArtifactStore:
         folder_id: str,
         *,
         name: str | None = None,
-        parent_folder_id: str | None = ...,
+        parent_folder_id: str | None | EllipsisType = ...,
         pinned: bool | None = None,
     ) -> dict[str, Any]:
         with self._connect() as conn:
@@ -314,7 +324,7 @@ class ArtifactStore:
             ).fetchone()
             if current is None:
                 raise KeyError('Folder not found')
-            updates: list[str] = []
+            updates: list[LiteralString] = []
             params: list[Any] = []
             if name is not None:
                 cleaned = _clean_title(name)
@@ -349,7 +359,7 @@ class ArtifactStore:
                 f'SELECT * FROM capstone_artifact_folders WHERE workspace_id = {self._ph} AND folder_id = {self._ph}',
                 (workspace_id, folder_id),
             ).fetchone()
-            return self._normalize_folder(dict(row))
+            return self._normalize_folder(_written_row(row))
 
     def list_folders(self, workspace_id: str) -> list[dict[str, Any]]:
         with self._connect() as conn:
@@ -430,7 +440,7 @@ class ArtifactStore:
                     origin_channel, origin_attempt_id, origin_copilot_thread_id, draft_s3_prefix, refs_json, created_by,
                 ),
             )
-            return self._normalize(dict(conn.execute(
+            return self._normalize(_written_row(conn.execute(
                 f'SELECT * FROM capstone_interactive_artifacts WHERE artifact_id = {self._ph}',
                 (artifact_id,),
             ).fetchone()))
@@ -473,7 +483,7 @@ class ArtifactStore:
                 if source_refs is not None:
                     verify_verified_sources_preserved(existing_refs, source_refs)
                 next_rev = int(row['working_revision']) + 1
-                updates = [
+                updates: list[LiteralString] = [
                     f'working_revision = {self._ph}',
                     "lifecycle_state = 'draft'",
                     'updated_at = CURRENT_TIMESTAMP',
@@ -489,7 +499,7 @@ class ArtifactStore:
                         WHERE workspace_id = {self._ph} AND artifact_id = {self._ph}""",
                     tuple(params),
                 )
-                updated = self._normalize(dict(conn.execute(
+                updated = self._normalize(_written_row(conn.execute(
                     f'SELECT * FROM capstone_interactive_artifacts WHERE artifact_id = {self._ph}',
                     (explicit_artifact_id,),
                 ).fetchone()))
@@ -537,7 +547,7 @@ class ArtifactStore:
         folder_id: str | None = None,
         query: str | None = None,
     ) -> list[dict[str, Any]]:
-        clauses = [f'workspace_id = {self._ph}']
+        clauses: list[LiteralString] = [f'workspace_id = {self._ph}']
         params: list[Any] = [workspace_id]
         if thread_id is not None:
             clauses.append(f'thread_id = {self._ph}')
@@ -632,7 +642,7 @@ class ArtifactStore:
                 f"UPDATE capstone_interactive_artifacts SET working_revision = {self._ph}, lifecycle_state = 'draft', updated_at = CURRENT_TIMESTAMP WHERE workspace_id = {self._ph} AND artifact_id = {self._ph}",
                 (next_rev, workspace_id, artifact_id),
             )
-            return self._normalize(dict(conn.execute(
+            return self._normalize(_written_row(conn.execute(
                 f'SELECT * FROM capstone_interactive_artifacts WHERE artifact_id = {self._ph}',
                 (artifact_id,),
             ).fetchone()))
@@ -663,7 +673,7 @@ class ArtifactStore:
                     WHERE workspace_id = {self._ph} AND artifact_id = {self._ph}""",
                 (json.dumps(updated_refs, ensure_ascii=False), next_rev, workspace_id, artifact_id),
             )
-            return self._normalize(dict(conn.execute(
+            return self._normalize(_written_row(conn.execute(
                 f'SELECT * FROM capstone_interactive_artifacts WHERE artifact_id = {self._ph}',
                 (artifact_id,),
             ).fetchone()))
@@ -714,7 +724,7 @@ class ArtifactStore:
                     WHERE workspace_id = {self._ph} AND artifact_id = {self._ph}""",
                 (json.dumps(updated_refs, ensure_ascii=False), next_rev, workspace_id, artifact_id),
             )
-            return self._normalize(dict(conn.execute(
+            return self._normalize(_written_row(conn.execute(
                 f'SELECT * FROM capstone_interactive_artifacts WHERE artifact_id = {self._ph}',
                 (artifact_id,),
             ).fetchone()))
@@ -734,7 +744,7 @@ class ArtifactStore:
                 f'UPDATE capstone_interactive_artifacts SET lifecycle_state = {self._ph}, trashed_at = {trashed_sql}, updated_at = CURRENT_TIMESTAMP WHERE workspace_id = {self._ph} AND artifact_id = {self._ph}',
                 (next_state, workspace_id, artifact_id),
             )
-            return self._normalize(dict(conn.execute(
+            return self._normalize(_written_row(conn.execute(
                 f'SELECT * FROM capstone_interactive_artifacts WHERE artifact_id = {self._ph}',
                 (artifact_id,),
             ).fetchone()))
@@ -753,7 +763,7 @@ class ArtifactStore:
                 f"UPDATE capstone_interactive_artifacts SET lifecycle_state = 'draft', trashed_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE workspace_id = {self._ph} AND artifact_id = {self._ph}",
                 (workspace_id, artifact_id),
             )
-            return self._normalize(dict(conn.execute(
+            return self._normalize(_written_row(conn.execute(
                 f'SELECT * FROM capstone_interactive_artifacts WHERE artifact_id = {self._ph}',
                 (artifact_id,),
             ).fetchone()))
@@ -771,7 +781,7 @@ class ArtifactStore:
                 f'UPDATE capstone_interactive_artifacts SET pending_comment_count = {self._ph}, updated_at = CURRENT_TIMESTAMP WHERE workspace_id = {self._ph} AND artifact_id = {self._ph}',
                 (safe_count, workspace_id, artifact_id),
             )
-            return self._normalize(dict(conn.execute(
+            return self._normalize(_written_row(conn.execute(
                 f'SELECT * FROM capstone_interactive_artifacts WHERE artifact_id = {self._ph}',
                 (artifact_id,),
             ).fetchone()))
@@ -782,10 +792,10 @@ class ArtifactStore:
         artifact_id: str,
         *,
         title: str | None = None,
-        folder_id: str | None = ...,
+        folder_id: str | None | EllipsisType = ...,
         pinned: bool | None = None,
     ) -> dict[str, Any]:
-        updates: list[str] = []
+        updates: list[LiteralString] = []
         params: list[Any] = []
         if title is not None:
             cleaned = _clean_title(title)
@@ -865,7 +875,7 @@ class ArtifactStore:
                 f'SELECT * FROM capstone_artifact_revisions WHERE artifact_id = {self._ph} AND revision = {self._ph}',
                 (artifact_id, next_rev),
             ).fetchone()
-            return self._normalize_revision(dict(rev_row))
+            return self._normalize_revision(_written_row(rev_row))
 
     @staticmethod
     def _stringify_datetimes(row: dict[str, Any]) -> dict[str, Any]:

@@ -17,43 +17,23 @@ import secrets
 from fastapi import HTTPException, Request, Response
 
 from .product_delivery_policy import TABLE_SUFFIXES
+from .product_reference import checked_ref
 from .thread_protocol import ThreadProtocolError
 from .thread_service import ThreadNotFound
 from .native_document_types import TEXT_DOCUMENT_TYPES
 
 KINDS = ('native_artifact_published', 'delivery_published', 'attempt_completed',
          'attempt_failed', 'attempt_cancelled', 'attempt_interrupted')
-ORIGINS = {'native_file', 'task_delivery', 'domain_result', 'process_record'}
 MAX_CONTEXT_BYTES = 512 * 1024
 MAX_CONTEXT_PRODUCTS = 4
 MAX_PROFESSIONAL_CONTEXT_BYTES = 24 * 1024
 MAX_BUNDLE_FILES = 50
 MAX_BUNDLE_BYTES = 100 * 1024 * 1024
-REF_FIELDS = {'schema', 'thread_id', 'product_id', 'origin', 'scope', 'event_seq',
-              'revision', 'digest', 'work_id', 'attempt_id', 'producer_attempt_id'}
-
 from .application_capacity import CapacityExceeded, limits, require_capacity, observe_capacity
 
 
 def _json(value):
     return json.dumps(value, sort_keys=True, ensure_ascii=False, allow_nan=False, separators=(',', ':')).encode()
-
-
-def checked_ref(value):
-    if (not isinstance(value, dict) or set(value) != REF_FIELDS
-            or value['schema'] != 'capstone-product-ref/1' or value['origin'] not in ORIGINS
-            or value['scope'] not in {'instruction', 'task'}
-            or type(value['event_seq']) is not int or not 0 < value['event_seq'] < 2**63
-            or not isinstance(value['digest'], str) or not re.fullmatch('[a-f0-9]{64}', value['digest'])
-            or (value['revision'] is not None and (type(value['revision']) is not int or value['revision'] < 1))):
-        raise ValueError('invalid product reference')
-    for key in ('thread_id', 'product_id', 'work_id', 'attempt_id', 'producer_attempt_id'):
-        item = value[key]
-        if item is None and key not in {'thread_id', 'product_id'}:
-            continue
-        if not isinstance(item, str) or not re.fullmatch('[A-Za-z0-9][A-Za-z0-9_.:-]{0,255}', item):
-            raise ValueError('invalid product identity')
-    return json.loads(_json(value))
 
 
 def checked_selections(value):
@@ -328,8 +308,8 @@ def attach_product_lineage(entries: list[dict]) -> list[dict]:
     for idx, entry in enumerate(result):
         if not isinstance(entry, dict):
             continue
-        ref = entry.get('ref') if isinstance(entry.get('ref'), dict) else {}
-        source = entry.get('source') if isinstance(entry.get('source'), dict) else {}
+        ref = entry['ref'] if isinstance(entry.get('ref'), dict) else {}
+        source = entry['source'] if isinstance(entry.get('source'), dict) else {}
         status = entry.get('source_status') if entry.get('source_status') is not None else source.get('source_status')
         if ref.get('origin') != 'native_file' or status != 'completed':
             continue
@@ -343,8 +323,8 @@ def attach_product_lineage(entries: list[dict]) -> list[dict]:
 
     for _, idx in eligible:
         entry = result[idx]
-        ref = entry.get('ref') if isinstance(entry.get('ref'), dict) else {}
-        source = entry.get('source') if isinstance(entry.get('source'), dict) else {}
+        ref = entry['ref'] if isinstance(entry.get('ref'), dict) else {}
+        source = entry['source'] if isinstance(entry.get('source'), dict) else {}
         product_id = ref.get('product_id') if isinstance(ref.get('product_id'), str) and ref.get('product_id') else None
         work_id = ref.get('work_id') if ref.get('work_id') is not None else source.get('work_id')
         role = source.get('presentation_role')
@@ -1082,8 +1062,15 @@ def _content_disposition_attachment(file_name: str) -> str:
 
 
 def _entry_file_name(entry: dict) -> str:
-    source = entry.get('source') if isinstance(entry.get('source'), dict) else {}
+    source = entry['source'] if isinstance(entry.get('source'), dict) else {}
     return str(source.get('file_name') or entry.get('title') or entry['ref']['product_id'])
+
+
+def _product_bytes(service, objects, thread_id, ref, executor) -> bytes:
+    content = resolve_product(service, objects, thread_id, ref, executor=executor, binary=True)
+    if not isinstance(content, bytes):
+        raise ValueError('file content is unavailable')
+    return content
 
 
 def convert_product_request(service, objects, thread_id: str, payload: dict, *, executor=None) -> dict:
@@ -1103,7 +1090,7 @@ def convert_product_request(service, objects, thread_id: str, payload: dict, *, 
 
     meta = resolve_product(service, objects, thread_id, ref, metadata_only=True)
     entry = meta['entry']
-    raw_bytes = resolve_product(service, objects, thread_id, ref, executor=executor, binary=True)
+    raw_bytes = _product_bytes(service, objects, thread_id, ref, executor)
     source_file_name = _entry_file_name(entry)
     converted = convert_product_bytes(
         raw_bytes,
@@ -1158,7 +1145,7 @@ def pptx_outline_request(service, objects, thread_id: str, payload: dict, *, exe
     source_file_name = _entry_file_name(entry)
     if detect_source_format(source_file_name, entry.get('media_type')) != 'pptx':
         raise ValueError('pptx_product_required')
-    raw_bytes = resolve_product(service, objects, thread_id, ref, executor=executor, binary=True)
+    raw_bytes = _product_bytes(service, objects, thread_id, ref, executor)
     outline = extract_pptx_outline(raw_bytes)
     return {
         'schema': 'capstone-pptx-outline/1',
@@ -1192,7 +1179,7 @@ def edit_product_request(service, objects, thread_id: str, payload: dict, *, exe
             raise ValueError('pptx_product_required')
         if not isinstance(payload['pptx_patch'], dict):
             raise ValueError('invalid_pptx_patch')
-        raw_bytes = resolve_product(service, objects, thread_id, ref, executor=executor, binary=True)
+        raw_bytes = _product_bytes(service, objects, thread_id, ref, executor)
         patched_bytes = apply_pptx_patch(raw_bytes, payload['pptx_patch'])
         new_content = patched_bytes
         media_type = MEDIA_TYPES['pptx']

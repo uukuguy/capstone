@@ -55,7 +55,7 @@ export interface CopilotQuickAction {
   label: string
   prompt: string
   behavior?: 'send' | 'draft'
-  workMode?: 'standard' | 'aligned'
+  workMode?: 'standard' | 'aligned' | 'answer_only'
 }
 
 export type CopilotHostEvent = {
@@ -97,7 +97,7 @@ export interface CapstoneCopilotClientConfig {
 
 export interface SendCopilotTurnOptions {
   onAccepted?: (commandId: string, attemptId?: string) => void
-  workMode?: 'standard' | 'aligned'
+  workMode?: 'standard' | 'aligned' | 'answer_only'
   appContext?: CapstoneAppContext | null
   signal?: AbortSignal
   onDelta?: (delta: string) => void

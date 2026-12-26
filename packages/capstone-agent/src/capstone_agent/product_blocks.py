@@ -10,7 +10,7 @@ import re
 
 from markdown_it import MarkdownIt
 
-from .thread_products import checked_ref
+from .product_reference import checked_ref
 
 
 def _digest(value):

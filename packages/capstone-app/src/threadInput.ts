@@ -9,8 +9,12 @@ export type SkillRole = 'harness_engine' | 'direct_pi' | 'delegated_pi'
 export type SkillChoice = { id: string; version: string; role: SkillRole; revision: string }
 export type ContextChoice = { include_refs: string[]; exclude_refs: string[] }
 export type GatewayConnectionStatus={available:boolean;connection_name?:string;server_name?:string;server_version?:string;endpoint?:string;instance_id?:string;instance_name?:string;environment_label?:string;data_source_label?:string;offline?:boolean}
-export type InputDraft = { excluded_session_skills?:string[];mode: RuntimeMode; llm_profile_id?:string; work_mode?:'standard'|'aligned'; skill?: SkillChoice; context: ContextChoice; literal?: boolean; material_refs?: string[];context_product_refs?:ContextProductRef[] }
-export type InputSubmission = { excluded_session_skills?:string[];llm_profile_id?:string; work_mode?:'standard'|'aligned'; alignment_response?:AlignmentResponse; input: { kind: 'text' | 'skill_invocation'; text: string; skill_id?: string; skill_version?: string }; resource_profile?: { profile_id: SkillRole; revision: string }; context_selection: ContextChoice; material_refs?: string[];context_product_refs?:ContextProductRef[];attachment_refs?:string[] }
+export type WorkMode = 'standard' | 'aligned' | 'answer_only'
+export function isWorkMode(value: unknown): value is WorkMode {
+  return value === 'standard' || value === 'aligned' || value === 'answer_only'
+}
+export type InputDraft = { excluded_session_skills?:string[];mode: RuntimeMode; llm_profile_id?:string; work_mode?:WorkMode; skill?: SkillChoice; context: ContextChoice; literal?: boolean; material_refs?: string[];context_product_refs?:ContextProductRef[] }
+export type InputSubmission = { excluded_session_skills?:string[];llm_profile_id?:string; work_mode?:WorkMode; alignment_response?:AlignmentResponse; input: { kind: 'text' | 'skill_invocation'; text: string; skill_id?: string; skill_version?: string }; resource_profile?: { profile_id: SkillRole; revision: string }; context_selection: ContextChoice; material_refs?: string[];context_product_refs?:ContextProductRef[];attachment_refs?:string[] }
 export type InputCatalog = {
   session_skills?:import('./sessionSkills').SessionSkills
   alignment_mode?:{enabled:boolean;auto_continue_seconds?:number}
@@ -39,7 +43,16 @@ export const validLlmProfileId=(value:unknown):value is string=>typeof value==='
 export function skillCompatible(skill: SkillChoice, mode: RuntimeMode) {
   return mode === 'pi_reference' ? skill.role === 'direct_pi' : skill.role === 'harness_engine' || skill.role === 'delegated_pi'
 }
+function workModeError(draft: InputDraft) {
+  if (draft.work_mode !== undefined && !isWorkMode(draft.work_mode)) return '工作模式无效'
+  if (draft.work_mode !== 'answer_only') return
+  if (draft.mode !== 'capstone' || draft.skill || draft.context.include_refs.length ||
+    draft.context.exclude_refs.length || draft.material_refs?.length || draft.context_product_refs?.length ||
+    draft.excluded_session_skills?.length) return '仅回答只支持文字对话，请清除技能和引用或退出仅回答。'
+}
 export function inputDraftError(draft: InputDraft, catalog?: InputCatalog): string | undefined {
+  const modeError = workModeError(draft)
+  if (modeError) return modeError
   if(draft.excluded_session_skills!==undefined&&(!validSkillExclusions(draft.excluded_session_skills)||catalog&&draft.excluded_session_skills.some(id=>!catalog.session_skills?.skills.some(skill=>skill.id===id))))return '本轮排除的会话技能已变化，请清除后重选。'
   if(draft.llm_profile_id!==undefined){
     if(!validLlmProfileId(draft.llm_profile_id))return 'LLM 选择无效，请重新选择。'
@@ -65,21 +78,27 @@ export function parseInputCommand(text: string): { kind: 'skills' | 'context'; r
   if (match[1] === 'skills' || match[1] === 'context') return { kind: match[1], rest: match[2] || '' }
   return { kind: 'unknown', name: match[1], rest: match[2] || '' }
 }
-export function effectiveWorkMode(draft: InputDraft, alignmentEnabled: boolean): 'aligned' | 'standard' {
+export function effectiveWorkMode(draft: InputDraft, alignmentEnabled: boolean): WorkMode {
+  if (draft.work_mode === 'answer_only') return 'answer_only'
   if (!alignmentEnabled || draft.mode !== 'capstone' || Boolean(draft.skill)) return 'standard'
   return draft.work_mode === 'standard' ? 'standard' : 'aligned'
 }
-export function buildInputSubmission(text: string, draft: InputDraft, alignmentEnabled = true): InputSubmission {
+// null preserves the legacy payload when the host doesn't advertise work modes.
+// false is an explicit fallback. Omitting it would select aligned on a v2 text command.
+export function buildInputSubmission(text: string, draft: InputDraft, alignmentEnabled: boolean | null = true): InputSubmission {
+  const modeError = workModeError(draft)
+  if (modeError) throw new Error(modeError)
   if(draft.excluded_session_skills!==undefined&&!validSkillExclusions(draft.excluded_session_skills))throw new Error('本轮技能排除无效。')
   if(draft.llm_profile_id!==undefined&&!validLlmProfileId(draft.llm_profile_id))throw new Error('LLM 选择无效。')
   assertCapacity(text.length,'input_text_chars')
   if (draft.material_refs !== undefined && !validMaterialRefs(draft.material_refs)) throw new Error('所选资料无效。')
   if (draft.skill && !skillCompatible(draft.skill, draft.mode)) throw new Error('所选技能与当前模式不兼容，请重新选择。')
-  const resolvedWorkMode = effectiveWorkMode(draft, alignmentEnabled)
+  const sendWorkMode = draft.mode === 'capstone' && !draft.skill &&
+    (alignmentEnabled !== null || draft.work_mode === 'standard' || draft.work_mode === 'answer_only')
   return { input: draft.skill ? { kind: 'skill_invocation', text, skill_id: draft.skill.id, skill_version: draft.skill.version } : { kind: 'text', text },
     ...(draft.excluded_session_skills?.length?{excluded_session_skills:[...draft.excluded_session_skills]}:{}),
     ...(draft.llm_profile_id===undefined?{}:{llm_profile_id:draft.llm_profile_id}),
-    ...(resolvedWorkMode === 'aligned' ? { work_mode: 'aligned' as const } : {}),
+    ...(sendWorkMode ? { work_mode: effectiveWorkMode(draft, alignmentEnabled === true) } : {}),
     ...(draft.skill ? { resource_profile: { profile_id: draft.skill.role, revision: draft.skill.revision } } : {}), context_selection: draft.context,
     ...(draft.material_refs === undefined ? {} : {material_refs: [...draft.material_refs]}),
     ...(draft.context_product_refs===undefined?{}:{context_product_refs:parseContextProductRefs(draft.context_product_refs)}) }
@@ -105,7 +124,7 @@ export function readInputDraft(key?: string): InputDraft | undefined {
     assertCapacity(new TextEncoder().encode(text).byteLength,'ui_input_draft_bytes')
     const value = JSON.parse(text)
     if(value.llm_profile_id!==undefined&&!validLlmProfileId(value.llm_profile_id))return
-    if(value.work_mode!==undefined&&value.work_mode!=='aligned'&&value.work_mode!=='standard')return
+    if(value.work_mode!==undefined&&!isWorkMode(value.work_mode))return
     if(value.excluded_session_skills!==undefined&&!validSkillExclusions(value.excluded_session_skills))return
     if (!['capstone', 'pi_reference'].includes(value.mode) || !Array.isArray(value.context?.include_refs) || !Array.isArray(value.context?.exclude_refs)) return
     if (value.skill && (!['harness_engine', 'direct_pi', 'delegated_pi'].includes(value.skill.role) || ['id', 'version', 'revision'].some(key => typeof value.skill[key] !== 'string'))) return

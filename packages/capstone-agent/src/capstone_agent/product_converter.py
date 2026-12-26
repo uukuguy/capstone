@@ -370,12 +370,18 @@ def _blocks_to_docx(blocks: list[dict[str, Any]], title: str) -> bytes:
     from docx.oxml import OxmlElement
     from docx.oxml.ns import qn
     from docx.shared import Pt, RGBColor
+    from docx.styles.style import ParagraphStyle
 
     doc = Document()
     normal = doc.styles["Normal"]
+    if not isinstance(normal, ParagraphStyle):
+        raise ValueError("invalid_normal_style")
     normal.font.name = "Calibri"
     normal.font.size = Pt(10.5)
-    rpr = normal._element.get_or_add_rPr()
+    # Setting the normal font creates its run properties.
+    rpr = normal.element.find(qn("w:rPr"))
+    if rpr is None:
+        raise ValueError("invalid_normal_style")
     rfonts = rpr.find(qn("w:rFonts"))
     if rfonts is None:
         rfonts = OxmlElement("w:rFonts")
@@ -439,7 +445,7 @@ def _blocks_to_docx(blocks: list[dict[str, Any]], title: str) -> bytes:
 # PPTX Renderer (python-pptx with State Grid master template)
 # ---------------------------------------------------------------------------
 
-def _blocks_to_pptx(blocks: list[dict[str, Any]], title: str, *, template: str = "state-grid") -> bytes:
+def _blocks_to_pptx(blocks: list[dict[str, Any]], title: str, *, template: str | None = "state-grid") -> bytes:
     from pptx import Presentation
     from pptx.dml.color import RGBColor
     from pptx.util import Inches, Pt
@@ -508,6 +514,8 @@ def _blocks_to_pptx(blocks: list[dict[str, Any]], title: str, *, template: str =
 
     content_layout_idx = 3 if len(prs.slide_layouts) > 3 else (1 if len(prs.slide_layouts) > 1 else 0)
     slide_w = prs.slide_width
+    if slide_w is None or slide_w <= Inches(1.5):
+        raise ValueError("invalid_slide_width")
 
     def _add_content_slide(sec_title: str) -> Any:
         sl = prs.slides.add_slide(_layout(content_layout_idx))
@@ -587,6 +595,8 @@ def _blocks_to_pptx(blocks: list[dict[str, Any]], title: str, *, template: str =
 def extract_pptx_outline(content: bytes) -> dict[str, Any]:
     """Extract editable per-slide texts, tables, and speaker notes from a PPTX."""
     from pptx import Presentation
+    from pptx.shapes.autoshape import Shape
+    from pptx.shapes.graphfrm import GraphicFrame
 
     prs = Presentation(io.BytesIO(content))
     slides_out: list[dict[str, Any]] = []
@@ -602,11 +612,11 @@ def extract_pptx_outline(content: bytes) -> dict[str, Any]:
         texts: list[dict[str, Any]] = []
         tables: list[dict[str, Any]] = []
         for idx, shp in enumerate(slide.shapes):
-            if shp.has_table:
+            if isinstance(shp, GraphicFrame) and shp.has_table:
                 tbl = shp.table
                 rows = [[cell.text for cell in row.cells] for row in tbl.rows]
                 tables.append({"shape_idx": idx, "name": shp.name or f"表格 {len(tables) + 1}", "rows": rows})
-            elif shp.has_text_frame:
+            elif isinstance(shp, Shape) and shp.has_text_frame:
                 paras = [p.text for p in shp.text_frame.paragraphs]
                 if not any(p.strip() for p in paras):
                     continue
@@ -645,6 +655,8 @@ def _set_paragraph_text_preserve_style(paragraph: Any, new_text: str) -> None:
 def apply_pptx_patch(content: bytes, patch: dict[str, Any]) -> bytes:
     """Apply lossless text/table/notes/reorder/delete patches directly onto an existing PPTX."""
     from pptx import Presentation
+    from pptx.shapes.autoshape import Shape
+    from pptx.shapes.graphfrm import GraphicFrame
 
     if not isinstance(patch, dict):
         raise ValueError("invalid_pptx_patch")
@@ -673,10 +685,10 @@ def apply_pptx_patch(content: bytes, patch: dict[str, Any]) -> bytes:
             )
             if target_title is None:
                 target_title = next(
-                    (shp for shp in shapes if shp.has_text_frame and any(p.text.strip() for p in shp.text_frame.paragraphs)),
+                    (shp for shp in shapes if isinstance(shp, Shape) and shp.has_text_frame and any(p.text.strip() for p in shp.text_frame.paragraphs)),
                     None,
                 )
-            if target_title is not None and target_title.has_text_frame:
+            if isinstance(target_title, Shape) and target_title.has_text_frame:
                 paras = list(target_title.text_frame.paragraphs)
                 if paras:
                     _set_paragraph_text_preserve_style(paras[0], edit["title"])
@@ -694,7 +706,7 @@ def apply_pptx_patch(content: bytes, patch: dict[str, Any]) -> bytes:
             if type(s_idx) is not int or not 0 <= s_idx < len(shapes) or not isinstance(new_paras, list):
                 continue
             shp = shapes[s_idx]
-            if not shp.has_text_frame:
+            if not isinstance(shp, Shape) or not shp.has_text_frame:
                 continue
             tf = shp.text_frame
             existing = list(tf.paragraphs)
@@ -721,7 +733,7 @@ def apply_pptx_patch(content: bytes, patch: dict[str, Any]) -> bytes:
             if type(s_idx) is not int or not 0 <= s_idx < len(shapes) or not isinstance(new_rows, list):
                 continue
             shp = shapes[s_idx]
-            if not shp.has_table:
+            if not isinstance(shp, GraphicFrame) or not shp.has_table:
                 continue
             tbl = shp.table
             for ri, row_vals in enumerate(new_rows):
@@ -838,6 +850,8 @@ def _read_xlsx_table(content: bytes) -> tuple[list[str], list[list[str]]]:
     wb = openpyxl.load_workbook(io.BytesIO(content), read_only=True, data_only=True)
     try:
         ws = wb.active
+        if ws is None:
+            raise ValueError("missing_active_worksheet")
         rows = [
             ["" if cell is None else str(cell) for cell in row]
             for row in ws.iter_rows(values_only=True)
@@ -853,9 +867,12 @@ def _read_xlsx_table(content: bytes) -> tuple[list[str], list[list[str]]]:
 def _table_to_xlsx(headers: list[str], rows: list[list[str]], sheet_name: str = "Sheet1") -> bytes:
     import openpyxl
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    from openpyxl.utils import get_column_letter
 
     wb = openpyxl.Workbook()
     ws = wb.active
+    if ws is None:
+        raise ValueError("missing_active_worksheet")
     ws.title = re.sub(r"[\\/*?:\[\]]+", "_", sheet_name)[:31] or "Sheet1"
     thin = Side(style="thin", color="D5DED8")
     border = Border(left=thin, right=thin, top=thin, bottom=thin)
@@ -892,7 +909,7 @@ def _table_to_xlsx(headers: list[str], rows: list[list[str]], sheet_name: str = 
     ws.freeze_panes = "A2"
     for ci, col_cells in enumerate(ws.columns, start=1):
         max_len = max((len(str(c.value or "")) for c in list(col_cells)[:200]), default=8)
-        col_letter = openpyxl.utils.get_column_letter(ci)
+        col_letter = get_column_letter(ci)
         ws.column_dimensions[col_letter].width = min(48, max(10, max_len + 4))
 
     buf = io.BytesIO()
@@ -929,7 +946,7 @@ def convert_product_bytes(
     media_type: str | None = None,
     target_format: str,
     title: str | None = None,
-    template: str = "state-grid",
+    template: str | None = "state-grid",
 ) -> ConvertedProduct:
     """Deterministically convert a verified product into a target deliverable format."""
     src = detect_source_format(file_name, media_type)

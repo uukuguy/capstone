@@ -16,7 +16,7 @@ export interface UseCapstoneCopilotOptions {
   threadId: string | null
   clientConfig?: CapstoneCopilotClientConfig
   appContext?: CapstoneAppContext | null
-  workMode?: 'standard' | 'aligned'
+  workMode?: 'standard' | 'aligned' | 'answer_only'
   onApplyProposal?: (proposal: CapstoneActionProposal, operationId: string) => void | Promise<void>
   onDismissProposal?: (proposal: CapstoneActionProposal) => void | Promise<void>
 }
@@ -171,7 +171,7 @@ export function useCapstoneCopilot(options: UseCapstoneCopilotOptions) {
   }, [threadId, refreshThreadState, client, notify])
 
   const sendMessage = useCallback(
-    async (prompt: string, overrideWorkMode?: 'standard' | 'aligned', submittedContext = appContext) => {
+    async (prompt: string, overrideWorkMode?: 'standard' | 'aligned' | 'answer_only', submittedContext = appContext) => {
       const trimmed = prompt.trim()
       if (!threadId || !trimmed) {
         return

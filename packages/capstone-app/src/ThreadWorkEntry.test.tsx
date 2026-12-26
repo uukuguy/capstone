@@ -298,7 +298,7 @@ it('restores supplementary drafts under their original Work and releases a rejec
     return readFallback(url, snapshot) || response(snapshot)
   }))
   const first = render(<ThreadLiveEntry threadId="thr_work" mode="work" />)
-  fireEvent.click(await screen.findByRole('button', { name: '01 · 原目标' }))
+  fireEvent.click(await screen.findByRole('button', { name: '01 · 原目标' }, { timeout: 5000 }))
   fireEvent.change(screen.getByRole('textbox', { name: '补充任务资料' }), { target: { value: '补充资料' } })
   fireEvent.click(screen.getByRole('button', { name: '新的任务目标' }))
   expect((screen.getByRole('textbox', { name: '任务目标' }) as HTMLTextAreaElement).value).toBe('')

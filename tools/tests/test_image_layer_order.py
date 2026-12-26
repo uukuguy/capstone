@@ -116,6 +116,17 @@ def test_native_image_keeps_headroom_below_container_layer_limit():
     assert len(layers) <= 32, 'Group runtime inputs by responsibility instead of adding per-file layers'
 
 
+def test_native_image_checks_public_assets_under_an_unprivileged_task_uid():
+    steps = instructions((ROOT / "deploy/general-pi.Dockerfile").read_text())
+    public = index_of(steps, "chmod -R u=rwX,go=rX capstone_agent/resources")
+    assert index_of(steps, "capstone_agent/resources/subagents/") < public
+    check = steps[public]
+    assert "os.setgroups([]); os.setgid(10000); os.setuid(10000)" in check
+    assert check.index("os.setuid(10000)") < check.index("from capstone_agent.bounded_mcp import main")
+    assert check.index("os.setuid(10000)") < check.index("general-sdk.mjs")
+    assert index_of(steps, "chmod 0644 tools/native_presentation_template.py") < public
+
+
 def test_native_scientific_install_precedes_volatile_source_and_backend_image():
     steps = instructions((ROOT / "deploy/general-pi.Dockerfile").read_text())
     scientific = index_of(steps, "uv pip install --system --require-hashes --only-binary :all: -r configs/runtime/native-analysis.lock.txt")
@@ -140,7 +151,9 @@ def test_native_image_includes_every_published_shared_planning_resource():
     resources = ROOT / 'packages/capstone-agent/src/capstone_agent/resources'
     selected = [*resources.glob('task-planning-policy-*.md'), *resources.glob('graph-work-policy-*.json'), resources / 'task-goal-state.mjs', resources / 'task-node-return.mjs', resources / 'research-context-window.mjs', resources / 'tool-result-context.mjs']
     for resource in selected:
-        assert any(fnmatchcase(resource.relative_to(ROOT).as_posix(), pattern)
+        # The runtime tree is flattened. Copy canonical files so staging a
+        # symlink cannot leave a dangling input to the executor fingerprint.
+        assert any(fnmatchcase(resource.resolve(strict=True).relative_to(ROOT).as_posix(), pattern)
                    for pattern in sources), resource.name
 
 

@@ -498,8 +498,18 @@ App 提供生成文件的预览与下载。容量和保留期限由[应用容量
 CAPSTONE_GENERAL_NATIVE_TESTS=1 uv run --project packages/capstone-agent pytest packages/capstone-agent/tests/test_general_pi_native.py -q
 ```
 
-该检查只调用 loopback 假 Provider。它验证工具、隔离、取消和产物，不能证明真实新闻检索质量。
-真实 Provider 的回答验收仍按单独授权进行。
+该检查只使用本地模拟的 Provider，验证工具、隔离、取消和产物。仅在隔离的测试主机运行。测试期间容器需能访问宿主的临时 HTTP 端口。Linux 上若缺少 `host.docker.internal`，可先设置 `export CAPSTONE_TEST_DOCKER_GATEWAY=host-gateway`。Rootless Docker 可指定测试主机可达的私有 IPv4 地址。此配置只供测试夹具使用。
+
+同时构建当前后台镜像后，可在同一主机检查 PostgreSQL、API、三个 Worker 与通用 Pi 的实际协作。请先准备 `postgres:17-alpine` 镜像。通用 Pi 必须在独立的容器网络命名空间中安装完整的 nftables 出站规则。不要在宿主网络运行。使用非默认镜像名时修改以下标签。
+
+```sh
+CAPSTONE_WORKSPACE_IMAGE_TESTS=1 \
+CAPSTONE_WORKSPACE_BACKEND_IMAGE=capstone-backend:local \
+CAPSTONE_WORKSPACE_NATIVE_IMAGE=capstone-general-pi:local \
+uv run --project packages/capstone-agent python -m pytest packages/capstone-agent/tests/test_business_workspace_images.py -q
+```
+
+模拟响应可核对请求数、权限、交付和证据绑定。真实模型对指令的理解与内网数据质量需按[现场验收清单](reviews/2026-12-27-p0-verification.md)实测。真实 Provider 的回答验收仍按单独授权进行。
 
 App 根路径 `/` 默认进入智能体对话页；已有 `?thread=<id>` 链接继续打开对应 Thread。App 先读取 `/api/v1/thread-access`：`CAPSTONE_THREAD_OPEN_ACCESS=true` 时直接进入工作台，不输入或保存浏览器令牌。本地 Compose 默认开启；cloud-dev 在本地验收后显式开启。设为 `false` 时保留原 operator token 入口。该接口返回访问模式和安全的有效容量快照，不返回操作员或 Provider 密钥。创建 Thread 后把其 ID 写入当前 URL，刷新时恢复同一 Thread。模型目录只提交“打开 模型 ID 电网模型”，拓扑由模型状态投影同步。已完成回答可重新提交原指令作为新的 Turn，保留原回答；失败回答沿用原 Turn 的重试 Attempt。原登记案例页移到 `/old`，下面的公开案例说明均指该页面；案例受限凭证不会授予智能体 Provider 权限。
 
@@ -809,7 +819,9 @@ make test-packages
 
 `make check-types` 使用锁定的 pyright 1.1.408，standard 模式、Python 3.12 最低版本，覆盖全部生产 `src` 树，并运行 workbench check。Kernel `output.py` 保留 3 个局部 Pydantic schema-attribute override，以维持现有公开 wire 属性；这不是整包忽略。`make check-fast` 为边界、类型和单元层，`make check-integration` 为 E2E 与两项 provider-free validation，`make check-release` 再加入 package 与 source-setup 检查。所有这些 gate 不调用 provider 或使用付费凭据。
 
-仓库已配置 GitHub Actions：Linux/macOS × Python 3.12/3.14，Node 22.19.0，依次执行 setup、install-pi、doctor 和 `check-release`。这是配置说明，尚不代表远端 CI 已验证通过。
+`make check-release` 还依赖 `check-harness-formal`。先准备 [Lean 与 TLC 工具链](../tools/harness_verification/README.md)，在本机设置 `LEAN4` 和 `TLA2TOOLS_JAR`。发布打包前必须能校验定理、模型、反例和实现对照。围绕作业和指令调度的完整测试用 `make check-harness`，内含相同的形式化检查。另用 `make check-gateway-handoff DATA_GATEWAY_ROOT=../data-gateway` 在相邻仓库之间启动本地 MCP 回放。
+
+以 [GitHub Actions 工作流](../.github/workflows/verify.yml) 和对应提交的回执为准。面向 `dev` 的 PR 执行差异和文档检查。面向 `main` 或手动触发时按范围选择验证，包括 Linux 与 macOS 的发布检查。`dev` 的绿色状态不代表已跑发布验收。
 
 `make validate` 运行三层 deterministic validation：offline `task-required`、scripted-Pi `static-analysis-core`，以及绑定 `docs/test_script/测试题目答案.jsonl` 的 `static-analysis-full` 语义验收。报告分别写入 ignored `runs/validation-offline.json`、`runs/validation-scripted.json` 与 `runs/validation-static-analysis-full.json`；能力矩阵不足 100% 也会失败。语义验收比较真实工具结果事件和标准答案，不比较润色后的答案文字。
 `make validate-application` 是独立的 provider-free generic application gate，报告写入 `runs/validation-application-instantiation.json`；它验证第一领域 pandapower 的完整 Profile/Binding/Domain Pack 实例化，不选择或宣称第二个生产领域。

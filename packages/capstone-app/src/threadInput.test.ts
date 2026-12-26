@@ -3,6 +3,11 @@ import { parseInputCommand, buildInputSubmission, readInputDraft, writeInputDraf
 import {parseProductRef} from './threadProducts'
 
 describe('typed composer input', () => {
+  it('does not silently turn an unknown explicit execution mode into aligned work', () => {
+    const draft = {mode:'capstone' as const, context:{include_refs:[],exclude_refs:[]}, work_mode:'unknown' as never}
+    expect(inputDraftError(draft)).toBe('工作模式无效')
+    expect(() => buildInputSubmission('Explain',draft)).toThrow('工作模式无效')
+  })
   it('preserves the server deployment gate and rejects a non-boolean gate',()=>{
     const base={schema:'capstone-thread-input-catalog/1',revision:'r',objects:[],materials:[],resource_profiles:{},operations:[]}
     expect(parseInputCatalog({...base,resource_management:{enabled:false}}).resource_management?.enabled).toBe(false)
@@ -74,16 +79,36 @@ describe('typed composer input', () => {
     writeInputDraft('aligned-session', aligned)
     expect(readInputDraft('aligned-session')?.work_mode).toBe('aligned')
     expect(buildInputSubmission('查询变电站', aligned).work_mode).toBe('aligned')
-    expect(buildInputSubmission('查询变电站', aligned, false)).not.toHaveProperty('work_mode')
+    expect(buildInputSubmission('查询变电站', aligned, false).work_mode).toBe('standard')
     const disabled = { ...aligned, work_mode: 'standard' as const }
     writeInputDraft('disabled-session', disabled)
     expect(readInputDraft('disabled-session')?.work_mode).toBe('standard')
-    expect(buildInputSubmission('查询变电站', disabled)).not.toHaveProperty('work_mode')
+    expect(buildInputSubmission('查询变电站', disabled).work_mode).toBe('standard')
+    expect(buildInputSubmission('查询变电站', disabled, null).work_mode).toBe('standard')
+    expect(buildInputSubmission('查询变电站', { ...disabled, mode: 'pi_reference' })).not.toHaveProperty('work_mode')
     sessionStorage.setItem('invalid-session.input',JSON.stringify({...aligned,work_mode:'unverified'}))
     expect(readInputDraft('invalid-session')).toBeUndefined()
     // Default capstone text draft uses aligned execution when capability is enabled,
     // and falls back cleanly when disabled or explicitly set to standard.
     expect(buildInputSubmission('查询变电站', { mode: 'capstone', context: aligned.context }, true).work_mode).toBe('aligned')
-    expect(buildInputSubmission('查询变电站', { mode: 'capstone', context: aligned.context }, false)).not.toHaveProperty('work_mode')
+    expect(buildInputSubmission('查询变电站', { mode: 'capstone', context: aligned.context }, false).work_mode).toBe('standard')
+    expect(buildInputSubmission('查询变电站', { mode: 'capstone', context: aligned.context }, null)).not.toHaveProperty('work_mode')
   })
+})
+
+it('never converts restrictive drafts to an executable instruction',async()=>{
+  const {buildSendMessageCommand}=await import('./threadWorkProtocol')
+  const draft={mode:'capstone' as const,work_mode:'answer_only' as const,context:{include_refs:[],exclude_refs:[]}}
+  for(const published of [true,false,null]){
+    const submission=buildInputSubmission('Explain',draft,published)
+    expect(submission.work_mode).toBe('answer_only')
+    const args=['thread','run','cmd','idem','new',0,'Explain'] as const
+    expect(buildSendMessageCommand(...args,submission).payload.work_mode).toBe('answer_only')
+    expect(()=>buildSendMessageCommand(...args,submission,'source')).toThrow('仅回答')
+    expect(()=>buildSendMessageCommand(...args,{...submission,attachment_refs:['resource_'+'a'.repeat(32)]})).toThrow('仅回答')
+  }
+  for(const changed of [{...draft,mode:'pi_reference' as const},{...draft,context:{include_refs:['model'],exclude_refs:[]}}]){
+    expect(inputDraftError(changed)).toContain('仅回答')
+    expect(()=>buildInputSubmission('Explain',changed)).toThrow('仅回答')
+  }
 })

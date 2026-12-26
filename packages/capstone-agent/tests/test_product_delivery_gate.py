@@ -1016,7 +1016,7 @@ def _configure_native_executor(executor):
     return executor
 
 
-def _work_service(executor, thread_id: str):
+def _work_service(executor, thread_id: str, existing=None):
     from capstone_agent.thread_service import InMemoryThreadService
     from test_thread_postgres import _snapshot
 
@@ -1027,7 +1027,11 @@ def _work_service(executor, thread_id: str):
         active_grid_page_id=None,
         minimum_protocol_version=2,
     )
-    service = InMemoryThreadService(snapshot)
+    if existing is None:
+        service = InMemoryThreadService(snapshot)
+    else:
+        service = existing
+        service.create_thread(snapshot)
     service.set_native_executor(executor)
     service.set_material_store(MemoryObjectStore())
     return service
@@ -1274,7 +1278,12 @@ def test_runtime_pd6_failed_bash_turn_does_not_auto_fabricate_reuse():
     ) == []
 
 
-def test_runtime_pd6_continuation_artifacts_readonly_inspection_admitted_and_passes_trace_check():
+@pytest.mark.parametrize("observation", ["delivered", "started", "unrelated", "failed"])
+def test_runtime_pd6_continuation_artifacts_readonly_inspection_admitted_and_passes_trace_check(observation):
+    _check_continuation_delivery(observation, "thr_pd6_cont_readonly")
+
+
+def _check_continuation_delivery(observation, thread_id, existing=None):
     # Turn 1 delivers valid non-empty primary CSV in a Work-bound thread
     turn1_executor = _TableTestExecutor(
         answer="已生成 `station_max_peak_valley_ranking.csv`。",
@@ -1285,8 +1294,7 @@ def test_runtime_pd6_continuation_artifacts_readonly_inspection_admitted_and_pas
             ),
         },
     )
-    thread_id = "thr_pd6_cont_readonly"
-    service = _work_service(turn1_executor, thread_id)
+    service = _work_service(turn1_executor, thread_id, existing)
     claim1 = _claim_work_turn(service, thread_id, key="pd6_cont_1", text="生成主交付表")
     assert claim1.task_context is not None
     work_id = claim1.task_context.binding.work_id
@@ -1323,9 +1331,9 @@ def test_runtime_pd6_continuation_artifacts_readonly_inspection_admitted_and_pas
             files={},
             tool_events=[
                 {"type": "tool_execution_start", "tool_call_id": "call_read_1", "tool_name": "agent_resource_read"},
-                {"type": "tool_execution_end", "tool_call_id": "call_read_1", "tool_name": "agent_resource_read", "is_error": False},
-            ],
-            record_resource_delivery=True,
+                {"type": "tool_execution_end", "tool_call_id": "call_read_1", "tool_name": "agent_resource_read", "is_error": observation == "failed"},
+            ][:1 if observation == "started" else 2],
+            record_resource_delivery=observation == "delivered",
         )
     )
     res2, claim2, events2 = _run_pd6_attempt(
@@ -1335,8 +1343,14 @@ def test_runtime_pd6_continuation_artifacts_readonly_inspection_admitted_and_pas
         current=claim2,
     )
     assert res2.status == "completed"
-    assert res2.admission is not None and res2.admission["mode"] != "limited"
     turn2_completed = [ev for ev in events2 if ev["event_type"] == "attempt_completed"][-1]
+    if observation != "delivered":
+        # A tool notification is never a delivery receipt, even a successful one.
+        assert res2.admission is not None and res2.admission["mode"] == "limited"
+        assert "reuse_verified_product" not in turn2_completed["payload"]
+        assert not any(ev["event_type"] == "historical_input_delivered" for ev in events2)
+        return
+    assert res2.admission is not None and res2.admission["mode"] != "limited"
     assert turn2_completed["payload"].get("delivery_status") != "limited"
     assert turn2_completed["payload"]["reuse_verified_product"]["verified"] is True
     assert turn2_completed["payload"]["reuse_verified_product"]["artifact_id"] == published_art["artifact_id"]
@@ -1635,6 +1649,9 @@ def test_explicit_reuse_ref_crosschecks_ledger_primary_table_when_service_bound(
             },
             "verified_prior_reuse_refs": [
                 {"artifact_id": support_art["artifact_id"], "verified": True},
+                {"artifact_id": primary_art["artifact_id"], "sha256": "0" * 64, "verified": True},
+                {"artifact_id": primary_art["artifact_id"], "attempt_id": "other", "verified": True},
+                {"product_id": "product_unrelated", "verified": True},
             ],
         },
         service=service,
@@ -1695,3 +1712,29 @@ def test_incomplete_capture_seals_strips_legacy_primary_role():
     assert by_name["notes.md"]["source_status"] == "incomplete"
     assert by_name["notes.md"]["presentation_role"] == "support"
 
+
+
+def test_receipt_fallback_follows_only_contiguous_event_pages():
+    from capstone_agent.historical_input_receipts import ledger_events
+    from capstone_agent.thread_protocol import EventPage
+
+    events = tuple(SimpleNamespace(thread_id='thr', event_seq=i) for i in range(1, 4))
+    pages = [EventPage('thr', 0, 2, True, events[:2]), EventPage('thr', 2, 3, False, events[2:])]
+    cursors = []
+
+    def read(thread_id, after):
+        assert thread_id == 'thr'
+        cursors.append(after)
+        return pages[after // 2]
+
+    reader = SimpleNamespace(read_events=read)
+    assert tuple(ledger_events(reader, 'thr')) == events
+    assert cursors == [0, 2]
+    with pytest.raises(ValueError, match='incomplete'):
+        list(ledger_events(reader, 'thr', max_pages=1))
+    for bad in (replace(pages[1], next_event_seq=2), replace(pages[1], thread_id='other'),
+                replace(pages[1], events=(), next_event_seq=2, has_more=True),
+                replace(pages[1], events=(events[0],))):
+        pages[1] = bad
+        with pytest.raises(ValueError):
+            list(ledger_events(reader, 'thr'))

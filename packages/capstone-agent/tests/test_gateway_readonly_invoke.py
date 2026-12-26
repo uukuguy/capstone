@@ -145,6 +145,51 @@ def _start_server(tmp_path: Path, *, registry):
     return host, server, thread, f'http://127.0.0.1:{server.server_port}'
 
 
+def test_bad_profile_cannot_fall_back_to_legacy_memory_through_http(tmp_path: Path):
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from capstone_agent.grid_source_http import register_grid_source_routes
+    from capstone_agent.pi_delegation import HttpGeneralPiExecutor
+
+    access = _StubAccess('c', {})
+    _, server, thread, origin = _start_server(tmp_path, registry=_StubRegistry({'c': access}))
+    executor = HttpGeneralPiExecutor(origin, identity={'engine': 'pi'}, capability={}, control_token='ctrl-secret')
+    reads = []
+
+    @asynccontextmanager
+    async def connect():
+        yield SimpleNamespace(instance_identity={'instance_id': 'changed'})
+
+    def app():
+        routes = FastAPI()
+        store = SimpleNamespace(all_items=lambda *args, **kwargs: reads.append(1) or ([], []))
+        register_grid_source_routes(
+            routes, executor_provider=lambda: executor, gateway_map_store=store,
+            authorize=lambda request: setattr(request.state, 'workspace_name', 'one'),
+        )
+        return routes
+
+    url = '/api/v1/gateway-knowledge/recall?connection_id=c&instance_id=inst-c&q=demo'
+    try:
+        access.client.connect = connect
+        with TestClient(app()) as client:
+            denied = client.get(url)
+            assert denied.status_code == 503
+            assert denied.json() == {'detail': 'gateway_knowledge_unavailable'}
+            assert not reads
+            # No optional metadata support on this older gateway. The conflict
+            # must not have populated the cache or affected other workspaces.
+            del access.client.connect
+            assert client.get(url).status_code == 200
+            assert reads == [1]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_readonly_invoke_auth_validation_and_safety_guards(tmp_path: Path):
     tools = _make_tools()
 

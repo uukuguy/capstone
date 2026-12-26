@@ -183,14 +183,20 @@ def test_business_intent_needs_an_enabled_resource_reference():
     owner.close()
 
 
-def test_changed_snapshot_cannot_hide_drift_under_a_different_subset():
-    owner, adapters = _owner([], second=_Adapter([]))
+@pytest.mark.parametrize("pressure,expired", [(False, False), (True, False), (False, True), (True, True)])
+def test_changed_snapshot_cannot_hide_drift_under_a_different_subset(pressure, expired):
+    now = [0.0]
+    owner, adapters = _owner([], second=_Adapter([]), clock=lambda: now[0],
+                             idle_seconds=1, memory_pressure=lambda: pressure)
     claim = _claim(profiles=(("static", "1.0.0"), ("extra", "1.0.0")))
-    owner.prepare(_with_intent(claim, ["static@1.0.0"]))
+    current = owner.prepare(_with_intent(claim, ["static@1.0.0"]))
+    now[0] = 1.0 if expired else 0.0
     changed = replace(claim, model_context=replace(claim.model_context, model_revision="revision:sha256:" + "b" * 64))
     with pytest.raises(ValueError, match="snapshot"):
         owner.prepare(_with_intent(changed, ["extra@1.0.0"]))
     assert adapters["extra"].inputs == []
+    assert not current.closed
+    assert owner.resource_counts() == {"retained": 1, "active": 0}
     owner.close()
 
 
@@ -414,15 +420,16 @@ def test_reuse_under_pressure_protects_requested_context_before_reclaiming_other
     owner.close()
 
 
-def test_many_abandoned_threads_keep_constant_context_capacity():
-    owner, _ = _owner([], max_contexts=3)
+@pytest.mark.parametrize("pressure,retained", [(False, 3), (True, 1)])
+def test_many_abandoned_threads_keep_constant_context_capacity(pressure, retained):
+    owner, _ = _owner([], max_contexts=3, memory_pressure=lambda: pressure)
     previous = []
     for index in range(100):
         context = owner.acquire(_claim(thread_id=f'thr_{index}', run_id=f'run_{index}'))
         owner.release(context)
         previous.append(context)
         assert owner.resource_counts()['retained'] <= 3
-    assert sum(not context.closed for context in previous) == 3
+    assert sum(not context.closed for context in previous) == retained
     owner.close()
 
 
@@ -485,7 +492,7 @@ def test_selection_revision_prepares_a_replacement_context_for_the_same_model_co
 
 def test_missing_adapter_is_rejected_before_any_factory_allocates():
     log = []
-    owner, _ = _owner(log, seal=False)
+    owner, _ = _owner(log, seal=False, memory_pressure=lambda: True)
     descriptor = ModelCapabilityDescriptor("extra", "1.0.0")
     owner.catalog.register_profile(
         ModelCapabilityProfileInfo(descriptor, "Extra", ("pandapower",)),
@@ -496,6 +503,12 @@ def test_missing_adapter_is_rejected_before_any_factory_allocates():
     with pytest.raises(KeyError):
         owner.prepare(_claim(profiles=(("static", "1.0.0"), descriptor.reference)))
     assert log == []
+    claim = _claim(profiles=(("static", "1.0.0"), descriptor.reference))
+    current = owner.prepare(_with_intent(claim, ["static@1.0.0"]))
+    with pytest.raises(KeyError):
+        owner.prepare(claim)
+    assert not current.closed
+    owner.close()
 
 
 def test_failed_preparation_rolls_back_every_resource_and_allows_clean_retry():

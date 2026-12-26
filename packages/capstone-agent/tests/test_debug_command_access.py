@@ -6,6 +6,19 @@ from test_thread_http_api import _Ledger, WorkerRegistry
 from test_attempt_records import completed_task
 
 
+def test_historical_investigation_never_invents_an_unbound_gateway(monkeypatch):
+    from types import SimpleNamespace
+
+    from capstone_agent.debug_investigations import InvestigationRegister
+
+    publication = {'connection_id': 'cached', 'identity': {'instance_id': 'not_authorized'}, 'session_bound': False}
+    service = SimpleNamespace(_attempts={'attempt': {'submission': {
+        '_native_execution': {'capability': {'data_gateway': publication}}}}})
+    register = InvestigationRegister(service)
+    monkeypatch.setattr(register, 'get', lambda *_: {'observation': {'attempt_id': 'attempt'}})
+    assert register.historical_gateway('local', 'thread', 'case') is None
+
+
 def test_session_handoff_http_checks_export_and_workspace(monkeypatch):
     import json
     from io import BytesIO

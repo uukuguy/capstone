@@ -24,7 +24,7 @@ PROOFS = {"noObjectFallback", "failureHidden", "protocolSeparated", "fragmentHid
           "noticeCannotConfirm", "assessmentLinks", "unrelatedUnchanged", "qualitativeUnchanged", "boundPreserved",
           "viewExact", "independentBody", "visibleView",
           "commitImpliesAdmitted", "unadmittedAlwaysRejected", "validCommitAccepted",
-          "defaultEntersAligned", "explicitStandardFallback", "explicitAlignedPreserved",
+          "answerOnlyExact", "restrictiveNeverWidens", "defaultEntersAligned", "explicitStandardFallback", "explicitAlignedPreserved",
           "nonCapstoneNeverUpgrades", "nonTextNeverUpgrades",
           "unrelatedCommandBindsNone", "specificNeverBulk", "bulkOverridesSpecific",
           "bindingRequiresExplicitSignal",
@@ -40,6 +40,8 @@ FAULTS = [
     ("commitImpliesAdmitted", "&& admitted && draftOk", "&& admitted"),
     ("validCommitAccepted", "then .accept", "then .rejectRetry"),
     ("defaultEntersAligned", "if isCapstone && isText then .aligned else .standard", "if isCapstone && isText then .standard else .standard"),
+    ("answerOnlyExact", "if isCapstone && isText then .answer_only", "if isCapstone || isText then .answer_only"),
+    ("restrictiveNeverWidens", "then .answer_only else .reject", "then .answer_only else .standard"),
     ("explicitStandardFallback", "| .standard => .standard", "| .standard => .aligned"),
     ("explicitAlignedPreserved", "| .aligned => .aligned", "| .aligned => .standard"),
     ("nonCapstoneNeverUpgrades", "if isCapstone && isText then .aligned", "if isText then .aligned"),
@@ -200,37 +202,37 @@ def routes(lean):
             raise AssertionError(f"Unexpected commit gate decision {line}")
         commits[tuple(value == "true" for value in flags)] = tag
     entries = {}
-    for (c, t, req), line in zip(product(("false", "true"), ("false", "true"), ("omitted", "aligned", "standard")), values[184:196], strict=True):
+    for (c, t, req), line in zip(product(("false", "true"), ("false", "true"), ("omitted", "aligned", "standard", "answer_only")), values[184:200], strict=True):
         tag = line.split(".")[-1]
-        if tag not in {"aligned", "standard"} or line != f"{c} {t} Reader.RequestedMode.{req} Reader.AdmittedMode.{tag}":
+        if tag not in {"aligned", "standard", "answer_only", "reject"} or line != f"{c} {t} Reader.RequestedMode.{req} Reader.AdmittedMode.{tag}":
             raise AssertionError(f"Unexpected entry mode decision {line}")
         entries[(c == "true", t == "true", req)] = tag
     mat_bindings = {}
-    for flags, line in zip(product(("false", "true"), repeat=4), values[196:212], strict=True):
+    for flags, line in zip(product(("false", "true"), repeat=4), values[200:216], strict=True):
         tag = line.split(".")[-1]
         if tag not in {"none", "specific", "bulk"} or line != f"{' '.join(flags)} Reader.MaterialBindMode.{tag}":
             raise AssertionError(f"Unexpected material binding decision {line}")
         mat_bindings[tuple(value == "true" for value in flags)] = tag
     work_deliver = {}
-    for flags, line in zip(product(("false", "true"), repeat=4), values[212:228], strict=True):
+    for flags, line in zip(product(("false", "true"), repeat=4), values[216:232], strict=True):
         prefix = " ".join(flags) + " "
         if line not in (prefix + "true", prefix + "false"):
             raise AssertionError(f"Unexpected work deliver decision {line}")
         work_deliver[tuple(value == "true" for value in flags)] = line == prefix + "true"
     work_changes = {}
-    for flags, line in zip(product(("false", "true"), repeat=4), values[228:244], strict=True):
+    for flags, line in zip(product(("false", "true"), repeat=4), values[232:248], strict=True):
         prefix = " ".join(flags) + " "
         if line not in (prefix + "true", prefix + "false"):
             raise AssertionError(f"Unexpected work changes decision {line}")
         work_changes[tuple(value == "true" for value in flags)] = line == prefix + "true"
     repair_routes = {}
-    for flags, line in zip(product(("false", "true"), repeat=4), values[244:260], strict=True):
+    for flags, line in zip(product(("false", "true"), repeat=4), values[248:264], strict=True):
         tag = line.split(".")[-1]
         if tag not in {"toolOnly", "directTextOnly", "workOrDirectText"} or line != f"{' '.join(flags)} Reader.RepairRoute.{tag}":
             raise AssertionError(f"Unexpected repair route decision {line}")
         repair_routes[tuple(value == "true" for value in flags)] = tag
     open_loader = {}
-    for flags, line in zip(product(("false", "true"), repeat=4), values[260:], strict=True):
+    for flags, line in zip(product(("false", "true"), repeat=4), values[264:], strict=True):
         prefix = " ".join(flags) + " "
         if line not in (prefix + "true", prefix + "false"):
             raise AssertionError(f"Unexpected open tool loader decision {line}")
@@ -266,7 +268,7 @@ def main():
     py += "".join(f"    {key!r}: {tag!r},\n" for key, tag in views.items()) + "}\n"
     py += "\n# Non-empty body, protocol tag present, metadata-only JSON, presentation admitted, draft check passed.\nCOMMIT_GATE = {\n"
     py += "".join(f"    {key!r}: {tag!r},\n" for key, tag in commits.items()) + "}\n"
-    py += "\n# Capstone runtime, plain text input, requested work_mode (omitted/aligned/standard).\nENTRY_MODE = {\n"
+    py += "\n# Capstone runtime, plain text input, requested work_mode (omitted/aligned/standard/answer_only).\nENTRY_MODE = {\n"
     py += "".join(f"    {key!r}: {tag!r},\n" for key, tag in entries.items()) + "}\n"
     py += "\n# Explicit variable, explicit resource id, dynamic CAPSTONE_INPUT_ prefix, task resources root.\nMATERIAL_BINDING_ROUTES = {\n"
     py += "".join(f"    {key!r}: {tag!r},\n" for key, tag in mat_bindings.items()) + "}\n"

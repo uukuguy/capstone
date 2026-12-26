@@ -234,12 +234,12 @@ export default function GatewayInstanceDossier({
             )}
             <span>{entry.url}</span>
             {(dossier?.catalog_revision || catalogRevision) && (
-              <span>· catalog_revision: {dossier?.catalog_revision || catalogRevision}</span>
+              <span>· 工具发布版本 {dossier?.catalog_revision || catalogRevision}</span>
             )}
-            <span>· 实例标识: {instanceId}</span>
+            <span>· 实例标识 {instanceId}</span>
           </div>
           <p className="gid-details-note">
-            跨会话自动沉淀的参考先验（对象/指标、取数配方、口径卡与数据特征），新会话首轮自动加载以跳过盲目摸排；当轮结论仍由网关权威回执核验。
+            使用已授权网关时按需读取本工作区的历史经验。待复核的配方和数据特征不会自动加载。当前结论仍需本轮网关回执支持。
           </p>
         </section>
       )}
@@ -327,9 +327,9 @@ export default function GatewayInstanceDossier({
                         <div className="gid-item-title">
                           <strong>{recipe.title}</strong>
                           <span className={`gid-pill ${recipe.status === 'needs_revalidation' ? 'is-gap' : 'is-verified'}`}>
-                            {recipe.status === 'needs_revalidation' ? '版本已变更 · 待自动重验' : `有效 · 复用 ${recipe.hit_count} 次`}
+                            {recipe.status === 'needs_revalidation' ? '待复核 · 暂停自动加载' : `有效 · 复用 ${recipe.hit_count} 次`}
                           </span>
-                          {recipe.pinned && <span className="gid-pill is-knowledge">已置顶优先召回</span>}
+                          {recipe.pinned && <span className="gid-pill is-knowledge">{recipe.status === 'needs_revalidation' ? '已置顶' : '已置顶优先召回'}</span>}
                         </div>
                         <span className="gid-item-time">最近验证：{formatTime(recipe.last_verified_at)}</span>
                       </div>
@@ -360,7 +360,8 @@ export default function GatewayInstanceDossier({
                       )}
 
                       <div className="gid-item-foot">
-                        <span>版本指纹：{recipe.catalog_revision || '未声明'}</span>
+                        <span>工具发布版本 {recipe.catalog_revision || '未声明'}</span>
+                        {recipe.data_catalog_revision && <span>业务目录版本 {recipe.data_catalog_revision}</span>}
                         <div className="gid-item-actions">
                           {!readOnly && (
                             <>
@@ -437,7 +438,8 @@ export default function GatewayInstanceDossier({
                         <div className="gid-item-title">
                           <strong>{q.title}</strong>
                           <span className={`gid-pill ${q.quirk_type === 'pitfall' ? 'is-gap' : 'is-knowledge'}`}>{quirkTypeLabel(q.quirk_type)}</span>
-                          {q.pinned && <span className="gid-pill is-verified">已置顶</span>}
+                          {q.status === 'needs_revalidation' && <span className="gid-pill is-gap">待复核 · 暂停自动加载</span>}
+                          {q.pinned && <span className="gid-pill is-knowledge">已置顶</span>}
                         </div>
                         <span className="gid-item-time">观测 {q.observed_count} 次 · {formatTime(q.last_observed_at)}</span>
                       </div>
@@ -519,7 +521,8 @@ export default function GatewayInstanceDossier({
                   <div><dt>实例名称</dt><dd>{profile?.instance_name || label}</dd></div>
                   <div><dt>数据源</dt><dd>{profile?.data_source_summary || entry.identity?.data_source_label || '未声明'}</dd></div>
                   <div><dt>MCP 服务</dt><dd>{[entry.identity?.server_name, entry.identity?.server_version].filter(Boolean).join(' ') || '未声明'}</dd></div>
-                  <div><dt>契约版本指纹</dt><dd>{profile?.catalog_revision || catalogRevision || '尚未同步'}</dd></div>
+                  <div><dt>工具发布版本</dt><dd>{dossier?.catalog_revision || catalogRevision || '尚未同步'}</dd></div>
+                  <div><dt>业务目录版本</dt><dd>{profile?.catalog_revision || '尚未同步'}</dd></div>
                   <div><dt>网关当前目录</dt><dd>{directoryAvailable
                     ? `${atlas?.total_object_types} 个对象域 · ${atlas?.total_type_relations} 条表级关系 · 本空间已探索 ${atlas?.explored_object_types} 个域`
                     : `暂不可用，仅显示本空间记录的 ${workspaceCount} 个对象域`}</dd></div>

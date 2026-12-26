@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import sqlite3
-from typing import Any, Mapping, Sequence
+from typing import Any, Mapping, NotRequired, Sequence, TypedDict
 
 DOSSIER_SCHEMA = 'capstone-gateway-dossier/1'
 PROPOSAL_SCHEMA = 'gateway-slice-view-proposal/1'
@@ -113,6 +113,10 @@ def _scrub_parameter_template(arguments: Any) -> dict[str, Any]:
     return template
 
 
+def _mapping(value: Any) -> Mapping[str, Any]:
+    return value if isinstance(value, Mapping) else {}
+
+
 def _extract_entities_and_metrics(data: Mapping[str, Any], arguments: Mapping[str, Any]) -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
     entities: dict[tuple[str, str], dict[str, str]] = {}
     metrics: dict[str, dict[str, Any]] = {}
@@ -152,7 +156,7 @@ def _extract_entities_and_metrics(data: Mapping[str, Any], arguments: Mapping[st
 
     obj = data.get('object')
     if isinstance(obj, Mapping):
-        ref = obj.get('object_ref') if isinstance(obj.get('object_ref'), Mapping) else {}
+        ref = _mapping(obj.get('object_ref'))
         add_entity(ref.get('object_type') or obj.get('object_type'), ref.get('object_id') or obj.get('object_id'), obj.get('name'))
 
     for key in ('object_ref', 'target_object'):
@@ -173,7 +177,7 @@ def _extract_entities_and_metrics(data: Mapping[str, Any], arguments: Mapping[st
             if not isinstance(item, Mapping):
                 continue
             mid = item.get('measurement_id') or item.get('metric_id') or item.get('meas_id')
-            ev = item.get('source_evidence') if isinstance(item.get('source_evidence'), Mapping) else {}
+            ev = _mapping(item.get('source_evidence'))
             add_metric(
                 mid,
                 item.get('name') or item.get('label') or item.get('metric_name'),
@@ -250,19 +254,22 @@ def extract_dossier_observations(
         or (call_trace or {}).get('registered_tool_name'),
         160,
     ) or 'gateway_tool'
-    arguments = (call_trace or {}).get('arguments') if isinstance((call_trace or {}).get('arguments'), Mapping) else {}
+    arguments = _mapping((call_trace or {}).get('arguments'))
     observed_at = _clean_text(receipt.get('observed_at'), 64) or _now()
     output_sha = _clean_text(receipt.get('output_sha256'), 128)
     status = _clean_text(content.get('status'), 32) or 'unknown'
-    data = content.get('data') if isinstance(content.get('data'), Mapping) else {}
-    provenance = content.get('provenance') if isinstance(content.get('provenance'), Mapping) else {}
+    data = _mapping(content.get('data'))
+    provenance = _mapping(content.get('provenance'))
     resolved_rev = (
         _clean_text(catalog_revision, 128)
         or _clean_text((call_trace or {}).get('catalog_revision'), 128)
         or _clean_text(provenance.get('catalog_revision'), 128)
         or ''
     )
-    schema_fp = _clean_text(provenance.get('schema_fingerprint'), 128) or ''
+    scope = experience_scope(provenance)
+    # Preserve the identifiers of legacy observations. New observations from
+    # two sources on the same connection must not share receipts or pin counts.
+    source_key = [scope['source_instance']] if scope['source_instance'] else []
 
     recipes: list[dict[str, Any]] = []
     quirks: list[dict[str, Any]] = []
@@ -270,7 +277,7 @@ def extract_dossier_observations(
 
     def add_quirk(quirk_type: str, target: str, title: str, summary: str, details: Mapping[str, Any] | None = None) -> None:
         target_s = _clean_text(target, 128) or tool_name
-        qid = _digest([quirk_type, target_s, tool_name], 'qrk')
+        qid = _digest([quirk_type, target_s, tool_name, *source_key], 'qrk')
         quirks.append({
             'id': qid,
             'kind': 'quirk',
@@ -281,7 +288,7 @@ def extract_dossier_observations(
             'tool': tool_name,
             'details': {k: v for k, v in (details or {}).items() if isinstance(k, str) and v is not None},
             'catalog_revision': resolved_rev,
-            'schema_fingerprint': schema_fp,
+            **scope,
             'observed_count': 1,
             'pinned': False,
             'status': 'active',
@@ -313,7 +320,7 @@ def extract_dossier_observations(
         ]
         if entities or metrics or template:
             recipes.append({
-                'id': _digest(recipe_key, 'rcp'),
+                'id': _digest([*recipe_key, *source_key], 'rcp'),
                 'kind': 'recipe',
                 'title': _recipe_title(tool_name, entities, metrics, template),
                 'tool': tool_name,
@@ -322,7 +329,7 @@ def extract_dossier_observations(
                 'parameter_template': template,
                 **({'sample_grain': sample_grain} if type(sample_grain) in (int, str) else {}),
                 'catalog_revision': resolved_rev,
-                'schema_fingerprint': schema_fp,
+                **scope,
                 'hit_count': 1,
                 'pinned': False,
                 'status': 'active',
@@ -445,6 +452,35 @@ def extract_dossier_observations(
             )
 
     return {'recipes': recipes, 'quirks': quirks, 'invalidate_tools': list(dict.fromkeys(invalidate_tools))}
+
+
+class ExperienceScope(TypedDict):
+    source_instance: str | None
+    data_catalog_revision: NotRequired[str | None]
+    schema_fingerprint: NotRequired[str | None]
+
+
+def experience_scope(profile: Mapping[str, Any] | None) -> ExperienceScope:
+    """Keep the data catalog and schema distinct from the frozen MCP publication."""
+    info = profile or {}
+    scope = ExperienceScope(source_instance=_clean_text(info.get('source_instance'), 128))
+    if revision := _clean_text(info.get('catalog_revision'), 128):
+        scope['data_catalog_revision'] = revision
+    if fingerprint := _clean_text(info.get('schema_fingerprint'), 128):
+        scope['schema_fingerprint'] = fingerprint
+    return scope
+
+
+def experience_current(item, *, source_instance=None, data_catalog_revision=None, schema_fingerprint=None):
+    from .turn_policy import prior_eligible
+    # Only a legacy, unscoped reader may use legacy unscoped experience.
+    scoped = bool(source_instance or data_catalog_revision or schema_fingerprint)
+    return prior_eligible(
+        item.get('status', 'active') == 'active' and not item.get('revision_mismatch'),
+        (item.get('source_instance') or None) == source_instance,
+        not scoped or (item.get('data_catalog_revision') or None) == data_catalog_revision,
+        not scoped or (item.get('schema_fingerprint') or None) == schema_fingerprint,
+    )
 
 
 def merge_dossier_item(existing: Mapping[str, Any] | None, incoming: Mapping[str, Any]) -> dict[str, Any]:

@@ -376,7 +376,9 @@ def native_pi_launch(*, command: tuple[str, ...], workspace: Path, config_root: 
             settings[key] = entries
         sdk_values['settings'] = settings
         sdk_values['model'] = model
-        sdk_values['extensions'] = [str(context_extension), str(Path(__file__).parent / 'resources/general-mcp.mjs')]
+        sdk_values['extensions'] = [str(context_extension)]
+        if not sdk_values.get('answerOnly'):
+            sdk_values['extensions'].append(str(Path(__file__).parent / 'resources/general-mcp.mjs'))
         if sdk_values.get('researchChannelPath'):
             sdk_values['extensions'].append(str(Path(__file__).parent / 'resources/general-research.mjs'))
         for material in sdk_values.pop('selectedTaskMaterials', []):
@@ -531,11 +533,12 @@ class GeneralPiProcess:
 
     def __init__(self, command: tuple[str, ...], environment: Mapping[str, str], workspace: Path,
                  *, uid: int | None = None, required_tools: tuple[str, ...] = ('bash', 'read', 'write', 'edit'),
-                 forbidden_tools: tuple[str, ...] = ()) -> None:
+                 forbidden_tools: tuple[str, ...] = (), answer_only: bool = False) -> None:
         self.command, self.environment, self.workspace = command, dict(environment), workspace
         if uid is not None and (type(uid) is not int or not 10000 <= uid < 2**31):
             raise ValueError('General Pi task privilege is invalid')
         self.uid = uid
+        self.answer_only = answer_only
         self.required_tools, self.forbidden_tools = frozenset(required_tools), frozenset(forbidden_tools)
         if (self.required_tools & self.forbidden_tools
                 or any(not isinstance(name, str) or not name for name in (*required_tools, *forbidden_tools))):
@@ -730,7 +733,7 @@ class GeneralPiProcess:
                         event = notice
                 if event.get('type') == 'general_pi_inventory':
                     tools = event.get('tools')
-                    if (not isinstance(tools, list) or len(tools) > 128
+                    if (not isinstance(tools, list) or len(tools) > 128 or self.answer_only and tools
                             or any(not isinstance(tool, str) or len(tool) > 128 for tool in tools)
                             or not self.required_tools <= set(tools) or self.forbidden_tools & set(tools)):
                         raise ValueError('General Pi tool inventory does not match execution role')
@@ -740,6 +743,8 @@ class GeneralPiProcess:
                         completed_answer = ''
                         return ''
                     continue
+                if self.answer_only and event.get('type') in {'tool_execution_start', 'tool_execution_end', 'work_request'}:
+                    raise ValueError('Unexpected operation during answer-only execution')
                 if event.get('type') == 'response' and event.get('success') is False:
                     if event.get('code') in {'capacity_exceeded', 'research_capacity_exceeded'}:
                         capacity = event.get('capacity', {})

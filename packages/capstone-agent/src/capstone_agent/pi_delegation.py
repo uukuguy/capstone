@@ -314,6 +314,11 @@ class PiTaskRequest:
             if self.business_context is None:
                 raise ValueError('native context requires typed Pi input')
             object.__setattr__(self, 'native_context', _freeze(checked_native_context(self.native_context)))
+            if self.native_context.get('work_mode') == 'answer_only' and (
+                    self.input is None or self.input['kind'] != 'text' or self.dependency_results
+                    or any(v is not None for v in (self.domain_tools, self.research_binding, self.skill_scope,
+                            self.structural_context, self.managed_workspace))):
+                raise ValueError('Answer-only tasks cannot carry tools or research context')
         if self.research_binding is not None:
             from .native_research_bridge import checked_binding
             if self.business_context is None:

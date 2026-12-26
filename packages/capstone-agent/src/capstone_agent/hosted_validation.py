@@ -4,8 +4,8 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Mapping
 from urllib.parse import urlsplit
-from urllib.request import urlopen
 
+from capstone_agent.internal_http import urlopen
 from capstone_agent.kernel_pi_session import PreparedKernelSessionBuilder
 
 

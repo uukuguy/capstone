@@ -1,3 +1,5 @@
+2026-12-27 [PR #865](https://github.com/uukuguy/capstone/pull/865) [shared-agent P0](../reviews/2026-12-27-p0-verification.md) 从 `dev 5126a8e74` 联调。配套版本见[Data Gateway `4f71669` 的发布记录](https://github.com/uukuguy/data-gateway/blob/4f71669671090ad2ba98118c17b1f0dea221e653/docs/validation/2026-12-27-p0-release.md)。涉及前端、嵌入包、后台、执行器及专业包入口元数据。完整构建，先网关后应用，回读运行版本后再更新部署记录。本次没有部署。
+
 2026-12-19 [状态驱动调度](../reviews/2026-12-18-work-runtime.md)和[原生执行器](../reviews/2026-12-18-work-harness.md)已合入 dev，代码至 #790 `a306731b0`。本机验证已覆盖独立后继、发送许可、改令、迟到回执、授权交接和无进展恢复。现有默认值不变。[真实业务及授权对照](../reviews/2026-12-18-work-validation.md)保留未通过的条件。下列记录按各自日期反映当时状态。
 
 2026-12-18 [原生执行接入 F](../reviews/2026-12-18-work-harness.md)已通过真实 SDK 回环。PR #757 远端复跑通过。真实模型与网关对照待验。

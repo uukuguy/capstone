@@ -57,6 +57,8 @@ export type GatewayDossierRecipe = {
   metric_bindings: Array<{ measurement_id: string; label: string; unit?: string; source_table?: string; matched_by?: string; catalog_table_mismatch?: boolean }>
   parameter_template: Record<string, unknown>
   sample_grain?: number | string
+  source_instance?: string | null
+  data_catalog_revision?: string
   catalog_revision?: string
   schema_fingerprint?: string
   hit_count: number
@@ -78,6 +80,8 @@ export type GatewayDossierQuirk = {
   summary: string
   tool?: string
   details?: Record<string, unknown>
+  source_instance?: string | null
+  data_catalog_revision?: string
   catalog_revision?: string
   observed_count: number
   pinned?: boolean

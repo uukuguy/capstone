@@ -26,11 +26,18 @@ def postgres_thread_service() -> Generator[tuple[PostgresThreadService, str], No
     if not dsn:
         pytest.skip("CAPSTONE_TEST_DATABASE_URL is required")
     service = PostgresThreadService(dsn)
-    service.initialize()
     thread_id = "thr_test_" + uuid.uuid4().hex[:16]
-    yield service, thread_id
-    with psycopg.connect(dsn) as connection:
-        connection.execute("DELETE FROM capstone_threads WHERE thread_id = %s", (thread_id,))
+    try:
+        service.initialize()
+        try:
+            yield service, thread_id
+        finally:
+            # Use this fixture's own session even under connection pressure.
+            # A leaked run_id would invalidate every subsequent admission.
+            with service._pool.connection() as connection:
+                connection.execute("DELETE FROM capstone_threads WHERE thread_id = %s", (thread_id,))
+    finally:
+        service._pool.close()
 
 
 def _snapshot(thread_id: str) -> ThreadSnapshot:
@@ -655,6 +662,53 @@ def test_postgres_context_integrity_fails_closed_before_runtime_claim(
     assert event.payload["reason"] == "model_context_snapshot_unavailable"
 
 
+@pytest.mark.parametrize("damage", ["object", "json_null", "context_id", "selection"])
+def test_native_claim_never_treats_corrupt_model_metadata_as_an_empty_selection(
+    postgres_thread_service, damage,
+):
+    from dataclasses import replace
+    from test_enterprise_normal_chat import native_executor
+    from test_thread_work_execution import command
+
+    service, thread_id = postgres_thread_service
+    service.create_thread(replace(_snapshot(thread_id), active_model_context=None,
+                                  active_grid_page_id=None, minimum_protocol_version=2))
+    service.set_native_executor(native_executor())
+    submission = command(service, thread_id, "send_message", "first", payload={"text": "Hello"})
+    assert service.submit_command(submission).status == "accepted"
+    with psycopg.connect(service.dsn) as connection:
+        if damage in {"object", "json_null"}:
+            connection.execute(
+                "UPDATE capstone_thread_attempts SET model_context_snapshot = %s::jsonb WHERE thread_id = %s",
+                ("{}" if damage == "object" else "null", thread_id),
+            )
+        elif damage == "context_id":
+            connection.execute(
+                "UPDATE capstone_thread_attempts SET model_context_id = 'ctx_stale' WHERE thread_id = %s",
+                (thread_id,),
+            )
+        else:
+            connection.execute(
+                "UPDATE capstone_thread_attempts SET selection_revision = 'sel_stale' WHERE thread_id = %s",
+                (thread_id,),
+            )
+    assert service.claim_attempt("worker", 30, implementation_family="native") is None
+    assert service.snapshot(thread_id).current_attempt is None
+    events = service.read_events(thread_id, 0).events
+    assert all(event.event_type != "attempt_started" for event in events)
+    assert events[-1].event_type == "attempt_interrupted"
+    assert events[-1].payload["reason"] == "model_context_snapshot_unavailable"
+    assert service.claim_attempt("worker", 30, implementation_family="native") is None
+    work, = service.snapshot(thread_id).works
+    following = command(service, thread_id, "send_message", "second", work_id=work["work_id"],
+                        revision=work["revision"], payload={"text": "Continue"})
+    assert service.submit_command(following).status == "accepted"
+    successor = service.claim_attempt("worker", 30, implementation_family="native")
+    assert successor is not None and successor.attempt.attempt_id != events[-1].attempt_id
+    assert successor.instruction == "Continue"
+    service.finish_attempt(successor, phase="completed", payload={"answer": "Ready"})
+
+
 def test_postgres_application_transition_reconstructs_state_and_is_idempotent(
     postgres_thread_service: tuple[PostgresThreadService, str],
 ) -> None:
@@ -821,7 +875,6 @@ def test_recover_native_delivery_after_confirmed_worker_exit(postgres_thread_ser
 
     from capstone_agent.artifacts import MemoryObjectStore
     from capstone_agent.native_artifact_projection import artifact_object_key, native_artifact_page
-    from capstone_agent.answer_presentation import UNCONFIRMED
     from capstone_agent.native_owner_recovery import observe_lost_contact, recover_exited_native_deliveries
     from capstone_agent.pi_delegation import PiTaskResult
 
@@ -880,8 +933,12 @@ def test_recover_native_delivery_after_confirmed_worker_exit(postgres_thread_ser
         'attempt_interrupted', 'attempt_completed', 'attempt_delivery_recovered',
     }] == ['attempt_interrupted', 'attempt_delivery_recovered']
     public = events[-1].payload
-    assert public['answer'] == (UNCONFIRMED if damaged else 'Recovered delivery')
+    # Recovery persisted and verified both files. An unreadable answer may
+    # report those files but must not certify completion or expose the envelope.
+    expected = '本次已保存过程文件。请打开本条回复下方的文件卡片查看。最终结果仍需确认。'
+    assert public['answer'] == (expected if damaged else 'Recovered delivery')
     if damaged:
+        assert raw not in public['answer']
         assert public['admission']['mode'] == 'limited'
         assert 'answer_core_summary' not in public and 'work_fulfillment' not in public
     published = native_artifact_page(service, thread_id, attempt_id, include_presentation=False)['artifacts']
@@ -889,17 +946,32 @@ def test_recover_native_delivery_after_confirmed_worker_exit(postgres_thread_ser
     assert all(service._material_objects.get(artifact_object_key(item), 6) == b'report' for item in published)
 
 
-def test_native_delivery_scan_prioritizes_unchecked_attempts(postgres_thread_service):
+@pytest.mark.parametrize("observation", ["delivered", "unrelated"])
+def test_prior_table_reuse_checks_this_attempt_in_postgres(postgres_thread_service, observation):
+    from test_product_delivery_gate import _check_continuation_delivery
+    service, thread_id = postgres_thread_service
+    _check_continuation_delivery(observation, thread_id, service)
+
+
+def test_native_delivery_scan_prioritizes_unchecked_attempts(postgres_thread_service, request):
     from hashlib import sha256
 
     service, thread_id = postgres_thread_service
+    children = []
+
+    def remove_recovery_fixtures():
+        with service._connect() as connection:
+            connection.execute("DELETE FROM capstone_threads WHERE thread_id = ANY(%s)", (children,))
+
+    request.addfinalizer(remove_recovery_fixtures)
 
     def lose_contact(suffix):
         thread = thread_id + '_' + suffix
-        run_id = 'run_recovery_' + suffix
+        run_id = 'run_recovery_' + thread
         document = _snapshot(thread).to_document()
         document['run']['run_id'] = run_id
         service.create_thread(ThreadSnapshot.from_document(document))
+        children.append(thread)
         assert service.submit_command({**_command(thread), 'run_id': run_id,
                                        'command_id': 'cmd_' + suffix}).status == 'accepted'
         claim = service.claim_attempt('native-owner', 30)

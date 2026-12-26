@@ -118,6 +118,33 @@ def test_match_feature_timestamp_forbids_silent_nearby_substitution_and_unready_
     assert res_unready["case"] is None
 
 
+@pytest.mark.parametrize("fraction", ["000001", "010", "029999", "0000001"])
+def test_display_rounding_never_admits_a_different_instant(fraction):
+    target = "2026-12-18T12:38:00+08:00"
+    candidate = _full_case_row(obs_time=f"2026-12-18T12:38:00.{fraction}+08:00", thermal_rating_verified=True)
+    result = match_feature_timestamp_to_cases(target, [candidate])
+    assert not result["admitted"] and not result["overload_claim_allowed"]
+    assert result["reason"] == "no_exact_timestamp_match" and result["case"] is None
+    assert all(item["delta_minutes"] != 0.0 for item in result["candidates"])
+
+
+def test_exact_case_needs_one_eligible_authority_target():
+    target = "2026-12-18T04:38:00Z"
+    first = _full_case_row(thermal_rating_verified=True)
+    other = _full_case_row(case_id="b" * 64)
+    for cases in ([first, other], [other, first]):
+        result = match_feature_timestamp_to_cases(target, cases)
+        assert result["reason"] == "ambiguous_exact_timestamp_match"
+        assert not result["admitted"] and not result["overload_claim_allowed"]
+        assert result["case"] is None and len(result["candidates"]) == 2
+    unknown = dict(other)
+    unknown.pop("demo_only")
+    assert not match_feature_timestamp_to_cases(target, [unknown])["admitted"]
+    assert not match_feature_timestamp_to_cases(target, [first], gateway_bound=1)["admitted"]
+    chosen = match_feature_timestamp_to_cases(target, [unknown, first])
+    assert chosen["admitted"] and chosen["matched_case_id"] == first["case_id"]
+
+
 def test_stage_national_case_blocks_read_when_real_power_flow_not_ready(tmp_path: Path):
     install_binding(tmp_path, "t1", "a1", authority="grid-simulator")
     called_tools: list[str] = []

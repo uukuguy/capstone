@@ -182,7 +182,7 @@ def test_standard_mode_gets_gateway_knowledge_without_checkpoint(tmp_path: Path,
         'contextFiles': [],
     }
     _configure_gateway_knowledge(tmp_path, request, sdk_config, binding)
-    _configure_alignment(tmp_path, request, sdk_config, binding)
+    _configure_alignment(request, sdk_config)
 
     # Standard mode receives advisory gatewayKnowledge + agent_workspace_memory, NOT agent_align_checkpoint
     assert 'gatewayKnowledge' in sdk_config
@@ -250,6 +250,8 @@ def test_automatic_gateway_handshake_refreshes_by_revision_without_copying_works
     binding = dict(connection_id='c', instance_id='i')
     seed('two', binding, 's')
     seed('other', binding, 'wrong')
+    seed('changed', binding, 's', data_catalog_revision='new')
+    seed('wrong-schema', binding, 's', schema_fingerprint='unexpected')
     client = TestClient(app)
     def dossier():
         return client.get('/api/v1/gateway-knowledge/dossier?connection_id=c&instance_id=i').json()
@@ -538,3 +540,89 @@ def test_instance_profile_normalization_and_grid_industry_default_units() -> Non
     assert 'SG_CON_PWRGRID_B' in scoped['prior_text']
     assert 'SG_SYS_MEAS_B' not in scoped['prior_text']
     assert len(scoped['prior_hits']['atlas']) == 1
+
+
+def test_metadata_resource_requires_one_bounded_response_for_the_bound_instance():
+    import asyncio
+    from contextlib import asynccontextmanager
+    import json
+    from capstone_agent.gateway_instance_dossier import INSTANCE_PROFILE_RESOURCE, MAX_PROFILE_BYTES
+    from capstone_agent.gateway_metadata import read_metadata
+
+    profile = dict(schema="gateway-instance-profile/1", instance_id="i", source_instance="s")
+    live = {"instance_id": "i"}
+    results = [SimpleNamespace(uri=INSTANCE_PROFILE_RESOURCE, text=json.dumps(profile))]
+    calls = []
+
+    async def read(uri):
+        calls.append(str(uri))
+        return SimpleNamespace(contents=results)
+
+    @asynccontextmanager
+    async def connect():
+        yield SimpleNamespace(instance_identity=live, session=SimpleNamespace(read_resource=read))
+
+    access = SimpleNamespace(client=SimpleNamespace(connect=connect))
+    assert asyncio.run(read_metadata(access, "i")) == profile
+    assert asyncio.run(read_metadata(access, "other")) == {}
+    assert calls == [INSTANCE_PROFILE_RESOURCE]
+    assert asyncio.run(read_metadata(access, "i", directory=True)) == {}
+    results.append(results[0])
+    assert asyncio.run(read_metadata(access, "i")) == {}
+    results.pop()
+    results[0].uri = "gateway://unrelated/v1"
+    assert asyncio.run(read_metadata(access, "i")) == {}
+    results[0].uri = INSTANCE_PROFILE_RESOURCE
+    for invalid in (dict(profile, instance_id="another"), dict(profile, instance_id=" i"),
+                    dict(profile, source_instance=" s"), dict(profile, schema_fingerprint=None),
+                    dict(profile, catalog_revision=17), dict(profile, provider_id="a\nb"),
+                    dict(profile, description="x" * MAX_PROFILE_BYTES)):
+        results[0].text = json.dumps(invalid)
+        assert asyncio.run(read_metadata(access, "i")) == {}
+    results[0].text = '{"instance_id":"other",' + json.dumps(profile)[1:]
+    assert asyncio.run(read_metadata(access, "i")) == {}
+    assert asyncio.run(read_metadata(SimpleNamespace(), "i")) is None
+
+
+def test_automatic_recall_excludes_other_sources_stale_or_unverified_experience_even_if_pinned(tmp_path):
+    from capstone_agent.gateway_instance_dossier import experience_scope
+
+    binding = {"connection_id": "conn", "instance_id": "same"}
+    store = SqliteGatewayDossierStore(tmp_path / "dossier.sqlite3")
+    scope = dict(source_instance="alpha", catalog_revision="data-v1", schema_fingerprint="schema-a")
+
+    def observe(origin):
+        content = _anhui_content()
+        content["provenance"].update(origin)
+        store.observe("ws", binding, content, _anhui_receipt("sha256:" + origin["source_instance"]),
+                      call_trace={"tool_name": "query_measurement_series", "arguments": {"object_id": "0101340000"}},
+                      catalog_revision="tool-v1")
+
+    observe(scope)
+    observe(dict(scope, source_instance="beta"))
+    listed = store.list_items("ws", binding, current_catalog_revision="tool-v1")
+    assert len(listed["recipes"]) == 2 and all(r["hit_count"] == 1 for r in listed["recipes"])
+    assert {r["source_instance"] for r in listed["recipes"]} == {"alpha", "beta"}
+    assert all(r["catalog_revision"] == "tool-v1" and r["data_catalog_revision"] == "data-v1"
+               for r in listed["recipes"])
+    for items in (listed["recipes"], listed["quirks"]):
+        for item in items:
+            item["pinned"] = True
+
+    def recall(info):
+        return recall_prior([], [], [], "安徽电网", recipes=listed["recipes"], quirks=listed["quirks"],
+                            **experience_scope(info))
+
+    current = recall(scope)
+    assert len(current["snapshot"]["recipes"]) == 1
+    assert current["snapshot"]["quirks"]
+    for bad in (None, dict(scope, catalog_revision="tool-v1"), dict(scope, source_instance="gamma"),
+                dict(scope, schema_fingerprint="changed")):
+        recalled = recall(bad)
+        assert not recalled["snapshot"].get("recipes") and not recalled["snapshot"].get("quirks")
+        assert not recalled["prior_hits"]["experience"]
+    listed = store.list_items("ws", binding, current_catalog_revision="tool-v2")
+    stale = recall(scope)
+    assert not stale["snapshot"].get("recipes") and not stale["snapshot"].get("quirks")
+    assert not stale["prior_hits"]["experience"]
+    assert store.list_items("ws", binding, current_catalog_revision="tool-v1")["recipes"][0]["status"] == "active"

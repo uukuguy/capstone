@@ -6,6 +6,7 @@ from contextlib import nullcontext
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from datetime import datetime, timezone
+from functools import partial
 import json
 import os
 from pathlib import Path
@@ -90,8 +91,7 @@ class GatewayConnectionRegistry:
         self._access = None
         self._accesses = {}
         self._health = {}
-        self._aligning = set()
-        self._batch = None
+        self._checks = {}
         self._periodic = None
         self._paths = set()
         self._client_paths = {}
@@ -222,7 +222,7 @@ class GatewayConnectionRegistry:
                       'entries': [{'id': item['id'], 'label': item['label'], 'url': item['connection']['url'],
                                    **deepcopy(self._health.get(item['id'], {'status': 'unknown'}))}
                                   for item in self._document['entries']],
-                      'checking': any(item.get('status') == 'checking' for item in self._health.values())}
+                      'checking': bool(self._checks)}
             if self._document.get('selected_id') is not None:
                 result['selected_id'] = self._document['selected_id']
                 if self._access is not None:
@@ -397,7 +397,7 @@ class GatewayConnectionRegistry:
                         doc.__setitem__('entries', [item for item in doc['entries'] if item['id'] != identifier]),
                         doc.pop('selected_id', None) if doc.get('selected_id') == identifier else None,
                     ))
-                    self._health.pop(identifier, None)
+                    self._retire_check(identifier)
                     removed_access = self._accesses.pop(identifier, None)
                     if self._access is not None and (removed_access is self._access or self._document.get('selected_id') is None):
                         self._access = None
@@ -464,11 +464,17 @@ class GatewayConnectionRegistry:
                 return True
         return False
 
-    def _check(self, item):
+    def _owns_check(self, item, ticket):
+        """Called under _lock. A replacement, even ABA, invalidates the old probe."""
+        from .turn_policy import probe_current
+
+        return probe_current(self._closed, item in self._document['entries'],
+                             self._health.get(item['id']) is ticket)
+
+    def _check(self, item, ticket):
         with self._lock:
-            if self._closed:
-                self._health[item['id']] = {'status': 'unknown'}
-                return
+            if not self._owns_check(item, ticket):
+                return None
             existing_access = (
                 self._access if self._document.get('selected_id') == item['id']
                 else self._accesses.get(item['id'])
@@ -482,7 +488,7 @@ class GatewayConnectionRegistry:
         client = None
         try:
             client = self._client(item['connection'])
-            async def initialize():
+            async def initialize() -> tuple:
                 async with client.connect() as session:
                     raw_server = getattr(session, 'server_info', {}) or {}
                     catalog = {'server_info': raw_server}
@@ -509,13 +515,12 @@ class GatewayConnectionRegistry:
             )
             state = self._connected(identity)
             with self._lock:
-                recover = (not self._closed and self._document.get('selected_id') == item['id']
-                           and self._access is None)
+                if not self._owns_check(item, ticket):
+                    return None
+                recover = self._document.get('selected_id') == item['id'] and self._access is None
                 can_align = (
                     not recover
-                    and not self._closed
                     and existing_access is not None
-                    and item['id'] not in self._aligning
                     and self._catalog_drifted(
                         cached_catalog,
                         cached_error,
@@ -525,21 +530,21 @@ class GatewayConnectionRegistry:
                         contract_publication=publication,
                     )
                 )
-                if can_align:
-                    self._aligning.add(item['id'])
             if recover:
                 recovered = self._prepare(item['connection'])
                 retained = False
                 try:
                     with self._lock:
-                        if not self._closed and self._document.get('selected_id') == item['id'] and self._access is None:
+                        if (self._owns_check(item, ticket) and self._document.get('selected_id') == item['id']
+                                and self._access is None):
                             self._access = recovered
+                            self._accesses[item['id']] = recovered
                             retained = True
                             state = self._connected(recovered.publication()['identity'])
                 finally:
                     if not retained:
                         self._release_client(recovered.client)
-            elif can_align:
+            elif can_align and existing_access is not None:
                 try:
                     asyncio.run(asyncio.wait_for(existing_access.reload_contract(), ADMISSION_TIMEOUT_SECONDS))
                     state = self._connected({**identity, **existing_access.publication()['identity']})
@@ -547,36 +552,56 @@ class GatewayConnectionRegistry:
                     # Retain the live health status and recorded contract_error;
                     # the next periodic check retries alignment automatically.
                     pass
-                finally:
-                    with self._lock:
-                        self._aligning.discard(item['id'])
         except Exception as error:
             state = {'status': 'disconnected', 'checked_at': datetime.now(timezone.utc).isoformat(),
                      'error': public_failure(error, 'gateway_connection_failed')}
         finally:
             if client is not None:
                 self._release_client(client)
-        with self._lock:
-            self._health[item['id']] = state
+        return state
 
     def _ensure_open(self):
         if self._closed:
             raise GatewayError('gateway_registry_closed')
 
+    def _retire_check(self, identifier):
+        # A running I/O request cannot be revoked. Detach its write authority
+        # before cancelling queued work so a late callback cannot replace it.
+        self._health.pop(identifier, None)
+        previous = self._checks.pop(identifier, None)
+        if previous is not None:
+            previous.cancel()
+
+    def _finish_check(self, item, ticket, future):
+        with self._lock:
+            identifier = item['id']
+            if self._checks.get(identifier) is not future:
+                return
+            self._checks.pop(identifier)
+            if not self._owns_check(item, ticket):
+                return
+            try:
+                state = future.result()
+            except Exception:
+                state = {'status': 'disconnected', 'error': 'gateway_connection_failed'}
+            self._health[identifier] = state if state is not None else {'status': 'unknown'}
+
+    def _schedule_check(self, item):
+        # Both snapshot() and refresh() observe the same pending futures.
+        # Register before releasing _lock, including for an immediate result.
+        identifier = item['id']
+        ticket = {**self._health.get(identifier, {}), 'status': 'checking'}
+        self._health[identifier] = ticket
+        future = self._executor.submit(self._check, deepcopy(item), ticket)
+        self._checks[identifier] = future
+        future.add_done_callback(partial(self._finish_check, item, ticket))
+
     def refresh(self):
         with self._lock:
             self._ensure_open()
-            if self._batch is not None and self._batch.is_alive():
-                return self.snapshot()
-            entries = deepcopy(self._document['entries'])
-            for item in entries:
-                self._health[item['id']] = {**self._health.get(item['id'], {}), 'status': 'checking'}
-            def batch():
-                futures = [self._executor.submit(self._check, item) for item in entries]
-                for future in futures:
-                    future.result()
-            self._batch = Thread(target=batch, name='gateway-refresh', daemon=True)
-            self._batch.start()
+            if not self._checks:
+                for item in self._document['entries']:
+                    self._schedule_check(item)
             return self.snapshot()
 
     def export_document(self):
@@ -610,22 +635,18 @@ class GatewayConnectionRegistry:
                 }
                 for entry_id in changed_or_removed:
                     self._accesses.pop(entry_id, None)
-                    self._health.pop(entry_id, None)
+                    self._retire_check(entry_id)
                 old_selected = self._document.get('selected_id')
                 new_selected = adopted.get('selected_id')
                 self._document = adopted
                 if new_selected != old_selected or new_selected in changed_or_removed:
                     self._access = self._accesses.get(new_selected) if new_selected is not None else None
-                added_ids = set(new_map) - set(old_map)
-                result = self.snapshot()
-        if added_ids:
-            try:
-                self.refresh()
-                with self._lock:
-                    result = self.snapshot()
-            except GatewayError:
-                pass
-        return result
+                # Probe the new registration even when an obsolete probe is
+                # still returning. Unchanged registrations keep their own work.
+                for entry_id, item in new_map.items():
+                    if entry_id not in old_map or entry_id in changed_or_removed:
+                        self._schedule_check(item)
+                return self.snapshot()
 
     def start(self):
         with self._lock:
@@ -647,11 +668,9 @@ class GatewayConnectionRegistry:
             with self._lock:
                 self._closed = True
                 self._stop.set()
-                periodic, batch = self._periodic, self._batch
+                periodic = self._periodic
             if periodic is not None:
                 periodic.join()
-            if batch is not None:
-                batch.join()
-            self._executor.shutdown(wait=True)
+            self._executor.shutdown(wait=True, cancel_futures=True)
             for path in tuple(self._paths):
                 self._release(path)

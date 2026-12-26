@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 from httpx import TransportError
 
 from .application_capacity import CapacityExceeded, require_capacity
-from .data_gateway_mcp import GatewayError, public_failure, validate
+from .data_gateway_mcp import GatewayError, public_failure, unwrap_gateway_error, validate
 
 
 VERSION = 'gateway-investigation/1'
@@ -167,23 +167,6 @@ def unavailable_business_body(receipt=None):
     return GatewayError('gateway_result_body_unavailable', result_unknown=True, gateway_observed_status=status)
 
 
-def _unwrap_gateway_error(error):
-    pending, seen = [error], set()
-    for _ in range(32):
-        if not pending:
-            break
-        current = pending.pop()
-        if id(current) in seen:
-            continue
-        seen.add(id(current))
-        if isinstance(current, GatewayError):
-            return current
-        pending.extend(getattr(current, 'exceptions', ()))
-        if current.__cause__ is not None:
-            pending.append(current.__cause__)
-    return None
-
-
 async def registered_session_call(client, catalog, tool, arguments, diagnostics, *, journal,
                                   workspace, thread_id, attempt_id, operation, connection_id):
     """Register calls only when the original business connection supports binding."""
@@ -244,7 +227,7 @@ async def registered_session_call(client, catalog, tool, arguments, diagnostics,
     except CapacityExceeded:
         raise
     except Exception as error:
-        unwrapped = _unwrap_gateway_error(error)
+        unwrapped = unwrap_gateway_error(error)
         if unwrapped is not None:
             raise unwrapped from None
         raise GatewayError(

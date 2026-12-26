@@ -203,8 +203,12 @@ def test_postgres_child_inherits_registered_origin_gateway_not_global_default(po
     default, selected = publication('default'), publication('origin')
     executor = native_executor()
     executor.capability['data_gateway'] = default
-    executor.thread_gateway_publication = lambda binding=None, refresh=False: deepcopy(
-        selected if (binding or {}).get('connection_id') == selected['connection_id'] else default)
+    cached_lookups = []
+    def lookup(binding=None, *, refresh=False, cached_only=False):
+        if cached_only:
+            cached_lookups.append((binding['connection_id'], refresh))
+        return deepcopy(selected if (binding or {}).get('connection_id') == selected['connection_id'] else default)
+    executor.thread_gateway_publication = lookup
     threads.set_native_executor(executor)
     threads.select_thread_gateway(thread_id, publication_binding(selected, locked=True))
     host = configure_control(threads)
@@ -234,6 +238,37 @@ def test_postgres_child_inherits_registered_origin_gateway_not_global_default(po
                 (child.current_attempt.attempt_id,)).fetchone()['submission_snapshot']
         assert saved['_native_execution']['capability']['data_gateway']['identity']['instance_id'] == 'instance_origin'
         assert saved['_native_execution']['capability']['data_gateway']['catalog']['revision'] == 'catalog_origin'
+        assert cached_lookups and set(cached_lookups) == {('connection_origin', False)}
     finally:
         with threads._connect() as connection:
             connection.execute('DELETE FROM capstone_threads WHERE thread_id=%s', (binding['thread_id'],))
+
+
+@pytest.mark.parametrize('locked', [True, False, None])
+def test_registered_equipment_is_stable_across_session_binding_but_not_grant_changes(locked):
+    from capstone_agent.native_mission import registry_revision
+    from capstone_agent.thread_gateway import prepare_admission
+
+    gateway = dict(available=True, connection_id='conn_x', identity={'instance_id': 'inst_x'},
+                   catalog={'revision': 'a' * 64, 'tools': {'lookup': {}}})
+    binding = dict(identity={'engine': 'pi'}, capability={'data_gateway': gateway, 'native_tools': ['read']})
+    saved = (None if locked is None else dict(instance_id='inst_x', connection_id='conn_x', locked=locked))
+    bound, _, error = prepare_admission(binding, saved, gateway)
+    assert error is None and registry_revision(bound) == registry_revision(binding)
+    for change in ('connection', 'identity', 'catalog', 'gateway_grant', 'native_grant'):
+        newer = deepcopy(bound)
+        capability = newer['capability']
+        publication = capability['data_gateway']
+        if change == 'connection':
+            publication['connection_id'] = 'other'
+        elif change == 'identity':
+            publication['identity']['instance_id'] = 'other'
+        elif change == 'catalog':
+            publication['catalog']['revision'] = 'b' * 64
+        elif change == 'gateway_grant':
+            publication['catalog']['tools'].clear()
+        else:
+            capability['native_tools'].clear()
+        assert registry_revision(newer) != registry_revision(binding)
+    if locked:
+        assert prepare_admission(binding, saved, {**gateway, 'connection_id': 'other'})[2] == 'gateway_instance_changed'

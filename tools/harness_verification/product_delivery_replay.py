@@ -954,10 +954,10 @@ def main() -> None:
         raise RuntimeError("Run the verifier with Python assertions enabled")
     if len(sys.argv) != 2:
         raise SystemExit(f"Usage: {sys.argv[0]} <path/to/tla2tools.jar>")
-    from check import JAR_SHA256, PRODUCT_DELIVERY_FAULTS, suite
+    from check import JAR_SHA256S, PRODUCT_DELIVERY_FAULTS, suite
 
     jar = Path(sys.argv[1]).resolve()
-    if hashlib.sha256(jar.read_bytes()).hexdigest() != JAR_SHA256:
+    if hashlib.sha256(jar.read_bytes()).hexdigest() not in JAR_SHA256S:
         raise ValueError("Expected the pinned tla2tools.jar release")
     traces = suite(jar, "ProductDelivery", PRODUCT_DELIVERY_FAULTS)
     compare_product_delivery(traces)

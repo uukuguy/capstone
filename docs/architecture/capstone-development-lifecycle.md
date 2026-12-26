@@ -188,8 +188,11 @@ other Kernel code, unrecognised dependencies/build files or
 unknown paths still require the broader product gate. Mixed changes select the
 broader gate. Documentation/governance changes cannot hide product changes.
 For manual scoped verification, unknown paths select product regression.
-Main PRs run `make check-release`. Feature
-branch pushes do not run a second copy of the PR workflow. New revisions cancel
+Main PRs run `make check-release`. The release and work-harness gates run
+`make check-harness-formal`, which checks Lean proofs, compares runtime
+decisions, and replays TLC counterexamples. CI prepares the pinned tools
+in runner storage. For offline checks, [prepare the same tools locally](../../tools/harness_verification/README.md).
+Feature branch pushes do not run a second copy of the PR workflow. New revisions cancel
 obsolete automatic runs for the same event and ref. The manual product gate checks formal
 applications, Authorities, Domain Packs, Kernel, App and registered workers.
 It excludes the old grid CLI suite, full validation suites and distribution

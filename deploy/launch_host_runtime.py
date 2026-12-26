@@ -10,7 +10,6 @@ from pathlib import Path
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
-from urllib.request import urlopen
 
 
 class RuntimeContractError(ValueError):
@@ -129,6 +128,7 @@ def wait_for_workers(contract, environment, *, probe=None, clock=time.monotonic,
         raise RuntimeContractError("CAPSTONE_FAMILY_HEALTH_URLS")
 
     def http_probe(url):
+        from capstone_agent.internal_http import urlopen
         try:
             with urlopen(url, timeout=settings["probe_timeout_seconds"]) as response:
                 return response.status == 200

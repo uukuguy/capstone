@@ -6,7 +6,7 @@ import psycopg
 from psycopg.rows import DictRow, dict_row
 from psycopg.types.json import Jsonb
 
-from .thread_products import checked_ref
+from .product_reference import checked_ref
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS capstone_product_index_jobs (

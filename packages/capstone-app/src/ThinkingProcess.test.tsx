@@ -181,6 +181,7 @@ it.each(['completed','failed','cancelled','interrupted'] as const)('auto-folds t
   const terminal=event(`attempt_${phase}`,4,phase==='completed'?{answer:'Answer only.'}:{})
   rerender(<CapstoneAssistantThread {...props} isRunning={false} events={[accepted,started,delta,terminal]}/>)
   expect(screen.queryByText('Actual public thought.')).toBeNull()
+  fireEvent.click(screen.getByRole('button',{name:'查看执行过程'}))
   const region=screen.getByRole('region',{name:'LLM 思考'})
   expect(region.getAttribute('data-phase')).toBe('completed')
   expect(within(region).getByRole('button',{name:'展开本轮思考'}).textContent).toBe('Thinking · 0.0s')

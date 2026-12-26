@@ -1,7 +1,8 @@
 import {spawn} from 'node:child_process';
 import {runInNewContext} from 'node:vm';
 import {createToolIdentityResolver} from './tool-identity.mjs';
-import {ObservationPointerError,observationPointer} from './observed-action.mjs';
+import {isDeepStrictEqual} from 'node:util';
+import {automaticContinuation,ObservationPointerError,observationPointer} from './observed-action.mjs';
 let seq=0;const pending=new Map();
 const unconsumed=new Set(),inFlight=new Set();
 function missingAwait(kinds){
@@ -51,31 +52,22 @@ process.on('message',async message=>{
       const maxSteps=Number.isSafeInteger(options?.max_steps)?Math.min(Math.max(1,options.max_steps),16):16;
       const pollMs=Number.isSafeInteger(options?.poll_ms)?Math.min(Math.max(0,options.poll_ms),30000):2000;
       const maxWaitMs=Number.isSafeInteger(options?.max_wait_ms)?Math.min(Math.max(0,options.max_wait_ms),120000):90000;
-      const findAction=doc=>{
-        for(const ptr of ['/provenance/agent_guidance/next_actions/0','/provenance/next_actions/0','/data/next_action','/data/next']){
-          try{
-            const act=observationPointer(doc,ptr);
-            if(act&&typeof act.tool==='string'&&act.arguments&&typeof act.arguments==='object'&&!Array.isArray(act.arguments))
-              return {ptr,act};
-          }catch(error){
-            if(!(error instanceof ObservationPointerError))throw error;
-          }
-        }
-        return null;
-      };
       let currentRef=initialRef,steps=0,waitedMs=0,last=await tools.read(initialRef,'');
+      let previous;
+      const seen=[];
       while(steps<maxSteps){
-        const state=last?.data?.state,status=last?.status;
-        if(status==='error'||state==='failed'||state==='cancelled'||state==='succeeded'||state==='completed'||last?.data?.replan_required)break;
-        const found=findAction(last);
-        if(!found)break;
-        const waitMs=Number.isFinite(found.act.wait_ms)?Math.max(0,found.act.wait_ms):
-          (state==='running'||state==='queued'||last?.data?.background_running?pollMs:0);
+        const found=automaticContinuation(last,name=>identities.resolve(name),{job:true});
+        if(!found||previous&&(previous.name!==found.name||
+            ['job_ref','job_id'].some(key=>previous.args[key]!==found.args[key])))break;
+        const sameJob=['job_ref','job_id'].some(key=>typeof found.args[key]==='string'&&found.args[key]);
+        if(!sameJob&&seen.some(args=>isDeepStrictEqual(args,found.args)))break;
+        seen.push(found.args);
+        const waitMs=Math.max(pollMs,found.waitMs);
         if(waitedMs+waitMs>maxWaitMs)break;
         if(waitMs>0){await new Promise(resolve=>setTimeout(resolve,waitMs));waitedMs+=waitMs;}
-        const next=await tools.follow(currentRef,found.ptr);
-        steps++;currentRef=next.ref;last=next.value;
-        if(!next.ok||(last?.status==='ok'&&!findAction(last)))break;
+        const next=await tools.follow(currentRef,found.pointer);
+        steps++;currentRef=next.ref;last=next.value;previous=found;
+        if(!next.ok)break;
       }
       return {final_ref:currentRef,steps,waited_ms:waitedMs,status:last?.status??null,
         state:last?.data?.state??null,data:last?.data??null,gaps:last?.gaps??[]};
@@ -87,24 +79,29 @@ process.on('message',async message=>{
           maxPages<1||maxPages>message.callLimit||typeof savePage!=='function')
         throw Error('followPages expects an issued action cursor, next-action pointer, page limit and save callback');
       let next=cursor,pages=0;
+      const seen=[];
       while(next&&pages<maxPages){
         const page=next.historicalCallId===undefined
-          ?await tools.follow(next.ref,next.pointer)
-          :await request('follow',{historicalCallId:next.historicalCallId,pointer:next.pointer});
+          ?await request('follow',{ref:next.ref,pointer:next.pointer,page:true})
+          :await request('follow',{historicalCallId:next.historicalCallId,pointer:next.pointer,page:true});
         if(!page.ok||!['ok','success','partial'].includes(page.status))return {pages,next,blocked:page.ref};
         let action;
         try{action=observationPointer(page.value,nextPointer);}catch(error){
           if(!(error instanceof ObservationPointerError))throw error;
         }
-        if(action!==undefined&&action!==null&&(!action||typeof action.tool!=='string'||
-            !action.arguments||typeof action.arguments!=='object'||Array.isArray(action.arguments)))
-          throw Error('followPages: next-action pointer did not select an action');
-        const following=action==null?null:{ref:page.ref,pointer:nextPointer};
+        seen.push(page.followedArguments);
+        const candidate=action==null?null:automaticContinuation(page.value,name=>identities.resolve(name),{pointer:nextPointer});
+        const following=candidate&&candidate.name===page.tool&&!seen.some(args=>isDeepStrictEqual(args,candidate.args))&&
+          ['job_id','job_ref'].every(key=>candidate.args[key]===page.followedArguments?.[key])
+          ?{ref:page.ref,pointer:nextPointer}:null;
+        delete page.followedArguments;
         const historicalCursor=following&&page.historicalCallId
           ?{historicalCallId:page.historicalCallId,pointer:nextPointer}:null;
         await savePage(page,following,historicalCursor);
         next=following;
         pages++;
+        if(!following&&(action!=null||page.data?.has_more===true||page.data?.complete===false))
+          return {pages,next:null,blocked:page.ref};
       }
       return {pages,next};
     },

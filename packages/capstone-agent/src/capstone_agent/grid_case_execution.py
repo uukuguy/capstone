@@ -9,7 +9,7 @@ or missing authority.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from contextlib import closing
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
@@ -274,7 +274,10 @@ def _read_journal_receipts(work_journal: Any) -> list[dict[str, Any]]:
             if isinstance(item, dict) and item.get("schema") in {RECEIPT_SCHEMA, EXECUTION_SCHEMA}
         ]
     if hasattr(work_journal, "list_receipts") and callable(work_journal.list_receipts):
-        return [deepcopy(item) for item in work_journal.list_receipts() if isinstance(item, dict)]
+        receipts = work_journal.list_receipts()
+        if not isinstance(receipts, Iterable):
+            raise ValueError("Invalid work journal receipts")
+        return [deepcopy(item) for item in receipts if isinstance(item, dict)]
     if hasattr(work_journal, "path") and hasattr(work_journal, "stream"):
         store = NationalCaseReceiptJournal(
             Path(work_journal.path),
@@ -598,7 +601,7 @@ def build_gateway_case_broker(access, workspace_root: Path):
             raise ModelArtifactError("model_artifact_invalid")
         catalog = getattr(access, "catalog", None)
         client = getattr(access, "client", None)
-        if not isinstance(catalog, Mapping) or not callable(getattr(client, "call", None)):
+        if not isinstance(catalog, Mapping) or client is None or not callable(getattr(client, "call", None)):
             raise ModelArtifactError("gateway_case_tool_unavailable")
 
         tool_map = {
@@ -628,7 +631,7 @@ def build_gateway_case_broker(access, workspace_root: Path):
             if tool_name == "get_national_grid_case" and "purpose" in call_args:
                 tool_key = tool_map[tool_name]
                 tool_spec = catalog["tools"][tool_key]
-                schema_props = await _tool_input_schema_properties(access, tool_key, tool_spec, catalog)
+                schema_props = await _tool_input_schema_properties(access, tool_key, tool_spec, dict(catalog))
                 if schema_props and "purpose" not in schema_props:
                     call_args.pop("purpose", None)
             async with asyncio.timeout(max(EXCHANGE_SECONDS, 30)):
@@ -659,210 +662,68 @@ def build_gateway_case_broker(access, workspace_root: Path):
     return _broker
 
 
-def build_local_authority_solver():
-    """Build a local Authority solver bridge for pandapower and PyPSA."""
+def _solver_failure(reason):
+    return {"authority_ref": None, "run_ref": None, "solver_status": "failed", "gap": reason}
 
-    def _solve(grant: Mapping[str, Any], engine: str) -> dict[str, Any]:
-        workspace_raw = grant.get("_workspace_dir") or grant.get("workspace_dir")
-        input_ref = _clean_text(grant.get("input_ref"))
-        if not isinstance(workspace_raw, str) or not workspace_raw or not input_ref:
-            return {
-                "authority_ref": None,
-                "run_ref": None,
-                "solver_status": "failed",
-                "gap": "authority_input_invalid",
-            }
-        workspace_dir = Path(workspace_raw)
 
-        if engine == "pandapower":
-            try:
-                from grid_simulator.operations import dispatch as gs_dispatch
-                from grid_simulator.protocol import GridCapabilityRequest
-            except ImportError:
-                return {
-                    "authority_ref": None,
-                    "run_ref": None,
-                    "solver_status": "failed",
-                    "gap": "authority_solver_unavailable",
-                }
+# The application owns the pandapower integration. The simulator remains
+# the sole authority for grants, calculation and evidence.
+_SOLVER_DISTRIBUTIONS = {
+    "grid-simulator": "pandapower-application",
+    "pypsa-model-authority": "pypsa-model-authority",
+}
 
-            imp_req = GridCapabilityRequest(
-                request_id=f"imp-{uuid4().hex[:12]}",
-                capability="model.artifact.import",
-                arguments={"input_ref": input_ref},
-            )
-            imp_resp = gs_dispatch(imp_req, workspace_dir)
-            if not imp_resp.ok or not isinstance(imp_resp.result, Mapping):
-                err = imp_resp.error
-                return {
-                    "authority_ref": "registered:grid-simulator",
-                    "run_ref": imp_resp.request_id,
-                    "solver_status": "failed",
-                    "gap": err.code if err is not None else "model_import_rejected",
-                    "diagnostic_ref": (err.artifact_refs[0] if err and err.artifact_refs else None),
-                    "evidence_ref": (err.evidence_refs[0] if err and err.evidence_refs else None),
-                }
 
-            pf_req = GridCapabilityRequest(
-                request_id=f"pf-{uuid4().hex[:12]}",
-                capability="analysis.powerflow.ac.run",
-                arguments={"context_ref": imp_resp.result["context_ref"]},
-            )
-            pf_resp = gs_dispatch(pf_req, workspace_dir)
-            if pf_resp.ok and isinstance(pf_resp.result, Mapping) and pf_resp.result.get("converged") is True:
-                evidence_refs = pf_resp.result.get("evidence_refs") or []
-                metrics: dict[str, Any] = {}
-                raw_loss = pf_resp.result.get("total_active_loss")
-                loss_val = raw_loss.get("value") if isinstance(raw_loss, Mapping) else raw_loss
-                if type(loss_val) in (int, float) and math.isfinite(loss_val):
-                    metrics["total_active_loss_mw"] = float(loss_val)
-                result_ref = _clean_text(pf_resp.result.get("result_ref"))
-                if result_ref and re.fullmatch(r"result:sha256:[0-9a-f]{64}", result_ref):
-                    for dataset, field, metric_key in (
-                        ("result.res_line", "pl_mw", "internal_line_active_loss_mw"),
-                        ("result.res_ext_grid", "p_mw", "reference_slack_power_mw"),
-                    ):
-                        agg_req = GridCapabilityRequest(
-                            request_id=f"agg-{uuid4().hex[:12]}",
-                            capability="result.aggregate",
-                            arguments={
-                                "result_ref": result_ref,
-                                "dataset": dataset,
-                                "metrics": [
-                                    {"field": field, "operation": "sum", "alias": metric_key},
-                                    {"field": field, "operation": "count", "alias": "row_count"},
-                                ],
-                            },
-                        )
-                        agg_resp = gs_dispatch(agg_req, workspace_dir)
-                        if agg_resp.ok and isinstance(agg_resp.result, Mapping):
-                            rows = agg_resp.result.get("rows")
-                            if isinstance(rows, list) and rows and isinstance(rows[0], Mapping):
-                                row = rows[0]
-                                row_count = row.get("row_count")
-                                val = row.get(metric_key)
-                                if (
-                                    (row_count is None or (type(row_count) is int and row_count > 0))
-                                    and type(val) in (int, float)
-                                    and math.isfinite(val)
-                                ):
-                                    metrics[metric_key] = float(val)
-                if "measurement_deviation" in pf_resp.result and pf_resp.result["measurement_deviation"] is not None:
-                    metrics["measurement_deviation"] = pf_resp.result["measurement_deviation"]
-                return {
-                    "authority_ref": "registered:grid-simulator",
-                    "run_ref": pf_resp.result.get("result_ref"),
-                    "solver_status": "converged",
-                    "metrics": metrics,
-                    "evidence_ref": evidence_refs[0] if evidence_refs else None,
-                }
+class _LocalAuthoritySolver:
+    """Load one approved adapter for the selected authority before staging."""
 
-            err = pf_resp.error
-            code = err.code if err is not None else "powerflow_failed"
-            return {
-                "authority_ref": "registered:grid-simulator",
-                "run_ref": pf_resp.request_id,
-                "solver_status": "not_converged" if code == "powerflow_non_converged" else "failed",
-                "gap": code,
-                "diagnostic_ref": (err.artifact_refs[0] if err and err.artifact_refs else None),
-                "evidence_ref": (err.evidence_refs[0] if err and err.evidence_refs else None),
-            }
+    @staticmethod
+    def bind(engine):
+        from importlib import metadata
 
-        if engine == "pypsa":
-            try:
-                from pypsa_model_authority.operations import (
-                    ModelCapabilityError as ModelOpError,
-                    execute as pypsa_execute,
-                )
-                from pypsa_model_authority.power_operations import (
-                    OperationError as PowerOpError,
-                    execute_operation as pypsa_execute_operation,
-                )
-            except ImportError:
-                return {
-                    "authority_ref": None,
-                    "run_ref": None,
-                    "solver_status": "failed",
-                    "gap": "authority_solver_unavailable",
-                }
+        authority = ENGINE_AUTHORITIES.get(engine)
+        if not authority or authority not in _SOLVER_DISTRIBUTIONS:
+            return None
+        try:
+            installed = metadata.distribution(_SOLVER_DISTRIBUTIONS[authority])
+            entries = installed.entry_points.select(group="capstone.grid_case_solver.v1", name=engine)
+            if len(entries) != 1:
+                return None
+            entry, = entries
+            solve = entry.load()
+        except (ImportError, AttributeError, ValueError, OSError):
+            return None
+        if not callable(solve):
+            return None
 
+        def invoke(grant: Mapping[str, Any], selected: str) -> dict[str, Any]:
+            if selected != engine:
+                return _solver_failure("engine_not_admitted")
+            workspace_raw = grant.get("_workspace_dir") or grant.get("workspace_dir")
+            input_ref = _clean_text(grant.get("input_ref"))
+            if not isinstance(workspace_raw, str) or not workspace_raw or not input_ref:
+                return _solver_failure("authority_input_invalid")
+            workspace_dir = Path(workspace_raw)
             run_id = _clean_text(grant.get("_task_id")) or workspace_dir.parent.parent.name
-            ops_dir = workspace_dir.parent / "operations"
-            ops_dir.mkdir(mode=0o700, exist_ok=True)
-            os.chmod(ops_dir, 0o700)
-            try:
-                imported = pypsa_execute(
-                    "model.artifact.import",
-                    {"input_ref": input_ref},
-                    workspace_dir,
-                    run_id=run_id,
-                )
-                result = pypsa_execute_operation(
-                    "operations.ac_powerflow",
-                    {"model_ref": imported["model_ref"]},
-                    ops_dir,
-                    workspace_dir,
-                    run_id=run_id,
-                )
-            except (ModelOpError, PowerOpError) as exc:
-                code = getattr(exc, "code", None) or "pypsa_powerflow_failed"
-                return {
-                    "authority_ref": "registered:pypsa-model-authority",
-                    "run_ref": run_id,
-                    "solver_status": "not_converged" if code == "ac_not_converged" else "failed",
-                    "gap": code,
-                }
+            receipt = solve(workspace_dir=workspace_dir, input_ref=input_ref, run_id=run_id)
+            if not isinstance(receipt, dict):
+                return _solver_failure("authority_receipt_invalid")
+            return receipt
 
-            if isinstance(result, Mapping) and result.get("converged") is True:
-                evidence_refs = result.get("evidence_refs") or []
-                summary_source: Mapping[str, Any] = result
-                summary_keys = (
-                    "bus_count",
-                    "line_count",
-                    "min_voltage_pu",
-                    "max_voltage_pu",
-                    "max_line_loading_mw",
-                    "total_line_active_loss_mw",
-                )
-                if not any(k in summary_source for k in summary_keys) and _clean_text(result.get("result_ref")):
-                    try:
-                        from pypsa_model_authority.store import ModelStore
+        return invoke
 
-                        loaded = ModelStore(ops_dir, run_id=run_id).load(
-                            str(result["result_ref"]), "result"
-                        )
-                        if isinstance(loaded, Mapping) and isinstance(loaded.get("details"), Mapping):
-                            summary_source = loaded["details"]
-                    except Exception:
-                        pass
-                metrics = {
-                    key: summary_source[key]
-                    for key in summary_keys
-                    if key in summary_source and summary_source[key] is not None
-                }
-                return {
-                    "authority_ref": "registered:pypsa-model-authority",
-                    "run_ref": result.get("result_ref"),
-                    "solver_status": "converged",
-                    "metrics": metrics,
-                    "evidence_ref": evidence_refs[0] if evidence_refs else None,
-                }
+    def __call__(self, grant, engine):
+        if engine not in ENGINE_AUTHORITIES:
+            return _solver_failure("engine_not_admitted")
+        invoke = self.bind(engine)
+        if invoke is None:
+            return _solver_failure("authority_solver_unavailable")
+        return invoke(grant, engine)
 
-            return {
-                "authority_ref": "registered:pypsa-model-authority",
-                "run_ref": run_id,
-                "solver_status": "not_converged",
-                "gap": "ac_not_converged",
-            }
 
-        return {
-            "authority_ref": None,
-            "run_ref": None,
-            "solver_status": "failed",
-            "gap": "engine_not_admitted",
-        }
-
-    return _solve
+def build_local_authority_solver():
+    """No module name or package may come from the grant."""
+    return _LocalAuthoritySolver()
 
 
 def execute_national_case_action(
@@ -1104,7 +965,9 @@ def execute_national_case_action(
                         }
                     ],
                 }
-                prior_rev = prior.get("revision") if type(prior.get("revision")) is int else current_rev
+                prior_rev = prior.get("revision")
+                if type(prior_rev) is not int:
+                    prior_rev = current_rev
                 return _projection_from_receipt(
                     prior,
                     mode="recall",
@@ -1179,7 +1042,11 @@ def execute_national_case_action(
         }
         failure_offers = ["inspect_topology", "review_diagnostics"] if can_open_topo else ["review_diagnostics"]
 
-        if not callable(broker) or not callable(solver):
+        if isinstance(solver, _LocalAuthoritySolver):
+            # Only fresh, authorized computations need an installed authority.
+            # Keep a verified recall usable when the local engine is offline.
+            solver = solver.bind(effective_engine)
+        if effective_engine is None or not callable(broker) or not callable(solver):
             receipt = {
                 "schema": RECEIPT_SCHEMA,
                 "status": "limited",
@@ -1343,8 +1210,12 @@ def execute_national_case_action(
         evidence_ref = _clean_text(solve_out.get("evidence_ref"))
 
         authority_ok = _authority_matches_engine(authority_ref, effective_engine)
-        grant_quality = grant.get("quality") if isinstance(grant.get("quality"), Mapping) else {}
-        case_quality = case_item.get("quality") if isinstance(case_item.get("quality"), Mapping) else {}
+        grant_quality = grant.get("quality")
+        case_quality = case_item.get("quality")
+        if not isinstance(grant_quality, Mapping):
+            grant_quality = {}
+        if not isinstance(case_quality, Mapping):
+            case_quality = {}
         raw_inj = grant_quality.get(
             "injection_verified",
             case_item.get("injection_verified", case_quality.get("injection_verified")),
@@ -1642,9 +1513,9 @@ def recover_national_case_receipts(work_journal, binding) -> dict[str, Any]:
         if _is_verified_deliverable(entry, action):
             slot = f"{case_id}|{observation_time}|{action}|{engine or ''}"
             existing = recovered.get(slot)
-            entry_rev = entry.get("revision") if type(entry.get("revision")) is int else 0
-            existing_rev = existing.get("revision") if existing and type(existing.get("revision")) is int else -1
-            if entry_rev >= existing_rev:
+            entry_rev = entry.get("revision")
+            existing_rev = existing.get("revision") if existing else None
+            if (entry_rev if type(entry_rev) is int else 0) >= (existing_rev if type(existing_rev) is int else -1):
                 recovered[slot] = deepcopy(entry)
         elif entry.get("status") == "limited":
             diagnostics.append(deepcopy(entry))

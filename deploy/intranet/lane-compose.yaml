@@ -60,6 +60,7 @@ x-lane-host-environment: &lane-host-environment
   PORT: "8766"
 
 x-lane-host-service: &lane-host-service
+  init: true
   image: ${CAPSTONE_BACKEND_IMAGE:?Set exact backend image}
   restart: unless-stopped
   environment: *lane-host-environment

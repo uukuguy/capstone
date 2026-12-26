@@ -1105,3 +1105,79 @@ test('a full result handle and a ledger id must have a current work receipt',()=
    assert.equal(JSON.parse(checked.content[0].text).result,0);
  }
 }));
+
+
+test('job helper stops before alternative, review, changed identity or over-budget actions',()=>fixture(async cwd=>{
+  for(const signal of ['choice','stop','review','changed','wait','conflict','gap','finished']){
+    let calls=0;
+    const t=tool(cwd,async()=>{
+      calls++;
+      const step={tool:'read',arguments:{job_id:signal==='changed'?'other':'owned'}};
+      const data={state:'running',job_id:'owned'};
+      const provenance={next_actions:[step]};
+      if(signal==='choice')data.choice_points=[{id:'choose'}];
+      if(signal==='conflict')data.next={tool:'read',arguments:{cursor:'conflicting'}};
+      if(signal==='wait')step.not_before_seconds=10;
+      if(signal==='gap')provenance.source_access_policy={retryable:false};
+      if(signal==='finished')data.has_more=false;
+      if(['stop','review'].includes(signal))provenance.navigation={schema:'gateway-navigation/1',
+        decision:signal,action_count:1,repeat_same_input:false,requires_choice:true};
+      return {content:[{type:'text',text:JSON.stringify({structuredContent:{status:'partial',data,provenance}})}]};
+    });
+    const result=await t.execute('no-poll-'+signal,{tools:['read'],program:`
+      const initial=await tools.call('read',{});
+      return await tools.awaitJob(initial.ref,{max_steps:4,poll_ms:0,max_wait_ms:10});`});
+    assert.equal(result.isError,false,result.content[0].text);
+    assert.equal(calls,1,signal);
+    const body=JSON.parse(result.content[0].text).result;
+    assert.equal(body.steps,0);
+    assert.equal(body.data.job_id,'owned');
+    assert.ok(body.final_ref);
+  }
+}));
+
+test('followPages saves the page and reports a blocker instead of claiming completion',()=>fixture(async cwd=>{
+  for(const condition of ['cycle','review','job','gap','missing']){
+    let count=0;
+    const t=tool(cwd,async()=>{
+      count++;
+      if(count===1)return native({next:{tool:'read',arguments:{cursor:1}}});
+      const data={has_more:true,rows:[1],next:{tool:'read',arguments:{cursor:2}}};
+      if(condition==='cycle')data.next.arguments.cursor=1;
+      if(condition==='review')data.choice_points=[{id:'choice'}];
+      if(condition==='job')data.next.arguments.job_id='other';
+      if(condition==='gap')data.retry_same_request=false;
+      if(condition==='missing')delete data.next;
+      return native(data);
+    });
+    const result=await t.execute('stop-'+condition,{tools:['read'],program:`
+      const root=await tools.call('read',{});
+      const saved=[];
+      const batch=await tools.followPages({ref:root.ref,pointer:'/data/next'},'/data/next',3,
+        async page=>{saved.push(...page.data.rows);});
+      return {...batch,saved};`});
+    assert.equal(result.isError,false,result.content[0].text);
+    const body=JSON.parse(result.content[0].text).result;
+    assert.equal(count,2,condition);
+    assert.deepEqual(body.saved,[1]);
+    assert.equal(body.next,null);
+    assert.ok(body.blocked);
+  }
+}));
+
+
+test('awaitJob detects an anonymous polling cycle without resubmitting the same action',()=>fixture(async cwd=>{
+  const sent=[];
+  const t=tool(cwd,async(_name,args)=>{
+    sent.push(args);
+    return {isError:false,content:[{type:'text',text:JSON.stringify({structuredContent:{
+      status:'partial',data:{state:'running'},provenance:{next_actions:[{tool:'read',arguments:{phase:'again'}}]},
+    }})}]};
+  });
+  const result=await t.execute('cycle',{tools:['read'],program:`
+    const initial=await tools.call('read',{phase:'start'});
+    return tools.awaitJob(initial.ref,{max_steps:5,poll_ms:0});`});
+  assert.equal(result.isError,false,result.content[0].text);
+  assert.deepEqual(sent,[{phase:'start'},{phase:'again'}]);
+  assert.equal(JSON.parse(result.content[0].text).result.steps,1);
+}));

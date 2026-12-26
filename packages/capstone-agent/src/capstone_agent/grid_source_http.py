@@ -255,13 +255,13 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
         binding = await run_in_threadpool(knowledge_binding, connection_id, instance_id, request)
         ws = request.state.workspace_name
         if gateway_map_store is not None:
-            def _read_map_page():
-                page = gateway_map_store.page(ws, binding, after, limit)
+            def _read_map_page(store):
+                page = store.page(ws, binding, after, limit)
                 if after == 0 and _ensure_atlas_bootstrap(ws, binding):
-                    page = gateway_map_store.page(ws, binding, after, limit)
+                    page = store.page(ws, binding, after, limit)
                 return page
             try:
-                return await run_in_threadpool(_read_map_page)
+                return await run_in_threadpool(_read_map_page, gateway_map_store)
             except (PiHTTPFailure, httpx.HTTPError, RuntimeError, OSError, TimeoutError, ValueError):
                 raise HTTPException(503, 'gateway_map_unavailable') from None
         args = {'workspace': ws, 'after': after, 'limit': limit}
@@ -375,6 +375,14 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
                 from .gateway_instance_dossier import normalize_instance_profile
                 raw_profile = executor.session_grid_source(binding, 'instance_profile', None)
                 profile = normalize_instance_profile(raw_profile)
+                if raw_profile and (not profile or profile.get('instance_id', binding['instance_id']) != binding['instance_id']):
+                    return {}  # A conflicting response is not a legacy, unscoped publication.
+        except PiHTTPFailure as error:
+            if error.diagnostic['protocol_code'] in (
+                'grid_source_response_invalid', 'gateway_instance_changed', 'gateway_bound_instance_unavailable',
+            ):
+                return {}
+            profile = None
         except Exception:
             profile = None
         ttl = _PROFILE_POPULATED_TTL if profile is not None else _PROFILE_EMPTY_TTL
@@ -390,8 +398,8 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
 
     def snapshot(binding):
         profile = _read_instance_profile(binding)
-        if profile and profile.get('instance_id', binding['instance_id']) != binding['instance_id']:
-            return None, {}
+        if profile == {}:
+            return {}, {}
         directory = _read_directory(binding, (profile or {}).get('source_instance'),
                                     (profile or {}).get('catalog_revision'), profile)
         return profile, directory
@@ -422,8 +430,9 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
                 ready += 1
         return ready
 
-    def seed(ws, binding, source):
+    def seed(ws, binding, source_instance, data_catalog_revision=None, schema_fingerprint=None):
         # Prior recall is called by the executor. Never call back into it here.
+        source = source_instance
         key = (binding['connection_id'], binding['instance_id'])
         with bootstrap_lock:
             cached = profile_cache.get(key)
@@ -432,7 +441,13 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
             profile = cached[1]
             if not source or profile.get('source_instance') != source or profile.get('instance_id') != key[1]:
                 return
-            facts = directory_cache.get((*key, source, profile.get('catalog_revision')))
+            revision = profile.get('catalog_revision')
+            if ((data_catalog_revision and revision != data_catalog_revision)
+                    or (schema_fingerprint and profile.get('schema_fingerprint') != schema_fingerprint)):
+                return
+            if not isinstance(revision, str) or not revision:
+                return
+            facts = directory_cache.get((*key, source, revision))
             if (not facts or facts[0] <= time.monotonic() or not verified(profile, facts[1])
                     or not matches(profile, facts[1])):
                 return
@@ -468,19 +483,20 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
     ) -> tuple[list[dict], list[dict]]:
         if gateway_map_store is None:
             return [], []
-        all_items = getattr(gateway_map_store, 'all_items', None)
-        if callable(all_items):
-            nodes, edges = all_items(ws, binding, limit=2500)
-        else:
-            page = gateway_map_store.page(ws, binding, 0, 100)
-            nodes, edges = page.get('nodes', []), page.get('edges', [])
+        def read_graph(store):
+            all_items = getattr(store, 'all_items', None)
+            if callable(all_items):
+                graph = all_items(ws, binding, limit=2500)
+                if not isinstance(graph, (tuple, list)) or len(graph) != 2:
+                    raise ValueError("invalid gateway graph")
+                return graph[0], graph[1]
+            page = store.page(ws, binding, 0, 100)
+            return page.get('nodes', []), page.get('edges', [])
+
+        nodes, edges = read_graph(gateway_map_store)
         if bootstrap and _ensure_atlas_bootstrap(ws, binding, active_source_instance=active_source_instance,
                                                  directory=directory):
-            if callable(all_items):
-                nodes, edges = all_items(ws, binding, limit=2500)
-            else:
-                page = gateway_map_store.page(ws, binding, 0, 100)
-                nodes, edges = page.get('nodes', []), page.get('edges', [])
+            nodes, edges = read_graph(gateway_map_store)
         return _filter_active_source_graph(list(nodes), list(edges), active_source_instance)
 
     def _build_atlas_overview(nodes: list[dict], edges: list[dict], recipes: list[dict]) -> dict:
@@ -499,7 +515,7 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
                 continue
             by_id[node['id']] = node
             kind = node.get('kind')
-            ident = node.get('identity') if isinstance(node.get('identity'), list) else []
+            ident = node['identity'] if isinstance(node.get('identity'), list) else []
             if kind == 'object_type' and len(ident) >= 2:
                 otype = str(ident[1])
                 type_entries[otype] = {
@@ -525,8 +541,8 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
             tgt = by_id.get(str(edge.get('target') or ''))
             if not src or not tgt:
                 continue
-            s_ident = src.get('identity') if isinstance(src.get('identity'), list) else []
-            t_ident = tgt.get('identity') if isinstance(tgt.get('identity'), list) else []
+            s_ident = src['identity'] if isinstance(src.get('identity'), list) else []
+            t_ident = tgt['identity'] if isinstance(tgt.get('identity'), list) else []
             if len(s_ident) >= 2 and len(t_ident) >= 2:
                 s_type = str(s_ident[1])
                 entry = type_entries.get(s_type)
@@ -651,20 +667,24 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
             active_src = active_src or directory.get('source_instance')
             nodes, edges = _read_all_map_items(ws, binding, active_source_instance=active_src, directory=directory)
             map_counts = _map_summary_counts(ws, binding, nodes_edges=(nodes, edges))
-            effective_rev = catalog_revision or (instance_profile.get('catalog_revision') if isinstance(instance_profile, dict) else None)
             items = (
                 gateway_dossier_store.list_items(
-                    ws, binding, current_catalog_revision=effective_rev, limit=limit
+                    ws, binding, current_catalog_revision=catalog_revision, limit=limit
                 )
                 if gateway_dossier_store is not None else {'recipes': [], 'quirks': []}
             )
+            from .gateway_instance_dossier import experience_scope, experience_current
+            scope = experience_scope(instance_profile)
+            items = {kind: [item if instance_profile != {} and experience_current(item, **scope)
+                            else {**item, 'status': 'needs_revalidation'} for item in values]
+                     for kind, values in items.items()}
             cards = alignment_card_store.list(ws, binding) if alignment_card_store is not None else []
             atlas = _directory_overview(directory, nodes, edges, items['recipes'])
             return {
                 'schema': 'capstone-gateway-dossier/1',
                 'connection_id': binding['connection_id'],
                 'instance_id': binding['instance_id'],
-                'catalog_revision': effective_rev or '',
+                'catalog_revision': catalog_revision or '',
                 'summary': {
                     **map_counts,
                     'recipes': len(items['recipes']),
@@ -678,7 +698,7 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
                                                          separators=(',', ':')).encode()).hexdigest(),
                 } if verified(instance_profile, directory) and atlas['directory_available']
                    else {'status': 'unavailable'}),
-                **({'instance_profile': instance_profile} if instance_profile is not None else {}),
+                **({'instance_profile': instance_profile} if instance_profile else {}),
                 'recipes': items['recipes'],
                 'quirks': items['quirks'],
                 'cards': cards,
@@ -757,15 +777,15 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
         binding = await run_in_threadpool(knowledge_binding, connection_id, instance_id, request)
         ws = request.state.workspace_name
 
-        def _build():
+        def _build(store):
             from .gateway_instance_dossier import build_slice_view_proposal
-            items = gateway_dossier_store.list_items(ws, binding, current_catalog_revision=catalog_revision)
+            items = store.list_items(ws, binding, current_catalog_revision=catalog_revision)
             recipe = next((r for r in items['recipes'] if r.get('id') == item_id), None)
             if recipe is None:
                 return None
             return build_slice_view_proposal(ws, binding, recipe, items['quirks'], catalog_revision=catalog_revision)
 
-        proposal = await run_in_threadpool(_build)
+        proposal = await run_in_threadpool(_build, gateway_dossier_store)
         if proposal is None:
             raise HTTPException(404, 'gateway_dossier_item_not_found')
         return proposal
@@ -786,19 +806,21 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
 
         def _recall_sync():
             instance_profile = _read_instance_profile(binding)
+            if instance_profile == {}:
+                raise ValueError("Invalid gateway profile")
             active_src = instance_profile.get('source_instance') if isinstance(instance_profile, dict) else None
             nodes, edges = _read_all_map_items(ws, binding, active_source_instance=active_src)
             cards = alignment_card_store.list(ws, binding) if alignment_card_store is not None else []
-            effective_rev = catalog_revision or (instance_profile.get('catalog_revision') if isinstance(instance_profile, dict) else None)
             dossier_items = (
-                gateway_dossier_store.list_items(ws, binding, current_catalog_revision=effective_rev)
+                gateway_dossier_store.list_items(ws, binding, current_catalog_revision=catalog_revision)
                 if gateway_dossier_store is not None else {'recipes': [], 'quirks': []}
             )
             from .alignment_memory import recall_prior
+            from .gateway_instance_dossier import experience_scope
             recalled = recall_prior(
                 nodes, edges, cards, q,
                 recipes=dossier_items['recipes'], quirks=dossier_items['quirks'],
-                source_instance=active_src,
+                **experience_scope(instance_profile),
             )
             return {
                 'schema': 'capstone-gateway-knowledge-recall/1',

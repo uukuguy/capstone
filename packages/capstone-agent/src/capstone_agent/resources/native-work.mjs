@@ -635,10 +635,11 @@ function decisionBrief(view,hasSessionWork=false){
   if(view.reason==='correction')return followupGuidance;
   if(view.reason==='instruction'||view.reason==='handoff'){
     if(view.reason==='instruction'&&hasSessionWork){
-      return 'Earlier completed turns in this same session have host-verified observations in same_session_verified_work above (with completion time, age_seconds, outcome, and any limits). '+
+      return 'Respect the current limits on retrieval and execution. Explain or rewrite existing material directly when no new evidence is requested. '+
+        'Earlier completed turns in this same session have host-verified observations in same_session_verified_work above (with completion time, age_seconds, outcome, and any limits). '+
         'Assess whether those verified results already satisfy the current request (considering historical vs live data, prior completeness/limits, and whether the user asked to refresh or change scope). '+
         'Choose the right action: answer directly in <capstone-answer>...</capstone-answer> when reusing already-valid session results (explicitly stating the reuse and offering to re-fetch if needed), '+
-        'reuse verified identifiers/handles to run only incremental tools for follow-ups or new calculations, or re-query the source when freshness/gaps require it. '+
+        'reuse verified identifiers/handles to run only incremental tools for follow-ups or new calculations, or re-query the source only if authorized and freshness/gaps require it. '+
         'When the current request refers to uploaded files or earlier results in this session, work from those files/results directly instead of querying unrelated external catalogs. '+
         'Do not cite prior-attempt node ids in <capstone-work> findings or agent_work basis.';
     }
@@ -647,7 +648,9 @@ function decisionBrief(view,hasSessionWork=false){
       previous?.response_kind==='clarification'?'The user supplied text without accepting any option. ':
       previous?.access?.records_only?'The selected history does not mount files from the previous workspace. '+
         'Use current grants to verify originals. Distinguish historical records from direct inspection. ':'';
-    return resume+'Call the relevant authorized tools directly with their published arguments to gather needed evidence. Use agent_work only when you need graph dependencies, paging/polling, or explicit findings. Never call agent_work alone just to make a plan.';
+    return resume+'Answer directly in <capstone-answer>...</capstone-answer> when the current request needs no new evidence or action. '+
+      'Respect explicit limits on retrieval and execution. A question about a workflow does not authorize running it. '+
+      'If evidence is needed, call the relevant authorized tools directly with their published arguments. Use agent_work only for dependencies, paging/polling, or explicit findings. Never call agent_work alone just to make a plan.';
   }
   if(view.reason==='capability'){
     const loaded=need.capabilities?.some(key=>view.index[key]?.tool==='agent_tool_load');
@@ -764,13 +767,22 @@ function projectCausalTurns(packet,messages,model){
   return {turns,matchedImageRefs,newSet,expandedSet};
 }
 
-export function installWorkLoop(session,{request,invoke,prepare,steering,emit,project,bindReferences,options,activeTools,canonicalize,gatewayKnowledge,gatewayTools,gatewayOnDemandContext,bindInputs,bindRechecks,workKeys}){
+export function installWorkLoop(session,{request,invoke,prepare,steering,emit,project,bindReferences,options,activeTools,canonicalize,gatewayKnowledge,gatewayTools,gatewayPriorVisible=false,gatewayOnDemandContext,bindInputs,bindRechecks,workKeys}){
   const agent=session.agent;
   const {transformContext:transform,beforeToolCall:before,shouldStopAfterTurn:stop}=agent;
   const running=new Map();
   const issued=new Set(),completed=new Set();
   let claim,accepted,continuation,authorizing,unsent,closing=false;
   let progress,turnSignal;
+  function acceptKnowledge(reply){
+    const value=reply?.gateway_knowledge;
+    if(!value)return;
+    delete reply.gateway_knowledge;
+    if(gatewayKnowledge&&value.catalog_revision===gatewayKnowledge.catalog_revision){
+      gatewayKnowledge.prior=value.prior;
+      gatewayKnowledge.snapshot=value.snapshot;
+    }
+  }
   let lifetime=new AbortController();
   async function run(call,signal){
     const info={toolName:call.tool,toolCallId:call.request};
@@ -835,6 +847,7 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
         steering.consumeWork();
       }
       const step=await request('next');
+      acceptKnowledge(step);
       if(steering.workPending())continue;
       if(step.action==='model')return step;
       if(step.action==='execute'){
@@ -982,13 +995,13 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
       same_session_verified_work:sessionWork,notice:'Historical observations only. Recheck current scope before use.'
     })}]}]:[];
     const instancePriorText=String(gatewayKnowledge?.prior||'').trim();
-    const showPrior=activeLoaded.some(name=>Object.hasOwn(gatewayTools??{},name));
-    const gatewayOnDemand=showPrior&&Array.isArray(gatewayOnDemandContext)&&gatewayOnDemandContext.length
+    const gatewayActive=activeLoaded.some(name=>Object.hasOwn(gatewayTools??{},name));
+    const gatewayOnDemand=gatewayActive&&Array.isArray(gatewayOnDemandContext)&&gatewayOnDemandContext.length
       ?[{role:'user',timestamp:0,content:[{type:'text',text:gatewayOnDemandContext
           .filter(item=>item&&typeof item.path==='string'&&typeof item.content==='string')
           .map(item=>`[${item.path}]\n${item.content}`).join('\n\n')}]}]
       :[];
-    const gatewayPrior=instancePriorText&&showPrior?[{role:'user',timestamp:0,content:[{type:'text',text:JSON.stringify({
+    const gatewayPrior=instancePriorText&&(gatewayPriorVisible||gatewayActive)?[{role:'user',timestamp:0,content:[{type:'text',text:JSON.stringify({
       gateway_instance_prior:{
         advisory_prior_knowledge:true,
         authority_evidence:false,
@@ -996,7 +1009,7 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
         summary:instancePriorText,
       },
       notice:'Accumulated advisory prior knowledge from earlier verified sessions on this exact workspace and gateway instance (verified query recipes, alignment cards, data quirks/pitfalls, object/metric bindings). '+
-        'This is NOT current-run Authority evidence. Use it to skip blind catalog exploration and call the relevant object/metric/slice-view/tool directly to obtain fresh current-run evidence. '+
+        'This is NOT current-run Authority evidence. When fresh evidence is needed and authorized, use these clues to avoid blind exploration and select the relevant object, metric, slice view or tool. '+
         'Items tagged [待重验] predate the current catalog revision and must be re-verified before relying on them. '+
         'Use agent_workspace_memory for additional local lookups if needed.'
     })}]}]:[];
@@ -1067,6 +1080,7 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
             ...(original===fingerprint?{}:{original_fingerprint:original}),
             ...(purpose?{purpose}:{})};
         })});
+      acceptKnowledge(accepted);
       if(accepted.calculations)bindRechecks?.(accepted.calculations);
     }
     if(steering.workPending())return {block:true,reason:'User correction pending'};

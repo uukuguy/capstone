@@ -41,7 +41,7 @@ import {resultProjectionHistoryText} from './threadSystemNotices'
 import CapstoneAssistantThread, { projectAssistantActivity } from './CapstoneAssistantThread'
 import { commandKey } from './commandKey'
 import { commandRejectionCopy } from './threadFeedback'
-import { buildWorkCommand, buildStartWorkCommand, buildCancelWorkCommand, buildSendMessageCommand, buildInstructionTakeoverCommand, instructionTakeoverActive, takeoverInstruction, handoffInstruction, parseStoredWorkCommand, parseWorkSnapshot, type WorkCommand, type WorkSnapshot } from './threadWorkProtocol'
+import { type TaskHandoff, buildWorkCommand, buildStartWorkCommand, buildCancelWorkCommand, buildSendMessageCommand, buildInstructionTakeoverCommand, instructionTakeoverActive, takeoverInstruction, handoffInstruction, parseStoredWorkCommand, parseWorkSnapshot, type WorkCommand, type WorkSnapshot } from './threadWorkProtocol'
 import { HttpThreadTransport,ThreadTransportError } from './threadHttpTransport'
 import type { ThreadListPage } from './threadManagement'
 import { CapstoneThreadClient } from './threadClient'
@@ -781,7 +781,27 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
     finally{writing.current=false;setBusy(false)}
     try{await dispatch(operation.command!);rememberMission(undefined)}catch(cause){if(cause instanceof CommandRejectedError)rememberMission({...operation,command:undefined});throw new MessageNotSentError(cause instanceof Error?cause.message:'规划请求结果待确认。请重试原请求。')}
   }
+  async function sendToWork(text: string, submission: InputSubmission | undefined, sendInstruction: boolean,
+                            sourceAttemptIdOverride?: string, source?: TaskHandoff) {
+    const freshSnapshot=store.state.workSnapshot??snapshot
+    const freshWork=freshSnapshot?.works.find(work=>work.workId===selected)??selectedWork
+    const runId = freshSnapshot?.runId ?? professional?.run.runId
+    if (!runId) throw new MessageNotSentError('请先连接会话。')
+    const resolvedSourceAttemptId=sourceAttemptIdOverride??(submission?.alignment_response&&activeAlignmentCheckpoint?.checkpoint_id===submission.alignment_response.checkpoint_id?activeAlignmentCheckpoint.source_attempt_id:processReference?.threadId===currentId?processReference.attemptId:undefined)
+    try {
+      await dispatch(pendingMessage || (sendInstruction?buildSendMessageCommand(currentId,runId,`cmd_${commandKey()}`,`idem_${commandKey()}`,selected,freshWork?.revision||0,text,submission,resolvedSourceAttemptId,source):buildWorkCommand(currentId, runId, `cmd_${commandKey()}`, `idem_${commandKey()}`, selected, freshWork?.revision || 0, text,'work_message',submission?.context_product_refs)))
+    } catch (cause) { throw new MessageNotSentError(cause instanceof Error ? cause.message : '保存结果待确认。') }
+  }
   async function send(text: string,submission?:InputSubmission,sourceAttemptIdOverride?:string) {
+    if (submission?.work_mode === 'answer_only') {
+      // A text question cannot become a slash command, workspace change or
+      // steering input on an existing tool-enabled attempt.
+      if (!nativeChat || active || concurrentSend || selectedWork?.goalMode || processReference ||
+          attachments.length || attachmentsLoading || sourceAttemptIdOverride || missionPending ||
+          pending && (pending.kind !== 'send_message' || pending.payload.work_mode !== 'answer_only' || pending.payload.text !== text))
+        throw new MessageNotSentError('请在会话空闲时发送仅回答问题，先移除附件和执行引用。')
+      return sendToWork(text, submission, true)
+    }
     if(submission?.alignment_response && pendingMessage){
       const previous = pendingMessage.payload as Partial<InputSubmission> & {source_attempt_id?: string}
       if(pendingMessage.kind !== 'send_message' || previous.source_attempt_id !== activeAlignmentCheckpoint?.source_attempt_id ||
@@ -975,14 +995,7 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
       if(attachmentsLoading)throw new MessageNotSentError('正在确认待发送附件，请稍后发送。')
       submission={...(submission||{input:{kind:'text',text},context_selection:{include_refs:[],exclude_refs:[]}}),attachment_refs:attachments.map(file=>file.resource_id)}
     }
-    const freshSnapshot=store.state.workSnapshot??snapshot
-    const freshWork=freshSnapshot?.works.find(work=>work.workId===selected)??selectedWork
-    const runId = freshSnapshot?.runId ?? professional?.run.runId
-    if (!runId) throw new MessageNotSentError('请先连接会话。')
-    const resolvedSourceAttemptId=sourceAttemptIdOverride??(submission?.alignment_response&&activeAlignmentCheckpoint?.checkpoint_id===submission.alignment_response.checkpoint_id?activeAlignmentCheckpoint.source_attempt_id:processReference?.threadId===currentId?processReference.attemptId:undefined)
-    try {
-      await dispatch(pendingMessage || (sendInstruction?buildSendMessageCommand(currentId,runId,`cmd_${commandKey()}`,`idem_${commandKey()}`,selected,freshWork?.revision||0,text,submission,resolvedSourceAttemptId,handoff?.source):buildWorkCommand(currentId, runId, `cmd_${commandKey()}`, `idem_${commandKey()}`, selected, freshWork?.revision || 0, text,'work_message',submission?.context_product_refs)))
-    } catch (cause) { throw new MessageNotSentError(cause instanceof Error ? cause.message : '保存结果待确认。') }
+    return sendToWork(text, submission, sendInstruction, sourceAttemptIdOverride, handoff?.source)
   }
   const handoffAvailable = selectedWork?.taskStateRevision && !['queued','running'].includes(selectedWork.status)
   const activeTakeoverSource=selectedWork?.conversationMode&&!selectedWork.goalMode&&snapshot?.currentAttempt?.workId===selectedWork.workId

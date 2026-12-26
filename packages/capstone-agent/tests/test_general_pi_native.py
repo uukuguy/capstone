@@ -169,7 +169,7 @@ def test_native_context_marks_unsuccessful_history_terminal_without_changing_cur
 
 
 @pytest.mark.skipif(os.environ.get('CAPSTONE_GENERAL_NATIVE_TESTS') != '1', reason='requires local general Pi Docker image')
-def test_real_general_pi_builtin_bash_isolated_and_same_for_both_entrypoints(tmp_path):
+def test_real_general_pi_builtin_bash_isolated_and_same_for_both_entrypoints(tmp_path, docker_provider_hosts):
     calls = []
     class Provider(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -310,7 +310,7 @@ make_server(host,control_token='fixture-control',address=('0.0.0.0',8790),runner
             '--mount', 'type=volume,src=' + volumes[1] + ',dst=/opt/general/.grid-agent/runtime,volume-nocopy',
             '--tmpfs', '/tmp:rw,nosuid,noexec,size=64m', '--tmpfs', '/var/lib/general-pi/receipts:rw,nosuid,size=64m,mode=0700',
             '-v', str(configs) + ':/opt/general/configs/runtime:ro', '-e', 'CAPSTONE_SENTINEL=fixture-only-sentinel',
-            '-p', '127.0.0.1::8790', *source_overrides,
+            '-p', '127.0.0.1::8790', *docker_provider_hosts, *source_overrides,
             os.environ.get('CAPSTONE_GENERAL_NATIVE_IMAGE', 'capstone-general-pi:local'), 'python', '-c', script],
             check=True, capture_output=True)
         binding = subprocess.run(['docker', 'port', name, '8790'], check=True,
@@ -461,7 +461,8 @@ make_server(host,control_token='fixture-control',address=('0.0.0.0',8790),runner
                 '--tmpfs', '/tmp:rw,nosuid,noexec,size=64m',
                 '--mount', 'type=volume,src=' + volumes[0] + ',dst=/var/lib/general-pi/profiles,volume-nocopy',
                 '--mount', 'type=volume,src=' + volumes[1] + ',dst=/opt/general/.grid-agent/runtime,volume-nocopy',
-                '-v', str(configs) + ':/opt/general/configs/runtime:ro', '-p', '127.0.0.1::8790', *source_overrides, updated_image,
+                '-v', str(configs) + ':/opt/general/configs/runtime:ro', '-p', '127.0.0.1::8790',
+                *docker_provider_hosts, *source_overrides, updated_image,
                 'python', '-c', script]
             subprocess.run(args, check=True, capture_output=True)
             origin = 'http://' + subprocess.run(['docker','port',name,'8790'],check=True,capture_output=True,text=True).stdout.strip()

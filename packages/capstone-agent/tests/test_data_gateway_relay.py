@@ -1222,3 +1222,106 @@ def test_mjs_gateway_client_allows_retry_only_on_transient_non_executed_503():
     """
     proc = subprocess.run(['node', '--input-type=module', '-e', script], capture_output=True, text=True, check=False)
     assert proc.returncode == 0, proc.stderr + proc.stdout
+
+
+@pytest.mark.parametrize('decision,choices,actions,offer,explicit', [
+    ('stop', True, 0, False, False), ('clarify', True, 0, False, False),
+    ('done', False, 0, False, False), ('review', True, 1, False, True),
+    ('review', False, 1, False, True), ('ready', False, 1, True, True),
+    ('ready', True, 1, False, False), ('ready', False, True, False, False),
+    ('stop', False, 1, False, False), ('unknown', False, 1, False, False),
+])
+def test_admitted_navigation_bounds_explicit_and_automatic_follow(decision, choices, actions, offer, explicit):
+    resource = access()
+    name = request()['name']
+    step = {'tool': name, 'arguments': {'cursor': 'next'}}
+    source = {'status': 'ok', 'data': {'has_more': True, 'next': step},
+              'provenance': {'navigation': {'schema': 'gateway-navigation/1', 'decision': decision,
+                    'repeat_same_input': False, 'requires_choice': choices, 'action_count': actions},
+                    'next_actions': [step] if actions else []}}
+    sent = []
+    async def read(*_):
+        sent.append(1)
+        return {'structuredContent': deepcopy(source)}
+    resource.client.call = read
+    asyncio.run(resource.call('task-1', request()))
+    choice = resource._issued_choice('task-1', 'call-1', '/data/next')
+    assert bool(choice) is explicit
+    if choice:
+        assert choice[1].repeatable is offer
+    with pytest.raises(GatewayError, match='gateway_operation_retry_blocked'):
+        asyncio.run(resource.call('task-1', dict(request(), call_id='again', observation_policy={'refresh_reason': 'why'})))
+    assert len(sent) == 1
+
+
+@pytest.mark.parametrize('patch', [
+    {'provenance': {'navigation': None}},
+    {'provenance': {'navigation': {'schema': 'gateway-navigation/2'}}},
+    {'provenance': {'source_access_policy': {'retryable': False}}},
+    {'provenance': {'agent_guidance': {'retry_same_request': False}}},
+    {'data': {'window_check': {'state': 'ambiguous'}}},
+    {'data': {'business_resolution': {'state': 'needs_component_selection'}}},
+    {'data': {'retry_same_request': False}},
+    {'data': {'replan_required': True}},
+])
+def test_no_repeat_on_typed_stops_but_row_payload_cannot_take_control(patch):
+    resource = access()
+    bodies = []
+    async def read(name, arguments, catalog):
+        bodies.append(arguments)
+        header = patch if not arguments else {'data': {'rows': [patch]}}
+        return {'structuredContent': {'status': 'partial', **header}}
+    resource.client.call = read
+    asyncio.run(resource.call('task-1', request()))
+    with pytest.raises(GatewayError, match='gateway_operation_retry_blocked'):
+        asyncio.run(resource.call('task-1', dict(request(), call_id='again')))
+    for call_id in ('a', 'b'):
+        asyncio.run(resource.call('task-1', dict(request(), call_id=call_id, arguments={'q': 2})))
+    assert len(bodies) == 3
+
+
+def test_exact_progressive_read_grant_coalesces_before_dispatch_and_keeps_status_live():
+    resource = access()
+    sent = []
+    name = request()['name']
+    record = resource._tasks['task-1']
+    record['catalog']['progressive'] = {}
+    record['exact_tools'] = {name: {'inputSchema': {'type': 'object'},
+        'annotations': {'readOnlyHint': True, 'idempotentHint': True, 'destructiveHint': False}}}
+    async def read(name, arguments, catalog):
+        sent.append(dict(arguments))
+        await asyncio.sleep(0)
+        return {'structuredContent': {'status': 'ok', 'data': {'rows': []}}}
+    resource.client.call = read
+    async def parallel():
+        return await asyncio.gather(*(resource.call('task-1', dict(request(), call_id=str(i))) for i in range(5)))
+    answers = asyncio.run(parallel())
+    assert sent == [{}]
+    assert [a['observation'].get('reused_from') for a in answers] == [None, '0', '0', '0', '0']
+    for i in (1, 2):
+        asyncio.run(resource.call('task-1', dict(request(), call_id=f'status-{i}', arguments={'job_id': 'job'})))
+    assert sent == [{}, {'job_id': 'job'}, {'job_id': 'job'}]
+
+
+def test_discovery_cannot_bypass_stop_with_defaults_or_singleton_batch():
+    name = request()['name']
+    resource = access(schemas={name: {'name': 'discover_national_bus',
+        'annotations': {'readOnlyHint': True, 'idempotentHint': True, 'destructiveHint': False}}})
+    sent = []
+    async def read(name, arguments, catalog):
+        sent.append(arguments)
+        await asyncio.sleep(0)
+        return {'structuredContent': {'status': 'partial', 'data': {'retry_same_request': False}}}
+    resource.client.call = read
+    def ask(i, **arguments):
+        return resource.call('task-1', dict(request(), call_id=str(i), arguments=arguments))
+    async def parallel():
+        return await asyncio.gather(ask(1, business_goal='负荷'),
+             ask(2, business_goals=['负荷'], choice_page=1, object_type='电网', sample_minutes=1),
+             return_exceptions=True)
+    first, duplicate = asyncio.run(parallel())
+    assert first['is_error'] is False
+    assert isinstance(duplicate, GatewayError) and str(duplicate) == 'gateway_operation_retry_blocked'
+    asyncio.run(ask(3, business_goal='负荷', business_scope='调度口径'))
+    asyncio.run(ask(4, business_goal='负荷', choice_page=2))
+    assert len(sent) == 3

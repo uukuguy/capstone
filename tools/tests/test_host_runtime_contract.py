@@ -149,6 +149,25 @@ def test_model_context_retention_uses_memory_pressure_instead_of_short_idle_expi
     assert int(selected['CAPSTONE_THREAD_CONTEXT_LIMIT']) > 4
 
 
+@pytest.mark.parametrize("filename,anchor", [
+    ("compose.yaml", "host-service"),
+    ("deploy/intranet/lane-compose.yaml", "lane-host-service"),
+    ("deploy/dev-trial/compose.yaml", "backend"),
+])
+def test_host_services_reap_detached_subprocesses(filename, anchor):
+    compose = (ROOT / filename).read_text()
+    block = compose.split(f"&{anchor}\n", 1)[1]
+    defaults = re.split(r"(?m)^\S", block, maxsplit=1)[0]
+    assert re.search(r"(?m)^  init: true$", defaults)
+    services = ["api", "worker", "worker-pypsa"]
+    if anchor != "backend":
+        services.append("worker-native")
+    for service in services:
+        item = compose.split(f"\n  {service}:\n", 1)[1]
+        role = re.split(r"(?m)^  \S", item, maxsplit=1)[0]
+        assert f"    <<: *{anchor}\n" in role and "    init: false" not in role
+
+
 def test_compose_does_not_duplicate_model_context_contract_defaults():
     compose = (ROOT / 'compose.yaml').read_text()
     assert 'CAPSTONE_THREAD_CONTEXT_LIMIT:' not in compose

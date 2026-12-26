@@ -66,6 +66,41 @@ def test_failed_switch_does_not_report_success():
         policy.set_external_access(True)
 
 
+def test_kernel_without_nft_reject_installs_the_same_denials_and_keeps_them_on_switch():
+    calls = []
+    def apply(script):
+        calls.append(script)
+        if len(calls) == 1:
+            raise subprocess.CalledProcessError(1, ['nft'], stderr='error\nreject\n^^^^^^\n')
+    endpoints = (InternalEndpoint('10.20.0.2', 443),)
+    control = NativeNetworkPolicy(internal_endpoints=endpoints, apply_rules=lambda _: None)
+    policy = NativeNetworkPolicy(internal_endpoints=endpoints, apply_rules=apply)
+    policy.start()
+    assert policy.state() == {'external_access': False, 'enforced': True}
+    policy.set_external_access(True)
+    policy.set_external_access(False)
+    assert calls[0] == control._script(False)
+    assert calls[1:] == [control._script(enabled).replace('reject', 'drop') for enabled in (False, True, False)]
+    assert calls[2].count('drop') == 3
+    policy.start()
+    assert calls[-1] == calls[1]
+
+
+@pytest.mark.parametrize('diagnostic,count', [('permission denied', 1), ('error\nreject\n^^^^^^', 2)])
+def test_no_partial_or_unfiltered_start_when_deny_installation_fails(diagnostic, count):
+    calls = []
+    def fail(script):
+        calls.append(script)
+        raise subprocess.CalledProcessError(1, ['nft'], stderr=diagnostic)
+    policy = NativeNetworkPolicy(apply_rules=fail)
+    with pytest.raises(subprocess.CalledProcessError):
+        policy.start()
+    assert len(calls) == count
+    assert policy.state() == {'external_access': False, 'enforced': False}
+    with pytest.raises(RuntimeError):
+        policy.set_external_access(True)
+
+
 def test_failed_atomic_update_retains_previous_state():
     calls = []
     def apply(script):

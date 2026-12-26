@@ -173,13 +173,14 @@ _PUBLIC_GATEWAY_ERRORS = TASK_STOP_ERRORS | {'gateway_arguments_invalid', 'gatew
 class GatewayError(ValueError):
     """A public error code, without upstream exception text."""
     def __init__(self, code, request_id=None, *, validation_errors=None, result_unknown=False,
-                 gateway_observed_status=None, retryable=False):
+                 gateway_observed_status=None, retryable=False, source_limit=None):
         super().__init__(code)
         self.request_id = request_id if identity_text(request_id) else None
         self.validation_errors = validation_errors or []
         self.result_unknown = result_unknown
         self.gateway_observed_status = gateway_observed_status
         self.retryable = bool(retryable)
+        self.source_limit = source_limit
 
 
 def declared_object_tables(content):
@@ -334,10 +335,9 @@ def _deny(uri):
     raise NoSuchResource(ref=uri)
 
 
-def public_failure(error, fallback):
-    import httpx
+def _exception_chain(error):
+    """Traverse bounded connection teardown groups without exporting their messages."""
     pending, seen = [error], set()
-    transport_failure = None
     for _ in range(32):
         if not pending:
             break
@@ -345,6 +345,20 @@ def public_failure(error, fallback):
         if id(current) in seen:
             continue
         seen.add(id(current))
+        yield current
+        pending.extend(getattr(current, 'exceptions', ()))
+        if current.__cause__ is not None:
+            pending.append(current.__cause__)
+
+
+def unwrap_gateway_error(error):
+    return next((exc for exc in _exception_chain(error) if isinstance(exc, GatewayError)), None)
+
+
+def public_failure(error, fallback):
+    import httpx
+    transport_failure = None
+    for current in _exception_chain(error):
         # MCP task groups may wrap a pre-call admission rejection during context
         # teardown. Preserve only fixed public codes, never exception messages.
         if isinstance(current, GatewayError) and str(current) in _PUBLIC_GATEWAY_ERRORS:
@@ -357,9 +371,6 @@ def public_failure(error, fallback):
             transport_failure = 'gateway_timeout'
         elif isinstance(current, httpx.TransportError) and transport_failure is None:
             transport_failure = 'gateway_transport_failed'
-        pending.extend(getattr(current, 'exceptions', ()))
-        if current.__cause__ is not None:
-            pending.append(current.__cause__)
     return transport_failure or fallback
 
 
@@ -517,6 +528,7 @@ class DataGatewayMcp:
         self._connection = connection
         self.connect = connect or self._connect
         self._accepted = {}
+        self._protected = {}
         self._exact_sections = {}
         self._exact_lock = RLock()
 
@@ -960,11 +972,28 @@ class DataGatewayMcp:
             return deepcopy(data)
         return stamp
 
+    async def _accept_catalog(self, session, catalog):
+        from .instance_access import discover
+        protected = await discover(session, catalog)
+        revision = catalog['revision']
+        # Resource reads are optional on old gateways. Once observed, a
+        # restriction is monotone for this authenticated publication. A failed
+        # or narrower refresh must not open a parallel lane to a new task.
+        with self._exact_lock:
+            self._protected[revision] = self._protected.get(revision, frozenset()) | protected
+            self._accepted[revision] = deepcopy(catalog)
+        return deepcopy(catalog)
+
+    def protected_tools(self, catalog):
+        if self._accepted.get(catalog.get('revision')) != catalog:
+            return frozenset()
+        return self._protected.get(catalog['revision'], frozenset())
+
     async def _prepare_connected(self, session):
         declaration = self._progressive_declaration(session)
         if declaration is not None:
             catalog = await self._prepare_progressive(session, declaration)
-            self._accepted[catalog['revision']] = deepcopy(catalog)
+            await self._accept_catalog(session, catalog)
             if catalog.get('entry_tools'):
                 await self.exact_contracts(catalog['entry_tools'], catalog, connection=session)
             return catalog
@@ -985,8 +1014,7 @@ class DataGatewayMcp:
             catalog.pop('revision')
             catalog['contract_publication'] = after
             catalog['revision'] = fingerprint(catalog)
-        self._accepted[catalog['revision']] = deepcopy(catalog)
-        return deepcopy(catalog)
+        return await self._accept_catalog(session, catalog)
 
     async def refresh_catalog(self, catalog):
         if self._accepted.get(catalog.get('revision')) != catalog:
@@ -1011,12 +1039,12 @@ class DataGatewayMcp:
                             if 'progressive' in catalog:
                                 declaration = self._progressive_declaration(session)
                                 if declaration == catalog['progressive']:
-                                    return deepcopy(catalog)
+                                    return await self._accept_catalog(session, catalog)
                                 return await self._prepare_connected(session)
                             if 'contract_publication' in catalog:
                                 current = await self._publication(session, 'check_gateway_contract')
                                 if current == catalog['contract_publication']:
-                                    return deepcopy(catalog)
+                                    return await self._accept_catalog(session, catalog)
                             return await self._prepare_connected(session)
                     except GatewayError as error:
                         if attempt == 0 and str(error) == 'gateway_publication_changed':
@@ -1039,7 +1067,6 @@ class DataGatewayMcp:
             async with asyncio.timeout(min(60, limits.mcp_initialize_seconds + limits.mcp_catalog_seconds)):
                 async with self.connect() as session:
                     catalog = await self._prepare_connected(session)
-            self._accepted[catalog['revision']] = deepcopy(catalog)
             return deepcopy(catalog)
         except GatewayError:
             raise
@@ -1125,12 +1152,16 @@ class DataGatewayMcp:
             if not context or not context.get('client_call_id'):
                 raise GatewayError('investigation_request_invalid')
             metadata['gateway/investigation'] = investigation
+        from .instance_access import SOURCE_GATE, is_protected
         awaiting_business_response = False
+        source_id = None
         try:
             if (self._accepted.get(catalog.get('revision')) != catalog or name not in catalog['tools']
                     or not isinstance(arguments, dict)):
                 raise GatewayError('gateway_tool_not_admitted')
             require_capacity('mcp_frame_bytes', len(encode(arguments)), 'gateway_arguments')
+            source_id = (catalog['instance']['instance_id']
+                         if is_protected(catalog, name, self._protected.get(catalog['revision'], ())) else None)
             schema = catalog['tools'][name]
             # The adapter owns transport names. Contract lookup parameters use
             # source names from this connection, never a guessed prefix strip.
@@ -1157,10 +1188,12 @@ class DataGatewayMcp:
                                 argument_validation_details(error) if isinstance(error, ValidationError) else [])) from None
                         if schema['name'] == 'run_slice_view' and isinstance(arguments.get('slice_view_id'), str):
                             await self._validate_slice_window(connection, catalog, arguments)
+                        async def send_progressive():
+                            response = await self._progressive_call(connection, catalog, schema, arguments, metadata)
+                            return response.model_dump(mode='json', by_alias=True, exclude_none=True)
                         awaiting_business_response = True
-                        response = await self._progressive_call(connection, catalog, schema, arguments, metadata)
+                        value = await SOURCE_GATE.run(source_id, send_progressive)
                         awaiting_business_response = False
-                        value = response.model_dump(mode='json', by_alias=True, exclude_none=True)
                         require_capacity('mcp_frame_bytes', len(encode(value)), 'gateway_result')
                         if not value.get('isError') and 'outputSchema' in schema:
                             try:
@@ -1188,11 +1221,13 @@ class DataGatewayMcp:
                     if current['tools'].get(name) != schema:
                         raise GatewayError('gateway_publication_changed')
                     active_session: Any = getattr(session, 'session', session)
+                    async def send_classic():
+                        response = await active_session.call_tool(schema['name'], arguments=arguments,
+                            **({'meta': metadata} if metadata else {}))
+                        return response.model_dump(mode='json', by_alias=True, exclude_none=True)
                     awaiting_business_response = True
-                    response = await active_session.call_tool(schema['name'], arguments=arguments,
-                        **({'meta': metadata} if metadata else {}))
+                    value = await SOURCE_GATE.run(source_id, send_classic)
                     awaiting_business_response = False
-                    value = response.model_dump(mode='json', by_alias=True, exclude_none=True)
             require_capacity('mcp_frame_bytes', len(encode(value)), 'gateway_result')
             if not value.get('isError') and 'outputSchema' in schema:
                 try:
@@ -1205,5 +1240,14 @@ class DataGatewayMcp:
         except CapacityExceeded:
             raise
         except Exception as error:
-            raise GatewayError(public_failure(error, 'gateway_call_failed_no_retry'),
-                               result_unknown=awaiting_business_response) from None
+            # anyio may wrap a local admission error while closing the MCP
+            # stream. Preserve the trusted no-dispatch outcome and cooldown.
+            wrapped = unwrap_gateway_error(error)
+            if wrapped is not None and wrapped.source_limit and str(wrapped) in _PUBLIC_GATEWAY_ERRORS:
+                raise wrapped from None
+            code = public_failure(error, 'gateway_call_failed_no_retry')
+            uncertain = (source_id is not None and awaiting_business_response and code in {
+                'gateway_timeout', 'gateway_transport_failed', 'gateway_call_failed_no_retry'})
+            raise GatewayError(code, result_unknown=awaiting_business_response,
+                               source_limit={'reason': 'result_unknown', 'retry_after_seconds': 30}
+                               if uncertain else None) from None

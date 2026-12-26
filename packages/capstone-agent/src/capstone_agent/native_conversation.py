@@ -83,7 +83,7 @@ def executor_binding(executor, *, session_type: str | None = None, profile_versi
     return result
 
 
-def binding_for_session(binding: Mapping | None, session_type: str | None) -> dict:
+def binding_for_session(binding: Mapping | None, session_type: str | None, *, answer_only=False) -> dict:
     """Select host-published organization; session labels retain entry defaults."""
     from types import SimpleNamespace
     if binding is None:
@@ -91,6 +91,11 @@ def binding_for_session(binding: Mapping | None, session_type: str | None) -> di
     if session_type not in {None, 'general-chat', 'enterprise-research'}:
         raise ValueError('native session type is not registered')
     capability = binding['capability']
+    if answer_only:
+        # Do not pin the session gateway, even on an enterprise thread.
+        return executor_binding(SimpleNamespace(identity=binding['identity'],
+            capability={k: v for k, v in capability.items() if k != 'data_gateway'}),
+            session_type='general-chat')
     from .native_task_context import registered_research_policy
     # The current incremental organizer can answer without constructing a task
     # graph, then plan useful work on a later turn. Older publications retain

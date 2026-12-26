@@ -29,7 +29,7 @@ def execution_model(snapshot):
     return snapshot.pending_model_switch or snapshot.active_model_context
 
 
-def start_unavailable_reason(snapshot):
+def start_unavailable_reason(snapshot, *, answer_only=False):
     if snapshot.run.state != 'open':
         return 'run_not_open'
     if snapshot.current_attempt is not None:
@@ -41,7 +41,7 @@ def start_unavailable_reason(snapshot):
         return 'execution_unavailable'
     profiles = (model.enabled_profiles if snapshot.pending_model_switch is not None or snapshot.pending_selection is None
                 else snapshot.pending_selection.enabled_profiles)
-    if not profiles:
+    if not profiles and not (answer_only and snapshot.native_execution is not None):
         return 'capability_required'
     from .thread_service import _application_case_active, _application_context_lock
     return _application_context_lock(snapshot) or ('case_execution_active' if _application_case_active(snapshot) else None)
@@ -351,18 +351,20 @@ def parse_command(command):
     return {**deepcopy(command), 'run_id': command.get('run_id')}
 
 
-def apply_work(snapshot, command, *, archived=False, goal_followup=False, queue_after_attempt=False):
+def apply_work(snapshot, command, *, archived=False, goal_followup=False, queue_after_attempt=False,
+               answer_only=False):
     """Check a command proposal before either Thread store may persist it."""
     from .session_control import command_gate
     from .session_verification import verify_command
     rejection = command_gate(snapshot, command, archived)
     decision = ((snapshot, rejection, None) if rejection is not None else
-                _propose_work(snapshot, command, goal_followup=goal_followup, queue_after_attempt=queue_after_attempt))
+                _propose_work(snapshot, command, goal_followup=goal_followup, queue_after_attempt=queue_after_attempt,
+                              answer_only=answer_only))
     verify_command(snapshot, command, decision)
     return decision
 
 
-def _propose_work(snapshot, command, *, goal_followup, queue_after_attempt):
+def _propose_work(snapshot, command, *, goal_followup, queue_after_attempt, answer_only=False):
     from .thread_service import _application_case_active, _application_context_lock
     if (context_lock := _application_context_lock(snapshot)) is not None:
         return snapshot, context_lock, None
@@ -619,12 +621,15 @@ def _propose_work(snapshot, command, *, goal_followup, queue_after_attempt):
         previous = next((item for item in snapshot.works if item['work_id'] == command['target']['id']), None)
         if (previous is not None and previous.get('conversation_mode')
                 and previous['status'] in {'cancelled', 'failed', 'interrupted'}):
-            # A new instruction supersedes the pending input of a finished
-            # Attempt. Keep the old bytes in history and available for explicit
-            # retry; never concatenate them into an unrelated new request.
+            # An explicit retry uses start_work. A new instruction supersedes
+            # the pending input of a finished Attempt.
             works = deepcopy(list(snapshot.works))
             prior = next(item for item in works if item['work_id'] == previous['work_id'])
-            prior['consumed_message_count'] = len(prior['messages'])
+            # Old bytes remain in the Attempt ledger. Keep only the new
+            # instruction in the retry buffer, even if it is also cancelled.
+            prior['messages'] = []
+            prior['consumed_message_count'] = 0
+            prior.pop('context_product_refs', None)
             staged = replace(snapshot, works=tuple(works))
         saved, rejection, work = _propose_work(staged, {**command, 'kind': 'work_message',
             'payload': {'text': command['payload'].get('text')}}, goal_followup=followup, queue_after_attempt=False)
@@ -634,7 +639,7 @@ def _propose_work(snapshot, command, *, goal_followup, queue_after_attempt):
         if followup:
             work['goal_followup'] = True
         work['conversation_mode'] = True
-        reason = start_unavailable_reason(saved)
+        reason = start_unavailable_reason(saved, answer_only=answer_only)
         if reason is not None:
             return snapshot, reason, None
         if len(work_instruction(work)) > limits.input_text_chars:
@@ -693,7 +698,7 @@ def _propose_work(snapshot, command, *, goal_followup, queue_after_attempt):
             work['cancel_requested'] = True
             return replace(snapshot, works=tuple(works)), None, work
         if command['kind'] == 'start_work':
-            reason = start_unavailable_reason(snapshot)
+            reason = start_unavailable_reason(snapshot, answer_only=answer_only)
             if reason is not None:
                 return snapshot, reason, None
             if len(work_instruction(work)) > limits.input_text_chars:

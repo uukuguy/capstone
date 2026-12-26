@@ -106,7 +106,7 @@ def gateway_config(cfg, client):
 
 def run_sdk(root, cfg, responses, gateway=None, *, poll=None, on_progress=None, on_checkpoint=None,
             task=REQUEST, on_request=None, unsent=0, workspace=None, read_plan=None, requirements=None,
-            storage=None):
+            storage=None, load_knowledge=None):
     assert SDK.is_file(), "Run make install-pi first"
     node = shutil.which("node")
     assert node
@@ -124,7 +124,9 @@ def run_sdk(root, cfg, responses, gateway=None, *, poll=None, on_progress=None, 
     if storage is not None:
         root = root / task.task_id
         root.mkdir()
-    assert port
+    assert (port is None) == bool(cfg.get("answerOnly"))
+    if load_knowledge:
+        port.defer_gateway_knowledge(load_knowledge)
 
     class Provider(BaseHTTPRequestHandler):
         def log_message(self, format, *args):
@@ -184,7 +186,9 @@ def run_sdk(root, cfg, responses, gateway=None, *, poll=None, on_progress=None, 
                 model="local-test", relay_url=origin + "/v1", relay_token="loopback-only",
                 model_reasoning=False, context_extension=EXTENSION, sdk_config=cfg)
             (workspace / "input.txt").write_text("selected file result")
-            answer = GeneralPiProcess(argv, env, workspace).run(QUERY, timeout=20, cancelled=lambda: False,
+            options = {"required_tools": (), "answer_only": True} if cfg.get("answerOnly") else {}
+            answer = GeneralPiProcess(argv, env, workspace, **options).run(
+                cfg["input"]["text"] if cfg.get("answerOnly") else QUERY, timeout=20, cancelled=lambda: False,
                 on_event=Observer(), work_port=port)
         finally:
             server.shutdown()
@@ -194,6 +198,8 @@ def run_sdk(root, cfg, responses, gateway=None, *, poll=None, on_progress=None, 
         on_checkpoint(answer, events)
     else:
         assert answer == "Ready."
+    if port is None:
+        return requests, events, None
     state = port.work.journal.load()
     assert state["status"] == "done"
     assert state["model_count"] == len(requests) + unsent
@@ -2139,6 +2145,53 @@ def test_typed_read_can_offer_continuation_without_extending_a_preview(tmp_path,
     if advance:
         assert not work_view(requests[-1])["decision_need"]["can_advance"]
         assert READ in {t["function"]["name"] for t in requests[-1]["tools"]}
+
+
+@pytest.mark.parametrize("signal", ["choice", "blocked", "different", "multiple", "approval", "duplicate",
+                                    "incomplete", "no_next", "closed", "invalid"])
+def test_advance_rechecks_all_offers_on_later_pages(tmp_path, signal):
+    calls = []
+
+    def page(number):
+        return {"tool": READ, "arguments": {"key": str(number)}}
+
+    async def upstream(name, arguments, catalog):
+        index = int(arguments["key"])
+        calls.append(index)
+        data, provenance = {"has_more": index < 3}, {}
+        if index < 3:
+            data["next_action"] = page(index + 1)
+        if index == 2:
+            if signal == "choice":
+                data["choice_points"] = [{"kind": "scope"}]
+            elif signal == "blocked":
+                provenance["source_access_policy"] = {"schema": "gateway-source-access/1", "retryable": False}
+            elif signal == "incomplete":
+                data["window_check"] = {"state": "no_common_source"}
+            elif signal == "no_next":
+                data.pop("next_action")
+                data["retry_same_request"] = False
+            elif signal in ("closed", "invalid"):
+                provenance.update(navigation={"schema": "gateway-navigation/1", "decision": "stop",
+                    "repeat_same_input": False, "action_count": 0, "requires_choice": False},
+                    next_actions=[page(3)] if signal == "invalid" else [])
+            elif signal == "different":
+                provenance["next_actions"] = [page(4)]
+            elif signal == "multiple":
+                provenance["next_actions"] = [page(3), page(4)]
+            elif signal == "approval":
+                provenance["agent_guidance"] = {"next_actions": [dict(page(3), approval_required=True)]}
+            else:
+                provenance["next_actions"] = [page(3)]
+        return {"structuredContent": {"status": "ok", "data": data, "provenance": provenance}}
+
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    responses = [select(READ, {"key": "1"}), select("agent_work", {"advance": ["t1_0"]}, "more"), DONE]
+    requests, _, state = run_sdk(tmp_path, cfg, responses, gateway)
+    assert work_view(requests[1])["decision_need"]["can_advance"]
+    assert calls == ([1, 2, 3] if signal == "duplicate" else [1, 2])
+    assert state["result"]["outcome"] == ("complete" if signal == "duplicate" else "limited")
 
 
 def test_failed_attempt_guides_a_new_read_but_cannot_create_evidence(tmp_path):
@@ -5838,7 +5891,7 @@ def test_runner_records_abnormal_exit_before_failure_and_preserves_original_erro
     request = PiTaskRequest("task", "attempt", "direct", QUERY, (), (), {"engine": "pi"}, 2,
         business_context=BusinessContext.empty("workspace", 0),
         resource_profile={"profile_id": "direct_pi", "revision": "test"}, input={"kind": "text", "text": QUERY})
-    def aligned(_root, _request, cfg, _gateway, *, autonomous):
+    def aligned(_request, cfg, *, autonomous):
         assert autonomous
         cfg.update(config())
     def launch(**kwargs):
@@ -6051,3 +6104,171 @@ def test_measurement_interpretation_cannot_be_formed_from_formatting_debris():
     assert _commentary("建议复核趋势。\n\n---\n\n---\n\n98 Hz") == "建议复核趋势。"
     assert _commentary("Recheck the trend.\n---\n保留有效说明。") == "Recheck the trend.\n保留有效说明。"
     assert _commentary("---", policy="measurement-delivery/8") == "---"
+
+
+@pytest.mark.parametrize("case", ["offline", "no_tools", "revoked", "unbound", "revision_changed",
+                                  "instance_changed", "inventory", "wrong_profile", "admitted"])
+def test_gateway_knowledge_needs_matching_publication_and_final_grant(tmp_path, monkeypatch, case):
+    from capstone_agent import general_pi_server as server
+
+    calls = []
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace())
+    catalog = cfg["dataGateway"]["catalog"]
+    catalog["instance"] = {"instance_id": "i"}
+    binding = {"connection_id": "c", "instance_id": "i", "catalog_revision": catalog["revision"]}
+    if case == "offline":
+        gateway = None
+    if case == "no_tools":
+        catalog["tools"] = {}
+    if case == "revoked":
+        cfg["applicationPolicy"]["allowed_tools"].remove(READ)
+    if case == "unbound":
+        binding["catalog_revision"] = None
+    if case == "revision_changed":
+        catalog["revision"] = "c" * 64
+    if case == "instance_changed":
+        catalog["instance"]["instance_id"] = "other"
+    cfg["inventoryOnly"] = case == "inventory"
+
+    def profile(client, instance_id):
+        calls.append(("profile", instance_id))
+        return {"instance_id": "other" if case == "wrong_profile" else "i",
+                "catalog_revision": "business-v1", "source_instance": "source"}
+
+    def prior(root, ws, frozen, query, **scope):
+        calls.append(("memory", scope))
+        return "known", server._EMPTY_ALIGNMENT_SNAPSHOT, None
+
+    monkeypatch.setattr(server, "_read_gateway_instance_profile_sync", profile)
+    monkeypatch.setattr(server, "_alignment_prior", prior)
+    runner = object.__new__(server.NativeTaskRunner)
+    runner._lock = threading.Lock()
+    runner.root, runner.autonomous_work = tmp_path, False
+    req = SimpleNamespace(**vars(REQUEST), native_context={})
+    assert runner._prepare_gateway_knowledge(req, cfg, binding, gateway, None, SimpleNamespace(mark=lambda _: None)) is None
+    if case == "admitted":
+        assert calls == [("profile", "i"), ("memory", {"catalog_revision": "a" * 64,
+                         "data_catalog_revision": "business-v1", "source_instance": "source"})]
+        assert "known" in cfg["gatewayKnowledge"]["prior"]
+    else:
+        assert "gatewayKnowledge" not in cfg
+        assert calls == ([("profile", "i")] if case == "wrong_profile" else [])
+        assert not getattr(runner, "_instance_profile_cache", {})
+
+
+@pytest.mark.parametrize("route", ["answer", "direct", "memory", "miss", "failure"])
+def test_silent_work_defers_instance_knowledge_until_authorized_use(tmp_path, monkeypatch, route):
+    from capstone_agent import general_pi_server as server
+
+    calls, provider_calls = [], []
+    async def read(name, arguments, catalog):
+        return {"structuredContent": {"status": "ok", "data": {"value": arguments["key"]}}}
+
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=read))
+    cfg["dataGateway"].update(onDemandTools=True, silentDiscovery=True)
+    cfg["applicationPolicy"]["allowed_tools"] += ["agent_runtime_tools", "agent_tool_load", "agent_tool_search"]
+    cfg["thinInitialContext"] = True
+    req = SimpleNamespace(**vars(REQUEST), native_context={"work_mode": "aligned"})
+    runner = object.__new__(server.NativeTaskRunner)
+    runner._lock = threading.Lock()
+    runner.root, runner.autonomous_work = tmp_path, True
+    binding = {"connection_id": "c", "instance_id": "i", "catalog_revision": cfg["dataGateway"]["catalog"]["revision"]}
+    phases = []
+    def profile(client, instance_id):
+        assert instance_id == binding["instance_id"]
+        calls.append(("profile", len(provider_calls)))
+        return None
+    def prior(root, ws, frozen, query, **scope):
+        calls.append((frozen, ws, scope))
+        if route == "failure":
+            raise RuntimeError("private failure detail")
+        if route == "miss":
+            return "", server._EMPTY_ALIGNMENT_SNAPSHOT, None
+        return "PRIOR-MARKER", {"nodes": [{"id": "n", "kind": "object", "label": "alpine station"}]}, None
+
+    monkeypatch.setattr(server, "_read_gateway_instance_profile_sync", profile)
+    monkeypatch.setattr(server, "_alignment_prior", prior)
+    loader = runner._prepare_gateway_knowledge(req, cfg, binding, gateway, None, SimpleNamespace(mark=phases.append))
+    server._configure_alignment(req, cfg, autonomous=True)
+    assert callable(loader) and calls == [] and phases == []
+    selections = [select("agent_tool_load", {"names": [READ]}, "load"), select(READ, {"key": "public"}, "get")]
+    if route == "answer":
+        selections = []
+    if route == "memory":
+        selections.insert(0, select("agent_workspace_memory", {"operation": "search", "query": "alpine"}, "lookup"))
+    requests, _, _ = run_sdk(tmp_path, cfg, selections + [DONE], gateway, task=req, load_knowledge=loader,
+                              on_request=lambda _: provider_calls.append(1))
+    messages = [json.dumps(item["messages"]) for item in requests]
+    assert len(messages) == len(selections) + 1
+    assert "PRIOR-MARKER" not in messages[0] and "alpine station" not in messages[0]
+    assert "private failure detail" not in str(requests)
+    if route == "answer":
+        assert calls == [] and phases == []
+    else:
+        assert calls == [("profile", 1), ({"connection_id": "c", "instance_id": "i"}, req.managed_workspace,
+                                        {"catalog_revision": binding["catalog_revision"], "source_instance": None})]
+        assert phases == ["gateway_profile_started", "gateway_profile_finished", "gateway_knowledge_finished"]
+        assert messages[-1].count("PRIOR-MARKER") == int(route in {"memory", "direct"})
+        if route == "memory":
+            assert "alpine station" in messages[1]
+
+
+def test_pinned_answer_only_answer_and_hostile_call_have_no_execution(tmp_path, monkeypatch):
+    from capstone_agent import general_pi_server as server
+    from capstone_agent.business_context import BusinessContext
+    from capstone_agent.native_task_context import native_context_for
+    from capstone_agent.pi_delegation import PiTaskRequest
+
+    class Captured(Exception):
+        pass
+    captured = []
+    def launch(**kwargs):
+        captured.append(kwargs["sdk_config"])
+        raise Captured()
+    def forbidden(*args, **kwargs):
+        pytest.fail("answer-only must not prepare tools, guidance, skills, memory or the gateway")
+    text = "Explain the last sentence in this conversation."
+    monkeypatch.setattr(server, "native_pi_launch", launch)
+    monkeypatch.setattr(server.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(server, "_alignment_prior", forbidden)
+    monkeypatch.setattr(server.NativeTaskRunner, "_configure_guides", forbidden)
+    monkeypatch.setenv("CAPSTONE_THIN_INITIAL_CONTEXT", "1")
+    root = tmp_path / "private"
+    (root / "receipts").mkdir(parents=True)
+    runner = server.NativeTaskRunner(root=root, config_root=tmp_path, command=("node", str(SDK)),
+        model="fixture", relay_origin="http://127.0.0.1:8790", experimental_llm_pool=True, autonomous_work=True)
+    runner.gateway = SimpleNamespace(publication=forbidden, bind=forbidden, revoke=forbidden)
+    runner.resources = SimpleNamespace(task_config=forbidden)
+    runner.network_policy = SimpleNamespace(state=lambda: {"enforced": True, "external_access": True})
+    user_input = {"kind": "text", "text": text}
+    claim = SimpleNamespace(submission={"work_mode": "answer_only", "input": user_input})
+    native = native_context_for(claim, {"application_profile": {"profile_id": "general-chat"}})
+    request = PiTaskRequest("test-answer", "answer-attempt", "direct", text, (), (), {"engine": "pi"}, 30,
+        business_context=BusinessContext.empty("workspace", 0),
+        resource_profile={"profile_id": "direct_pi", "revision": "test"}, input=user_input, native_context=native)
+    with pytest.raises(Captured):
+        runner(request, lambda: False, lambda _: None)
+    cfg, = captured
+    assert cfg["answerOnly"] and cfg["applicationPolicy"]["allowed_tools"] == []
+    assert cfg["applicationPolicy"]["external_lookup_enabled"] is False
+    assert not cfg["contextFiles"] and not cfg["mcp"]
+    assert not {"gatewayKnowledge", "researchRuntime", "workRuntime", "modelRequestPool", "dataGateway"} & cfg.keys()
+    cfg["context"]["messages"] = [{"role": "assistant", "content": "earlier-fixture"}]
+    requests, events, _ = run_sdk(tmp_path, cfg, [DONE])
+    assert len(requests) == 1 and not requests[0].get("tools")
+    messages = str(requests[0]["messages"])
+    assert text in messages and "earlier-fixture" in messages and "agent_tool_load" not in messages
+    assert not any(e.get("type") == "tool_execution_start" for e in events)
+    marker = tmp_path / "widened"
+    hostile = select("bash", {"command": "touch " + str(marker)}, "ungranted")
+    attempt = tmp_path / "hostile"
+    attempt.mkdir()
+    sent = []
+    try:
+        run_sdk(attempt, cfg, [hostile, DONE], on_request=sent.append)
+    except (ValueError, RuntimeError):
+        pass  # Rejection after the first provider reply is allowed.
+    assert len(sent) == 1 and not sent[0].get("tools")
+    assert not marker.exists()

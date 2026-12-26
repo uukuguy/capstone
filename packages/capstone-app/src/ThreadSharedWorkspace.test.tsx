@@ -66,7 +66,7 @@ it('opens the first newly delivered persisted result and does not reopen after t
   const products=screen.getByRole('complementary',{name:'电网分析结果'})
   expect(products.querySelector('.workspace-product-stage')).toBeTruthy()
   expect(products.querySelector('.workspace-product-footer')).toBeTruthy()
-  expect(screen.getByRole('tablist',{name:'成果视图'})).toBeTruthy()
+  expect(screen.getByRole('tablist',{name:'制品视图'})).toBeTruthy()
   expect(screen.queryByRole('tab',{name:'报告'})).toBeNull()
 })
 

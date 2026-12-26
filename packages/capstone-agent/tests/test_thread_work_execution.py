@@ -55,6 +55,136 @@ def save_work(store, thread_id, name='save'):
     return store.snapshot(thread_id).to_document()['works'][-1]
 
 
+def test_failed_claim_construction_never_publishes_a_lease_or_start_event(queue_store, monkeypatch):
+    from capstone_agent.thread_service import AttemptClaim
+
+    store, thread_id = queue_store
+    message = command(store, thread_id, 'send_message', 'stage', payload={'text': 'Hello'})
+    assert store.submit_command(message).status == 'accepted'
+    accepted = store.snapshot(thread_id)
+    before = store.read_events(thread_id, 0)
+    validate = AttemptClaim.__post_init__
+
+    def fail_after_validation(claim):
+        validate(claim)
+        raise RuntimeError('claim construction failed')
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(AttemptClaim, '__post_init__', fail_after_validation)
+        with pytest.raises(RuntimeError, match='claim construction failed'):
+            store.claim_attempt('worker', 30)
+    assert store.snapshot(thread_id) == accepted
+    assert store.read_events(thread_id, 0) == before
+    claim = store.claim_attempt('other', 30)
+    assert claim.attempt.attempt_id == accepted.current_attempt.attempt_id
+    started, = [event for event in store.read_events(thread_id, 0).events if event.event_type == 'attempt_started']
+    assert claim.started_at == started.occurred_at
+    assert store.claim_attempt('third', 30) is None
+    store.finish_attempt(claim, phase='completed', payload={'answer': 'Ready'})
+
+
+@pytest.mark.parametrize('phase', ['completed', 'cancelled', 'interrupted'])
+def test_failure_during_successor_preparation_keeps_the_owner_and_journal(queue_store, monkeypatch, phase):
+    from capstone_agent import instruction_queue
+
+    store, thread_id = queue_store
+    message = command(store, thread_id, 'send_message', 'finish', payload={'text': 'Hello'})
+    assert store.submit_command(message).status == 'accepted'
+    claim = store.claim_attempt('worker', 30)
+    if phase == 'cancelled':
+        work, = store.snapshot(thread_id).works
+        queued = command(store, thread_id, 'queue_instruction', 'next',
+                         work_id=work['work_id'], revision=work['revision'],
+                         payload={'text': 'New instruction', 'mode': 'interrupt'})
+        assert store.submit_command(queued).status == 'accepted'
+        assert store.cancel_requested(claim)
+    before = store.snapshot(thread_id)
+    if phase == 'interrupted':
+        store.append_runtime_event(claim, event_type='attempt_worker_diagnostic',
+                                   payload={'stage': 'worker_execution'}, visibility='diagnostic')
+    history = store.read_events(thread_id, 0)
+    prepare = instruction_queue.prepare_replacement
+
+    def finish():
+        if phase == 'interrupted':
+            return store.interrupt_expired_attempts()
+        return store.finish_attempt(claim, phase=phase, payload={'answer': 'Ready'} if phase == 'completed' else {})
+
+    def reject_successor(*args, **kwargs):
+        assert (prepare(*args, **kwargs) is not None) == (phase == 'cancelled')
+        raise RuntimeError('cannot prepare successor')
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(instruction_queue, 'prepare_replacement', reject_successor)
+        with pytest.raises(RuntimeError, match='cannot prepare successor'):
+            finish()
+    # Reading a snapshot actively recovers a confirmed worker exit. Observe
+    # the unmodified ledger and lease first so the retry stays explicit.
+    if phase != 'interrupted':
+        assert store.snapshot(thread_id) == before
+    assert store.read_events(thread_id, 0) == history
+    assert store.renew_attempt(claim, 30)
+    if phase == 'cancelled':
+        assert store.cancel_requested(claim)
+    finished = finish()
+    if phase == 'interrupted':
+        assert finished == 1 and finish() == 0
+    else:
+        assert finish() == finished
+    assert sum(event.event_type == 'attempt_' + phase for event in store.read_events(thread_id, 0).events) == 1
+    if phase == 'cancelled':
+        successor = store.claim_attempt('next_worker', 30)
+        assert successor.instruction == 'New instruction'
+        assert store.claim_attempt('other', 30) is None
+        store.finish_attempt(successor, phase='completed', payload={'answer': 'Done'})
+
+
+def test_contended_claim_handoff_fences_previous_owner_even_on_the_same_node(queue_store):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from capstone_agent.thread_service import ThreadExecutionError
+
+    store, thread_id = queue_store
+    submission = command(store, thread_id, 'send_message', 'contended', payload={'text': 'Hello'})
+    assert store.submit_command(submission).status == 'accepted'
+
+    def compete(family):
+        barrier = Barrier(2)
+        def enter(worker):
+            barrier.wait(timeout=10)
+            return store.claim_attempt(worker, 30, family, owner_node_id='node-1')
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            winner, = [value for value in pool.map(enter, ['worker1', 'worker2']) if value is not None]
+        return winner
+
+    original = compete('native')
+    store.release_attempt_for_domain(original, 'pandapower')
+    assert store.claim_attempt('first', 30, 'native') is None
+    if isinstance(store, InMemoryThreadService):
+        saved = store._attempts[original.attempt.attempt_id]
+    else:
+        with store._connect() as connection:
+            saved = connection.execute(
+                'SELECT * FROM capstone_thread_attempts WHERE attempt_id=%s',
+                (original.attempt.attempt_id,),
+            ).fetchone()
+    assert all(saved[key] is None for key in ('lease_token', 'lease_deadline', 'owner_node_id'))
+    successor = compete('pandapower')
+    assert successor.attempt.attempt_id == original.attempt.attempt_id
+    assert successor.lease_token != original.lease_token
+    before = store.snapshot(thread_id)
+    with pytest.raises(ThreadExecutionError, match='lease'):
+        store.finish_attempt(original, phase='completed', payload={'answer': 'Stale'})
+    with pytest.raises(ThreadExecutionError, match='lease'):
+        store.release_attempt_for_domain(original, 'pypsa')
+    assert store.snapshot(thread_id) == before
+    store.finish_attempt(successor, phase='completed', payload={'answer': 'Current'})
+    changes = [e.event_type for e in store.read_events(thread_id, 0).events
+               if e.event_type in {'attempt_started', 'domain_execution_released', 'attempt_completed'}]
+    assert changes == ['attempt_started', 'domain_execution_released', 'attempt_started', 'attempt_completed']
+
+
 def test_mission_ownership_check_precedes_settlement_lock(execution_store, monkeypatch):
     from capstone_agent import thread_service
 

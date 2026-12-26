@@ -19,7 +19,7 @@ TARGET = SPEC.parents[2] / "packages/capability-agent-kernel/src/capability_agen
 VERSION = "4.36.0"
 TOOLCHAIN = f"leanprover/lean4:v{VERSION}"
 PROOFS = {"readyFirst", "modelBudget", "scheduleRefines", "parallelReads", "oneOwner",
-          "trace", "staleIgnored", "unownedIgnored",
+          "preserves", "monotone", "trace", "staleIgnored", "unownedIgnored",
           "deliveredBasis", "terminalStable", "noOpenWork",
           "orderedRecovery", "boundedRecovery", "concurrentReceipt", "heldSchedule",
           "singlePlan", "preservedPlan", "progressResets"}
@@ -186,6 +186,13 @@ def checked_source(spec: Path) -> str:
     source = spec.read_text()
     if re.search(r"\b(sorry|admit|axiom|unsafe|native_decide|implemented_by)\b", source):
         raise AssertionError(f"Unapproved proof escape or custom axiom in {spec.name}")
+    # The repository specs use one namespace per file and simple declaration
+    # names. Catch a new lemma missing from both the audit and the Python list.
+    declarations = Counter(re.findall(r"^\s*(?:theorem|lemma)\s+(\w+)", source, re.MULTILINE))
+    audited = Counter(re.findall(r"^\s*#print\s+axioms\s+\w+\.(\w+)\s*$", source, re.MULTILINE))
+    if not declarations or declarations != audited or any(n != 1 for n in audited.values()):
+        raise AssertionError(f"Incomplete theorem audit in {spec.name}: "
+                             f"missing {declarations - audited}, unexpected {audited - declarations}")
     return source
 
 

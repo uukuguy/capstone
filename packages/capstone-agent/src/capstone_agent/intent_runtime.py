@@ -424,6 +424,8 @@ class IntentRuntimeFactory:
 
     def intent_stage_label(self, claim: AttemptClaim) -> str | None:
         """Describe an independent model stage only when one is selected."""
+        if (claim.submission or {}).get('work_mode') == 'answer_only':
+            return None
         domain = (claim.submission or {}).get('_domain_execution')
         if claim.model_context is None:
             if isinstance(domain, Mapping) or not self._unscoped_intent:
@@ -434,6 +436,8 @@ class IntentRuntimeFactory:
                     freeze: Callable[[AttemptClaim, dict], dict], *,
                     freeze_decision: Callable[[AttemptClaim, dict | None], dict | None] | None = None) -> TurnPlan:
         control.checkpoint()
+        if (claim.submission or {}).get('work_mode') == 'answer_only':
+            return self._plan_native_conversation(claim, control, freeze, freeze_decision)
         if claim.model_context is None:
             # No open model is an execution resource, not a reason to skip understanding.
             # A domain handoff replays the frozen decision on the receiving worker.
@@ -608,14 +612,18 @@ class IntentRuntimeFactory:
         from .native_task_context import native_context_for
         from .structural_context import checked_gateway_operations, merge_gateway_reference, structural_context_for
         resources['native_context'] = native_context_for(claim, accepted)
-        if claim.legacy_authority_receipts and '_goal_authority_selection' not in submission:
+        answer_only = submission.get('work_mode') == 'answer_only'
+        if not answer_only and claim.legacy_authority_receipts and '_goal_authority_selection' not in submission:
             from .domain_tool_client import recover_legacy_authority_inputs
             from .domain_tool_grant import domain_tool_grant
             recovered = recover_legacy_authority_inputs(claim.legacy_authority_receipts,
                 domain_tool_grant(claim.application_catalog, claim.model_context), control.checkpoint)
             if recovered:
                 submission = {**submission, '_authority_inputs': [*submission.get('_authority_inputs', ()), *recovered]}
-        resources['structural_context'] = structural_context_for(replace(claim, prior_results=prior, submission=submission))
+        if answer_only:
+            resources.update(application_catalog=None, prior_results=[])
+        else:
+            resources['structural_context'] = structural_context_for(replace(claim, prior_results=prior, submission=submission))
         gateway_binding = resources['native_context'].get('gateway_binding')
         operations = {}
         if gateway_binding and gateway_binding.get('catalog_revision'):
@@ -629,6 +637,8 @@ class IntentRuntimeFactory:
             resources['structural_context']['gateway_operations'] = checked_gateway_operations({
                 'binding': gateway_binding, 'operations': list(operations.values())[:64]})
         frozen = freeze(claim, {'request': request.to_document(), 'resources': resources})
+        if answer_only and ('engine_identity' in frozen or frozen['resources'].get('native_context') != resources['native_context']):
+            raise HarnessRuntimeConfigurationError('Frozen answer-only instruction changed')
         if 'engine_identity' in frozen:
             saved = None if freeze_decision is None else freeze_decision(claim, None)
             if saved is None:
@@ -980,7 +990,11 @@ class IntentRuntimeFactory:
             self._check_general_configuration(self._general_resources(claim), resources)
             runtime = DelegatedRuntime(claim, cast(GeneralPiExecutor | None, self._general), self._business)
             main_chain = plan.source == 'native_conversation'
+            native_context = resources.get('native_context')
+            if native_context is not None and not isinstance(native_context, Mapping):
+                raise ValueError('frozen native context is invalid')
             if ((claim.model_context is None or main_chain) and self.native_research_root is not None
+                    and (native_context or {}).get('work_mode') != 'answer_only'
                     and not resources.get('assemble_domain_report')):
                 from .native_conversation import NativeResearchRuntime
                 accepted_submission = cast(Mapping, resources.get('submission') or {})

@@ -119,7 +119,9 @@ def decide_report_artifacts(
         return ReportDecision(False, (), "", 0, "no_structured_view")
 
     zh = _is_zh(str(view.get("verdict") or "") + " " + (instruction or ""))
-    report_meta = view.get("report") if isinstance(view.get("report"), dict) else {}
+    report_meta = view.get("report")
+    if not isinstance(report_meta, dict):
+        report_meta = {}
     model_worthy = report_meta.get("worthy") if isinstance(report_meta.get("worthy"), bool) else None
     requested_formats = tuple(
         f for f in (report_meta.get("formats") or ("md", "html")) if f in {"md", "html"}
@@ -738,7 +740,7 @@ def render_formal_report_html(
         )
         t0_ms = meta.get("started_at_ms")
         if not isinstance(t0_ms, int):
-            starts = [s.get("started_at_ms") for s in ordered_snaps if isinstance(s.get("started_at_ms"), int)]
+            starts = [s["started_at_ms"] for s in ordered_snaps if type(s.get("started_at_ms")) is int]
             t0_ms = min(starts) if starts else None
         tl_items = []
         for snap in ordered_snaps:

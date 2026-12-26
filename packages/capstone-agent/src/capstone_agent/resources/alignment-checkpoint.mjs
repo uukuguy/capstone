@@ -108,7 +108,6 @@ function bounded(base,matches){
 }
 
 function memoryTool(config){
-  const snapshot=config.gatewayKnowledge?.snapshot??config.alignment?.snapshot??{nodes:[],edges:[],cards:[],recipes:[],quirks:[]};
   const base={advisory_prior_knowledge:true,authority_evidence:false,
     note:'Workspace instance hints only (recipes, quirks, cards, map). Verify current values through the gateway.'};
   return {name:'agent_workspace_memory',label:'Look up workspace memory',
@@ -120,6 +119,7 @@ function memoryTool(config){
       node_id:{type:'string',minLength:1,maxLength:256},
       limit:{type:'integer',minimum:1,maximum:20}}},
     async execute(_callId,args){
+      const snapshot=config.gatewayKnowledge?.snapshot??config.alignment?.snapshot??{nodes:[],edges:[],cards:[],recipes:[],quirks:[]};
       if(!object(args)||Object.keys(args).some(key=>!['operation','query','kind','node_id','limit'].includes(key)))
         return reply({code:'memory_arguments_invalid'},true);
       const limit=args.limit===undefined?8:args.limit;

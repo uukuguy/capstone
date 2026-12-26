@@ -17,7 +17,7 @@ def main():
     args = parser.parse_args()
     lean, source = lean_binary(), checked_source(SPEC)
     output = subprocess.check_output([lean, "--run", str(SPEC)], text=True, timeout=45)
-    rows = verify_proofs(output.splitlines(), "Version", {"exact", "visible", "available"})
+    rows = verify_proofs(output.splitlines(), "Version", {"exact", "visible", "available", "visibleRevision", "availableRevision"})
     table = {}
     for flags, line in zip(product(("false", "true"), repeat=4), rows, strict=True):
         state = line.split(".")[-1]
@@ -29,14 +29,14 @@ def main():
         ("exact", "if !known then", "if false then"),
         ("exact", "services && app", "app"),
         ("exact", "services && app", "services"),
-        ("visible", "then some (revision.take 9)", "then some (revision.take 12)"),
+        ("visible", "then some (abbreviate 9)", "then some (abbreviate 12)"),
     ], "Version")
     text = json.dumps(table, indent=2) + "\n"
     if args.write:
         TABLE.write_text(text)
     if TABLE.read_text() != text:
         raise AssertionError("The App version policy differs from Lean")
-    print("Verified three version properties and all 16 display decisions.")
+    print("Verified five version properties and all 16 display decisions.")
 
 
 if __name__ == "__main__":

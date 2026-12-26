@@ -16,6 +16,9 @@ dependencies = [
   "pydantic>=2.12,<3",
 ]
 
+[project.entry-points."capstone.grid_case_solver.v1"]
+pandapower = "pandapower_application.grid_case_solver:solve"
+
 [tool.uv.sources]
 capstone-agent = { path = "../capstone-agent", editable = true }
 capstone-model-capability-spi = { path = "../capstone-model-capability-spi", editable = true }

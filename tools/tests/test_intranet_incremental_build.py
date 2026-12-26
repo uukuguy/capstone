@@ -186,6 +186,10 @@ def test_generate_native_incremental_dockerfile_from_real_dockerfile():
     assert '--mount=from=managed-runtime' not in df
     assert 'general-sdk.mjs' in df
     assert 'stat.S_IROTH' in df
+    assert 'stat.S_IWOTH' in df
+    assert 'os.setgroups([]); os.setgid(10000); os.setuid(10000)' in df
+    assert 'chmod -R u=rwX,go=rX capstone_agent/resources' in df
+    assert 'chmod -R a+rX /opt/general' not in df
     assert f'LABEL org.opencontainers.image.revision={REV_5511}' in df
 
 

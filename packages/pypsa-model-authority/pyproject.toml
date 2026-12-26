@@ -19,6 +19,9 @@ pypsaopsctl = "pypsa_model_authority.ops_cli:main"
 pypsaplanctl = "pypsa_model_authority.plan_cli:main"
 pypsasectorctl = "pypsa_model_authority.sector_cli:main"
 
+[project.entry-points."capstone.grid_case_solver.v1"]
+pypsa = "pypsa_model_authority.grid_case_solver:solve"
+
 [dependency-groups]
 dev = ["pytest>=9,<10"]
 

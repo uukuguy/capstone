@@ -15,6 +15,8 @@ import urllib.parse
 import urllib.request
 import zipfile
 
+from .internal_http import urlopen
+
 
 def _b64url(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b'=').decode('ascii')
@@ -282,7 +284,7 @@ class ArtifactsBridge:
             },
         )
         try:
-            with urllib.request.urlopen(req, timeout=30.0) as resp:
+            with urlopen(req, timeout=30.0) as resp:
                 return 200 <= resp.status < 300
         except Exception:
             return False

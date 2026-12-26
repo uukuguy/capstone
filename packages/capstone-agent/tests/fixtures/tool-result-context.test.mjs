@@ -46,6 +46,38 @@ test('long declarations preserve selected pairs, uncertainty and exact fallback 
  assert.equal(item.candidates_pointer,'/data/business_resolution/metric_candidates');
 });
 
+test('a long business resolution keeps scope and evidence stage ahead of static navigation',async t=>{
+ const cwd=await mkdtemp(join(tmpdir(),'scope-'));
+ t.after(()=>rm(cwd,{recursive:true,force:true}));
+ const source={status:'partial',data:{provider_id:'epri-national-dispatch-bus',
+   business_map:{version:'national-business-map/1',title:'STATIC-MAP',details:'m'.repeat(32000)},
+   agent_guidance:{version:'provider-description/1',purpose:'STATIC-GUIDE',runtime_rules:{rule:'x'.repeat(16000)}},
+   business_resolution:{business_goal:'fixture',state:'needs_metric_disambiguation',
+     requested_scope:'scope-A',missing_inputs:['matching_business_scope'],metric_read_from:'local_atlas',
+     data_coverage_verified:false,evidence_stage:'directory_resolution_only',
+     metric_candidates:[{MEAS_ID:'candidate',NAME_CHN:'scope-B'}]}},
+   provenance:{next_actions:[],source_access_policy:{schema:'gateway-source-access/1',retryable:false,retry_after_seconds:30}}};
+ const project=async()=>JSON.parse((await boundToolResult({content:[{type:'text',text:JSON.stringify({structuredContent:source})}]},
+   {cwd,toolName:'lookup',callId:'current',maxChars:6000})).content[0].text);
+ const {declarations,preview,full_result}=await project();
+ const item=declarations.business_resolution;
+ assert.equal(item.requested_scope,'scope-A');
+ assert.equal(item.metric_read_from,'local_atlas');
+ assert.equal(item.data_coverage_verified,false);
+ assert.equal(item.evidence_stage,'directory_resolution_only');
+ assert.equal(item.metric,undefined);
+ assert.equal(preview.provenance.source_access_policy.retryable,false);
+ assert.doesNotMatch(JSON.stringify(preview),/STATIC-GUIDE|STATIC-MAP/);
+ for(const name of ['business_map','agent_guidance']){
+   const pointer=preview.data[name].read_pointer;
+   assert.equal(pointer,'/data/'+name);
+   assert.deepEqual(await readSavedObservation(full_result,pointer,{cwd}),source.data[name]);
+ }
+ delete source.data.business_resolution;
+ const discovery=await project();
+ assert.match(JSON.stringify(discovery.preview),/STATIC-GUIDE/);
+});
+
 test('task-local partition evidence requires a common versioned mapping, never empty scans or errors',async t=>{
  const cwd=await mkdtemp(join(tmpdir(),'partitions-'));
  t.after(()=>rm(cwd,{recursive:true,force:true}));
@@ -522,6 +554,68 @@ test('createHistoricalGatewayFollow advances multi-step next_actions when max_st
   assert.equal(meta.steps_executed,2);
   await assert.rejects(follow.execute('bad',{historical_call_id:'call-init',pointer:'/provenance/next_actions/0',max_steps:2,arguments:{extra:1}}),
     /historical call ID and action pointer/i);
+});
+
+test('historical follow never chooses between alternatives or advances through a stop signal',async t=>{
+  const {createHistoricalGatewayFollow}=await import('../../src/capstone_agent/resources/general-data-gateway.mjs');
+  const cwd=await mkdtemp(join(tmpdir(),'follow-choices-'));
+  t.after(()=>rm(cwd,{recursive:true,force:true}));
+  const path=join(cwd,'start.json');
+  const action=step=>({tool:'get',arguments:{step}});
+  const body=JSON.stringify({status:'ok',data:{next_action:action(1)}});
+  await writeFile(path,body);
+  const admitted=[{tool_call_id:'start',path,sha256:createHash('sha256').update(body).digest('hex')}];
+  const source={status:'partial',data:{has_more:true},provenance:{next_actions:[action(2)]}};
+  for(const response of [
+    {...source,provenance:{next_actions:[action(2),action(3)]}},
+    {...source,provenance:{...source.provenance,agent_guidance:{next_actions:[action(3)]}}},
+    {...source,data:{has_more:true,choice_points:[{kind:'scope'}]}},
+    {...source,data:{has_more:true,requires_confirmation:true}},
+    {...source,data:{has_more:true,retry_same_request:false}},
+    {...source,data:{has_more:true,state:'needs_metric_disambiguation'}},
+    {...source,provenance:{next_actions:[action(1)]}},
+    {...source,provenance:{next_actions:[{tool:'get',arguments:{job_id:'other'}}]}},
+    {...source,provenance:{next_actions:[{tool:'get',arguments:{preparation_ref:'new'}}]}},
+    {...source,provenance:{next_actions:[{tool:'alternate',arguments:{step:2}}]}},
+    {...source,data:{has_more:true,next_action:action(3)}},
+    {...source,provenance:{next_actions:[{...action(2),requires_approval:true}]}},
+    {...source,provenance:{...source.provenance,source_access_policy:{schema:'gateway-source-access/1',retryable:false}}},
+    {...source,data:{complete:true}},
+    {...source,data:{state:'needs_metric_disambiguation'}},
+  ]){
+    const calls=[];
+    const follow=createHistoricalGatewayFollow(admitted,{read:{name:'get'},alt:{name:'alternate'}},['read','alt'],async(name,args)=>{
+      calls.push(args.step);
+      return {isError:false,content:[{type:'text',text:JSON.stringify({structuredContent:response})}]};
+    });
+    const result=await follow.execute('start',{historical_call_id:'start',pointer:'/data/next_action',max_steps:3});
+    assert.deepEqual(calls,[1]);
+    assert.deepEqual(JSON.parse(result.content[0].text).structuredContent,response);
+  }
+});
+
+test('historical follow merges identical page pointers and honors waits before invoking',async t=>{
+  const {createHistoricalGatewayFollow}=await import('../../src/capstone_agent/resources/general-data-gateway.mjs');
+  const cwd=await mkdtemp(join(tmpdir(),'follow-cursors-'));
+  t.after(()=>rm(cwd,{recursive:true,force:true}));
+  const path=join(cwd,'saved.json');
+  const action=(cursor,delay=0)=>({tool:'get',arguments:{cursor},not_before_seconds:delay});
+  const body=JSON.stringify({status:'ok',data:{next:action(1),next_action:action(1,5)}});
+  await writeFile(path,body);
+  const admitted=[{tool_call_id:'start',path,sha256:createHash('sha256').update(body).digest('hex')}];
+  const calls=[];
+  const follow=createHistoricalGatewayFollow(admitted,{read:{name:'get'}},['read'],async(name,args)=>{
+    calls.push(args.cursor);
+    const response={status:'ok',data:{has_more:true,next:action(2)},
+      provenance:{next_actions:[{...action(2),tool:'read'}],agent_guidance:{next_actions:[action(2)]}}};
+    return {isError:false,content:[{type:'text',text:JSON.stringify(response)}]};
+  });
+  const input={historical_call_id:'start',pointer:'/data/next_action',max_steps:4,max_wait_ms:0};
+  await assert.rejects(follow.execute('loop',input),/wait exceeds the follow budget/);
+  assert.deepEqual(calls,[]);
+  const result=await follow.execute('loop',{...input,pointer:'/data/next'});
+  assert.deepEqual(calls,[1,2]);
+  assert.equal(JSON.parse(result.content.at(-1).text).steps_executed,2);
 });
 
 test('createHistoricalGatewayFollow stops when step reaches state=succeeded despite optional next_actions',async t=>{

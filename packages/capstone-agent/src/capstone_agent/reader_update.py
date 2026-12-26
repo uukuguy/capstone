@@ -282,7 +282,7 @@ class ReaderUpdates:
     def step_started(self, step, action, through, *, wake_reason="results", parent_step=None):
         zh = bool(re.search(r"[\u3400-\u9fff]", self.source))
         safe_action = clean_label(action, zh=zh) or ("执行当前核查" if zh else "Run current check")
-        detail = dict(step=step, phase="active", action=safe_action)
+        detail: dict[str, object] = dict(step=step, phase="active", action=safe_action)
         if wake_reason in _WAKE_REASONS:
             detail["wake_reason"] = wake_reason
         if type(parent_step) is int and 1 <= parent_step < step:
@@ -297,7 +297,7 @@ class ReaderUpdates:
             if (k in _OUTCOME_BOOL_KEYS and type(v) is bool and v)
             or (k in _OUTCOME_INT_KEYS and type(v) is int and 0 < v <= 10000000)
         }
-        detail = dict(step=step, phase="limited" if limited else "done", action=safe_action)
+        detail: dict[str, object] = dict(step=step, phase="limited" if limited else "done", action=safe_action)
         if clean_outcome:
             detail["outcome"] = clean_outcome
         if wake_reason in _WAKE_REASONS:

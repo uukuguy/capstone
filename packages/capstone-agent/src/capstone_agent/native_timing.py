@@ -7,6 +7,7 @@ import time
 from collections.abc import Mapping
 
 _PHASES = frozenset({'task_started', 'resources_configured', 'process_launch_requested',
+    'gateway_profile_started', 'gateway_profile_finished', 'gateway_knowledge_finished',
     'process_spawned',
     'provider_request_started', 'provider_headers', 'first_bytes', 'first_thinking',
     'first_text', 'task_finished'})

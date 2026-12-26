@@ -118,7 +118,10 @@ def test_presentation_admitted_works_inside_isolated_general_pi_without_kernel_a
 
 
 def test_entry_mode_table_and_validate_submission_default_aligned():
-    assert len(ENTRY_MODE) == 12
+    assert len(ENTRY_MODE) == 16
+    for capstone in (False, True):
+        for text in (False, True):
+            assert ENTRY_MODE[capstone, text, "answer_only"] == ("answer_only" if capstone and text else "reject")
     assert ENTRY_MODE[True, True, "omitted"] == "aligned"
     assert ENTRY_MODE[True, True, "standard"] == "standard"
     assert ENTRY_MODE[False, True, "omitted"] == "standard"

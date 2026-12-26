@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
-import { ChevronDown, History, Settings2, Sparkles } from 'lucide-react'
+import { ChevronDown, History, MessageCircle, Settings2, Sparkles } from 'lucide-react'
 import { useExecutionModeAction, useSkillCatalogAction } from './ThreadCommandMenu'
 import {SessionCacheSetting} from './workspaceSessionCache'
 
@@ -44,6 +44,16 @@ export default function ThreadSettingsMenu({ children, triggerRef }: { children:
     if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) setOpen(false)
   }}>
     <button ref={node=>{trigger.current=node;if(triggerRef)triggerRef.current=node}} type="button" className="thread-settings-trigger" aria-label="对话设置" title="对话设置" aria-expanded={open} aria-controls={panelId} onClick={() => setOpen(!open)}><Settings2 aria-hidden="true" /><span>设置</span><ChevronDown aria-hidden="true" /></button>
-    {open && <CloseSettingsContext.Provider value={close}><div id={panelId} className="thread-settings-popover" role="group" aria-label="对话设置" style={{ maxHeight: availableHeight }}>{children}{skillCatalog && <button type="button" className="thread-settings-item" aria-label="技能目录" title="查看已安装技能" aria-expanded={skillCatalog.isOpen} disabled={skillCatalog.disabled} onClick={() => { close(); skillCatalog.open() }}><Sparkles aria-hidden="true" /><span>技能目录</span></button>}{executionMode?.enabled && <button type="button" className={`thread-settings-item${executionMode.isClassicFallback ? ' is-active' : ''}`} aria-label="经典执行模式（回退）" aria-pressed={executionMode.isClassicFallback} title="默认使用状态视图驱动执行；仅在需要排障或对比时临时切回经典直连模式" disabled={executionMode.disabled} onClick={() => { executionMode.setClassicFallback(!executionMode.isClassicFallback); close() }}><History aria-hidden="true" /><span>经典模式（回退）</span><small className="thread-settings-item-state">{executionMode.isClassicFallback ? '已启用' : '关闭'}</small></button>}<SessionCacheSetting/></div></CloseSettingsContext.Provider>}
+    {open && <CloseSettingsContext.Provider value={close}><div id={panelId} className="thread-settings-popover" role="group" aria-label="对话设置" style={{ maxHeight: availableHeight }}>{children}{skillCatalog && <button type="button" className="thread-settings-item" aria-label="技能目录" title="查看已安装技能" aria-expanded={skillCatalog.isOpen} disabled={skillCatalog.disabled} onClick={() => { close(); skillCatalog.open() }}><Sparkles aria-hidden="true" /><span>技能目录</span></button>}
+      {executionMode?.canAnswerOnly && <button type="button"
+        className={'thread-settings-item' + (executionMode.isAnswerOnly ? ' is-active' : '')}
+        aria-label="仅回答" aria-pressed={executionMode.isAnswerOnly}
+        title="仅使用对话内容，关闭查数、工具和文件操作。选项保存在当前会话。"
+        disabled={executionMode.disabled}
+        onClick={() => { executionMode.selectMode(executionMode.isAnswerOnly ? undefined : 'answer_only'); close() }}>
+        <MessageCircle aria-hidden="true" /><span>仅回答</span>
+        <small className="thread-settings-item-state">{executionMode.isAnswerOnly ? '已启用' : '不调用工具'}</small>
+      </button>}
+      {executionMode?.enabled && <button type="button" className={`thread-settings-item${executionMode.isClassicFallback ? ' is-active' : ''}`} aria-label="经典执行模式（回退）" aria-pressed={executionMode.isClassicFallback} title="默认按任务状态执行，排障或对比时可以切回经典模式" disabled={executionMode.disabled} onClick={() => { executionMode.selectMode(executionMode.isClassicFallback ? undefined : 'standard'); close() }}><History aria-hidden="true" /><span>经典模式（回退）</span><small className="thread-settings-item-state">{executionMode.isClassicFallback ? '已启用' : '关闭'}</small></button>}<SessionCacheSetting/></div></CloseSettingsContext.Provider>}
   </div>
 }

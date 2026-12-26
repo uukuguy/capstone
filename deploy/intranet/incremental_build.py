@@ -321,9 +321,10 @@ def generate_native_incremental_dockerfile(
     if replacements != 1:
         raise ValueError('Failed to rewrite managed-runtime mount block in deploy/general-pi.Dockerfile')
 
+    # The regular build owns the task UID check. Never grant the task user
+    # access to every host configuration as a side effect of incremental builds.
     perm_check = (
-        '\nRUN chmod -R a+rX /opt/general/capstone_agent /opt/general/configs /opt/general/config /opt/general/enterprise_research \\\n'
-        '    && python -c \'import os, stat; mode=os.stat("/opt/general/capstone_agent/resources/general-sdk.mjs").st_mode; assert bool(mode & stat.S_IROTH)\'\n'
+        '\nRUN python -c \'import os, stat; mode=os.stat("/opt/general/capstone_agent/resources/general-sdk.mjs").st_mode; assert mode & stat.S_IROTH and not mode & (stat.S_IWOTH | stat.S_IWGRP)\'\n'
         f'\nLABEL org.opencontainers.image.revision={target_rev}\n'
     )
     return f'FROM {base_image}\nWORKDIR /opt/general\n\n{NATIVE_CUT_MARKER}{updated_tail.rstrip()}\n{perm_check}'

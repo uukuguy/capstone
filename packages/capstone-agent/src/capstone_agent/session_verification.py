@@ -66,6 +66,11 @@ def verify_command(before, command, decision):
     else:
         _invariant(key in old and key == target["id"] and old[key]["revision"] == revision
                    and work["revision"] == revision + 1, "command changed a different revision")
+    if (command["kind"] == "send_message" and key in old and old[key].get("conversation_mode")
+            and old[key]["status"] in {"cancelled", "failed", "interrupted"}):
+        _invariant(work["messages"] == [command["payload"]["text"]]
+                   and work["consumed_message_count"] == 0 and not work.get("context_product_refs"),
+                   "new instruction inherited unfinished input")
     if command["kind"] in {"queue_instruction", "withdraw_instruction"}:
         prior = old[key]
         _invariant({**prior, "revision": revision + 1, "instruction_queue": work["instruction_queue"]} == work,

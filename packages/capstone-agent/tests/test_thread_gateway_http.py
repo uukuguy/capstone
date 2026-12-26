@@ -167,7 +167,9 @@ def test_session_selection_stays_scoped_and_locks_after_gateway_access():
     with TestClient(app) as client:
         assert client.get(base).status_code == 401
         client.headers['Authorization']='Bearer operator'
-        assert client.get(base).json()['selected_id'] == 'one'
+        initial = client.get(base).json()
+        assert initial['default_id'] == 'one' and 'selected_id' not in initial
+        assert service.read_thread_gateway(thread) is None
         assert executor.calls == []
         selected = client.post(base+'/select',json={'id':'two'})
         assert selected.status_code == 200
@@ -194,7 +196,9 @@ def test_session_selection_stays_scoped_and_locks_after_gateway_access():
         assert ('one', True) in executor.calls[count:]
         assert client.post(base+'/refresh',json={}).status_code == 200
         assert executor.calls[-1] == ('one',True)
-        assert client.get(base).json()['selected_id'] == 'one'
+        confirmed = client.get(base).json()
+        assert confirmed['default_id'] == confirmed['selected_id'] == 'one'
+        assert service.read_thread_gateway(thread)['connection_id'] == 'one'
         assert executor.calls[-1] == ('one', False)
         executor.unavailable = 'two'
         failed = client.post(base+'/select', json={'id':'two'})
@@ -242,25 +246,28 @@ def test_global_default_update_guides_unbound_sessions_without_moving_bound_sess
         register_gateway_connection_routes(app, executor_provider=lambda: executor, authorize=lambda request: None, can_manage_registry=lambda _: True, thread_service=service)
         return TestClient(app)
     with client_for(current) as client, client_for(bound) as kept, client_for(fresh) as later:
-        assert client.get('/api/v1/threads/'+thread+'/gateways').json()['selected_id'] == 'remote'
+        unbound = client.get('/api/v1/threads/'+thread+'/gateways').json()
+        assert unbound['default_id'] == 'remote' and 'selected_id' not in unbound
         selected = client.post('/api/v1/threads/'+thread+'/gateways/select', json={'id':'local'})
         assert selected.status_code == 200
         assert selected.json()['selected_id'] == 'local'
         assert selected.json()['default_id'] == 'remote'
         assert executor.controls == []
         still_default = later.get('/api/v1/threads/'+fresh_thread+'/gateways').json()
-        assert still_default['selected_id'] == 'remote'
+        assert still_default['default_id'] == 'remote' and 'selected_id' not in still_default
         updated_default = client.post('/api/v1/workspace/gateways/select', json={'id':'local'})
         assert updated_default.status_code == 200 and updated_default.json()['selected_id'] == 'local'
         opened = later.get('/api/v1/threads/'+fresh_thread+'/gateways').json()
-        assert opened['selected_id'] == 'local'
+        assert opened['default_id'] == 'local' and 'selected_id' not in opened
+        assert fresh.read_thread_gateway(fresh_thread) is None
         assert next(item for item in opened['entries'] if item['id']=='local')['label'] == '本机联调'
         preserved = kept.get('/api/v1/threads/'+bound_thread+'/gateways').json()
         assert preserved['selected_id'] == 'remote'
         assert bound.read_thread_gateway(bound_thread)['connection_id'] == 'remote'
 
 
-def test_busy_registry_keeps_the_session_and_the_default():
+@pytest.mark.parametrize('selected', [False, True])
+def test_busy_registry_keeps_the_session_and_the_default(selected):
     service, thread = empty_service()
     class Executor:
         default = 'remote'
@@ -282,13 +289,21 @@ def test_busy_registry_keeps_the_session_and_the_default():
         ws_failed = client.post('/api/v1/workspace/gateways/select', json={'id':'local'})
         assert ws_failed.status_code == 409
         assert ws_failed.json()['detail']['code'] == 'gateway_connections_busy'
+        if selected:
+            assert client.post(base+'/select', json={'id': 'remote'}).status_code == 200
+        before = service.read_thread_gateway(thread)
         assert service.submit_gateway_command(message(thread), publication('remote', 'instance-remote')).status == 'accepted'
         thread_busy = client.post(base+'/select', json={'id':'local'})
         assert thread_busy.status_code == 409
         assert thread_busy.json()['detail']['code'] == 'gateway_connection_busy'
         assert executor.default == 'remote'
-        assert service.read_thread_gateway(thread)['connection_id'] == 'remote'
-        assert client.get(base).json()['selected_id'] == 'remote'
+        assert service.read_thread_gateway(thread) == before
+        current = client.get(base).json()
+        assert current['default_id'] == 'remote'
+        if selected:
+            assert current['selected_id'] == before['connection_id'] == 'remote'
+        else:
+            assert before is None and 'selected_id' not in current
 
 
 def test_new_session_read_returns_registered_gateway_without_live_reload():
@@ -309,7 +324,7 @@ def test_new_session_read_returns_registered_gateway_without_live_reload():
     base = '/api/v1/threads/' + thread + '/gateways'
     with TestClient(app) as client:
         body = client.get(base).json()
-        assert body['selected_id'] == 'remote'
+        assert body['default_id'] == 'remote' and 'selected_id' not in body
         assert body['locked'] is False
         remote = next(item for item in body['entries'] if item['id'] == 'remote')
         assert remote['label'] == '三区研发' and remote['status'] == 'disconnected' and remote['error'] == 'gateway_timeout'
