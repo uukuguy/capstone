@@ -14,6 +14,7 @@ from capability_agent.application.composition import PreparedApplication, prepar
 from capability_agent.application.context_store import ApplicationContextStore
 from capability_agent.application.reference_handoff import ReferenceHandoffService
 from capability_agent.application.workspace import ApplicationWorkspace
+from capability_agent.domain.profile import require_authority_profile
 from capstone_agent.application import EmptyCredentialBroker, domain_registry
 
 from .profile import build_profile
@@ -101,10 +102,11 @@ class PypsaDomainToolService:
         hashes: dict[str, str] = {}
         meta: dict[str, tuple[str, str]] = {}
         for binding in profile.domains:
-            describe = binding.profile.tool_description_builder
+            domain = require_authority_profile(binding.profile)
+            describe = domain.tool_description_builder
             if describe is None:
                 raise ValueError("published PyPSA tool description builder is unavailable")
-            for document in binding.profile.contract_source.load():
+            for document in domain.contract_source.load():
                 if document.get("availability") != "published":
                     continue
                 name = document.get("tool_name")
@@ -166,7 +168,7 @@ class PypsaDomainToolService:
                 if has_events
                 else ApplicationContextStore.initialize(workspace)
             )
-            handoff = ReferenceHandoffService(profile, workspace, store, prepared.bindings)
+            handoff = ReferenceHandoffService(profile, workspace, store, prepared.authority_bindings)
             pair = (prepared, handoff)
             self._workspaces[owner] = pair
             return pair
@@ -184,7 +186,7 @@ class PypsaDomainToolService:
             raise KeyError("domain tool is not published")
         binding_id, capability = target
         prepared, handoff = self._prepared(owner)
-        binding = prepared.bindings[binding_id]
+        binding = prepared.authority_bindings[binding_id]
         try:
             if binding_id == "operations" and capability != "environment.describe":
                 reference = arguments.get("reference")
@@ -216,7 +218,7 @@ class PypsaDomainToolService:
             context_refs = _collect_refs(arguments, _PYPSA_MODEL_REF)
         if result_refs or evidence_refs or context_refs:
             response["authority_references"] = {
-                "authority_id": binding.binding.profile.manifest.authority_id,
+                "authority_id": require_authority_profile(binding.binding.profile).manifest.authority_id,
                 "capability_id": capability,
                 "result_refs": result_refs,
                 "evidence_refs": evidence_refs,
@@ -230,7 +232,7 @@ class PypsaDomainToolService:
     def project_task_view(self, document: dict[str, Any]) -> dict[str, Any]:
         owner = _domain_workspace_id({"task_id": "diagram", "management": document["management"]})
         prepared, _handoff = self._prepared(owner)
-        source = prepared.bindings["source"]
+        source = prepared.authority_bindings["source"]
         model_refs: set[str] = set()
         for receipt in document["references"]:
             if receipt["authority_id"] not in {"pypsamodelctl", "pypsaopsctl"}:
@@ -241,11 +243,17 @@ class PypsaDomainToolService:
         if len(model_refs) != 1:
             raise ValueError("task has no unique PyPSA model context")
         model_ref = model_refs.pop()
-        verified = source.runtime.authority.verify_model(model_ref)
+        authority = source.runtime.authority
+        verify = getattr(authority, "verify_model", None)
+        if authority.authority_id != "pypsamodelctl" or not callable(verify):
+            raise ValueError("PyPSA model verification unavailable")
+        verified = verify(model_ref)
+        model_doc = getattr(verified, "document", None)
+        if getattr(verified, "reference", None) != model_ref or not isinstance(model_doc, dict):
+            raise ValueError("PyPSA model verification mismatch")
         topology = source.runtime.executor.invoke("operator.diagram", {"model_ref": model_ref})
         if not isinstance(topology, dict) or topology.get("model_ref") != model_ref:
             raise ValueError("PyPSA diagram identity mismatch")
-        model_doc = verified.document
         model_id = str(model_doc.get("catalog_id") or model_doc.get("model_id") or "pypsa-model")
         revision_digest = str(model_doc.get("source_sha256") or model_ref.rsplit(":", 1)[-1])
         revision_ref = (

@@ -131,6 +131,24 @@ def _stage_pypsa_grant(
     return str(grant["input_ref"]), sha
 
 
+def test_registered_grid_case_solver_verifies_real_two_bus_result(tmp_path: Path) -> None:
+    from importlib.metadata import distribution
+
+    entry, = distribution("pypsa-model-authority").entry_points.select(
+        group="capstone.grid_case_solver.v1", name="pypsa"
+    )
+    source = tmp_path / "runs" / "run-1" / "domains" / "model"
+    source.mkdir(parents=True, mode=0o700)
+    input_ref, _ = _stage_pypsa_grant(source)
+    receipt = entry.load()(workspace_dir=source, input_ref=input_ref, run_id="run-1")
+    assert receipt["authority_ref"] == "registered:pypsa-model-authority"
+    assert receipt["solver_status"] == "converged"
+    assert receipt["metrics"]["bus_count"] == 2
+    assert receipt["metrics"]["line_count"] == 1
+    verified = verify_operation_result(source.parent / "operations", source, "run-1", receipt["run_ref"])
+    assert verified.document["details"]["converged"] is True
+
+
 def test_pypsa_artifact_import_and_ac_powerflow(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     source = tmp_path / "runs" / "run-1" / "domains" / "model"
     target = source.parent / "operations"

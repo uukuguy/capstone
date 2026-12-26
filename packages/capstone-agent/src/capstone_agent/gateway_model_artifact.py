@@ -67,8 +67,9 @@ def _digest(value):
     return value
 
 
-def _integer(value, minimum=0):
-    _require(type(value) is int and value >= minimum)
+def _integer(value, minimum=0) -> int:
+    if type(value) is not int or value < minimum:
+        raise ModelArtifactError('model_artifact_invalid')
     return value
 
 

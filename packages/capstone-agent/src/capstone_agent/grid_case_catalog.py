@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timedelta
+from inspect import isawaitable
 import math
 import re
+from typing import TypeGuard
 
 from .data_gateway_mcp import GatewayError
 from .grid_case_policy_generated import admit_case_action
@@ -25,8 +27,23 @@ def _require(condition: bool) -> None:
         raise GatewayError("gateway_connection_input_invalid")
 
 
-def _number(value: object) -> bool:
-    return type(value) in (int, float) and math.isfinite(value)
+def _record(value: object) -> dict:
+    if not isinstance(value, dict):
+        raise GatewayError("gateway_connection_input_invalid")
+    return value
+
+
+def _items(value: object) -> list:
+    if not isinstance(value, list):
+        raise GatewayError("gateway_connection_input_invalid")
+    return value
+
+
+def _number(value: object) -> TypeGuard[int | float]:
+    try:
+        return (type(value) is int or type(value) is float) and math.isfinite(value)
+    except OverflowError:
+        return False
 
 
 def _positive_int(value: object) -> bool:
@@ -38,7 +55,8 @@ def _non_negative_int(value: object) -> bool:
 
 
 def _safe_text(value: object, max_len: int = 256, *, disallow_local_path: bool = False) -> str:
-    _require(isinstance(value, str))
+    if not isinstance(value, str):
+        raise GatewayError("gateway_connection_input_invalid")
     text = value.strip()
     _require(0 < len(text) <= max_len and not any(ord(c) < 32 or ord(c) == 127 for c in text))
     if disallow_local_path:
@@ -47,7 +65,8 @@ def _safe_text(value: object, max_len: int = 256, *, disallow_local_path: bool =
 
 
 def _timestamp(raw: object) -> str:
-    _require(isinstance(raw, str) and 0 < len(raw) <= 64)
+    if not isinstance(raw, str) or not 0 < len(raw) <= 64 or re.search(r"[.,][0-9]{7}", raw):
+        raise GatewayError("gateway_connection_input_invalid")
     try:
         stamp = datetime.fromisoformat(raw)
     except ValueError:
@@ -61,7 +80,8 @@ def _timestamp(raw: object) -> str:
 
 
 def _iso_timestamp(raw: object) -> str:
-    _require(isinstance(raw, str) and 0 < len(raw) <= 64)
+    if not isinstance(raw, str) or not 0 < len(raw) <= 64 or re.search(r"[.,][0-9]{7}", raw):
+        raise GatewayError("gateway_connection_input_invalid")
     try:
         stamp = datetime.fromisoformat(raw.replace("Z", "+00:00"))
     except ValueError:
@@ -71,7 +91,7 @@ def _iso_timestamp(raw: object) -> str:
 
 
 def _project_library_topology(entry: object, *, admitted_engines: tuple[str, ...] = KNOWN_ENGINES) -> dict:
-    _require(isinstance(entry, dict))
+    entry = _record(entry)
     case_id = entry.get("case_id")
     grid_id = entry.get("grid_id")
     name = entry.get("name")
@@ -119,11 +139,13 @@ def _capability_tier(kind: str, pf_ready: bool, real_pf_ready: bool) -> str:
 
 
 def project_case(row: object, kind: str, *, admitted_engines: tuple[str, ...] = KNOWN_ENGINES) -> dict:
-    _require(isinstance(row, dict) and row.get("kind") == kind)
+    row = _record(row)
+    _require(row.get("kind") == kind)
     demo_only = row.get("demo_only")
     pf_ready = row.get("power_flow_ready")
     real_pf_ready = row.get("real_power_flow_ready")
-    _require(all(type(flag) is bool for flag in (demo_only, pf_ready, real_pf_ready)))
+    if type(demo_only) is not bool or type(pf_ready) is not bool or type(real_pf_ready) is not bool:
+        raise GatewayError("gateway_connection_input_invalid")
     _require(demo_only is False)
     _require(not (real_pf_ready and (not pf_ready or demo_only)))
     _require(
@@ -139,8 +161,7 @@ def project_case(row: object, kind: str, *, admitted_engines: tuple[str, ...] = 
     engines = row.get("engines", [])
     _require(isinstance(engines, list) and all(isinstance(e, str) and e in KNOWN_ENGINES for e in engines))
     _require(len(set(engines)) == len(engines))
-    preview = row.get("preview")
-    _require(isinstance(preview, dict))
+    preview = _record(row.get("preview"))
 
     out: dict = {
         "case_id": row["case_id"],
@@ -154,7 +175,7 @@ def project_case(row: object, kind: str, *, admitted_engines: tuple[str, ...] = 
         "engines": list(engines),
         "capability_tier": _capability_tier(kind, pf_ready, real_pf_ready),
     }
-    raw_quality = row.get("quality") if isinstance(row.get("quality"), dict) else {}
+    raw_quality = quality if isinstance(quality := row.get("quality"), dict) else {}
     for qkey in ("injection_verified", "thermal_rating_verified"):
         raw_flag = row[qkey] if qkey in row else raw_quality.get(qkey)
         if raw_flag is not None:
@@ -171,11 +192,10 @@ def project_case(row: object, kind: str, *, admitted_engines: tuple[str, ...] = 
                 and all(isinstance(i, str) and re.fullmatch(r"[0-9]{1,40}", i) for i in ids)
                 and ids[0] != ids[1]
             )
-        values = preview.get("measured")
+        values = _items(preview.get("measured"))
         _require(
             _number(preview.get("vn_kv"))
             and preview["vn_kv"] > 0
-            and isinstance(values, list)
             and len(values) == 2
             and all(isinstance(v, list) and len(v) == 4 and all(_number(i) for i in v) for v in values)
         )
@@ -199,8 +219,8 @@ def project_case(row: object, kind: str, *, admitted_engines: tuple[str, ...] = 
                 out[stat_key] = preview[stat_key]
     elif kind == "station_equivalent":
         _require(pf_ready is True and real_pf_ready is False and len(engines) >= 1)
-        stations = preview.get("stations")
-        _require(isinstance(stations, list) and 1 <= len(stations) <= 128)
+        stations = _items(preview.get("stations"))
+        _require(1 <= len(stations) <= 128)
         projected_stations = [
             _safe_text(station, max_len=160, disallow_local_path=True) for station in stations
         ]
@@ -287,7 +307,10 @@ async def _tool_input_schema_properties(access, name: str, tool: dict, catalog: 
             exact_fn = getattr(client, "exact_contracts", None)
             if callable(exact_fn):
                 async with asyncio.timeout(EXCHANGE_SECONDS):
-                    contracts = await exact_fn([name], catalog)
+                    pending = exact_fn([name], catalog)
+                    if not isawaitable(pending):
+                        raise GatewayError("gateway_connection_input_invalid")
+                    contracts = await pending
                 if isinstance(contracts, dict) and isinstance(contracts.get(name), dict):
                     input_schema = contracts[name].get("inputSchema")
     if isinstance(input_schema, dict):
@@ -318,7 +341,7 @@ def _supported_case_kinds(schema_props: dict, requested_kind: str) -> list[str]:
         if requested_kind not in supported:
             supported.append(requested_kind)
         return supported
-    supported = list(DEFAULT_SUPPORTED_CASE_KINDS)
+    supported: list[str] = list(DEFAULT_SUPPORTED_CASE_KINDS)
     if requested_kind == "station_equivalent" and "station_equivalent" not in supported:
         supported.insert(supported.index("full"), "station_equivalent")
     return supported
@@ -373,15 +396,12 @@ async def case_page(access, args, *, admitted_engines: tuple[str, ...] = KNOWN_E
         async with asyncio.timeout(EXCHANGE_SECONDS):
             reply = await access.client.call(name, filtered_call, catalog)
     _require(isinstance(reply, dict))
-    packet = reply.get("structuredContent")
-    _require(isinstance(packet, dict))
-    data = packet.get("data")
-    _require(isinstance(data, dict))
+    packet = _record(reply.get("structuredContent"))
+    data = _record(packet.get("data"))
     _require(not reply.get("isError") and packet.get("status") == "ok")
     schema = data.get("schema")
     if schema == "national-grid-library/1" and args["kind"] == "topology":
-        mounted = data.get("mounted_provinces")
-        _require(isinstance(mounted, list))
+        mounted = _items(data.get("mounted_provinces"))
         all_rows = [_project_library_topology(entry, admitted_engines=admitted_engines) for entry in mounted]
         _require(len({row["case_id"] for row in all_rows}) == len(all_rows))
         if "grid" in call_args:
@@ -433,7 +453,7 @@ def match_feature_timestamp_to_cases(
     target_iso = _iso_timestamp(target_timestamp)
     target_dt = datetime.fromisoformat(target_iso)
     candidates: list[dict] = []
-    exact_matches: list[dict] = []
+    exact_matches: list[tuple[dict, dict]] = []
 
     for row in cases:
         if not isinstance(row, dict) or not isinstance(row.get("observation_time"), str):
@@ -443,8 +463,10 @@ def match_feature_timestamp_to_cases(
             cand_dt = datetime.fromisoformat(cand_iso)
         except (GatewayError, ValueError):
             continue
-        delta_minutes = round((cand_dt - target_dt).total_seconds() / 60.0, 3)
-        raw_quality = row.get("quality") if isinstance(row.get("quality"), dict) else {}
+        # Round for display only. A one-microsecond offset is still a different instant.
+        delta = (cand_dt - target_dt).total_seconds() / 60.0
+        delta_minutes = round(delta, 3) or delta
+        raw_quality = quality if isinstance(quality := row.get("quality"), dict) else {}
         injection_verified = row.get("injection_verified", raw_quality.get("injection_verified"))
         thermal_rating_verified = row.get("thermal_rating_verified", raw_quality.get("thermal_rating_verified"))
         entry = {
@@ -459,14 +481,17 @@ def match_feature_timestamp_to_cases(
             "thermal_rating_verified": thermal_rating_verified if type(thermal_rating_verified) is bool else None,
         }
         candidates.append(entry)
-        if delta_minutes == 0.0:
+        if cand_dt == target_dt:
             exact_matches.append((row, entry))
 
     candidates.sort(key=lambda item: (abs(item["delta_minutes"]), item["observation_time"]))
-    if not exact_matches:
+    # Select a unique, eligible exact case. Never let catalog order break a tie.
+    eligible = [(row, entry) for row, entry in exact_matches if row.get("demo_only") is False
+                and row.get("power_flow_ready") is True and row.get("real_power_flow_ready") is True]
+    if not exact_matches or len(eligible) > 1:
         return {
             "admitted": False,
-            "reason": "no_exact_timestamp_match",
+            "reason": "ambiguous_exact_timestamp_match" if eligible else "no_exact_timestamp_match",
             "target_timestamp": target_iso,
             "case": None,
             "overload_claim_allowed": False,
@@ -475,10 +500,9 @@ def match_feature_timestamp_to_cases(
             "candidates": candidates[:16],
         }
 
-    # Prefer an exact match that is real_power_flow_ready if multiple kinds share the timestamp.
-    exact_matches.sort(key=lambda pair: (0 if pair[1]["real_power_flow_ready"] else 1))
-    matched_row, matched_entry = exact_matches[0]
-    demo_only = matched_row.get("demo_only") is True
+    matched_row, matched_entry = (eligible or exact_matches)[0]
+    gateway_bound = gateway_bound is True
+    demo_only = matched_row.get("demo_only") is not False
     pf_ready = matched_row.get("power_flow_ready") is True
     real_pf_ready = matched_row.get("real_power_flow_ready") is True
     thermal_verified = matched_entry["thermal_rating_verified"] is True

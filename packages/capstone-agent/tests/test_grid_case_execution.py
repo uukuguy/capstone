@@ -1069,6 +1069,91 @@ def test_gateway_section_reader_filters_schema_and_rejects_demo_or_mismatch(tmp_
         thread.join(timeout=2)
 
 
+def _register_fixture_solver(monkeypatch, package, engine, parent):
+    """Exercise the real adapter and its package declaration against fake engines."""
+    import importlib.metadata as metadata
+    from pathlib import Path
+    import sys
+    import tomllib
+
+    folder = Path(__file__).resolve().parents[2] / package
+    group = "capstone.grid_case_solver.v1"
+    value = tomllib.loads((folder / "pyproject.toml").read_text())["project"]["entry-points"][group][engine]
+    entry = metadata.EntryPoint(name=engine, value=value, group=group)
+    parent.__path__ = [str(folder / "src" / parent.__name__)]
+    monkeypatch.setitem(sys.modules, parent.__name__, parent)
+    # Restore the original module (also when absent) after importing the adapter
+    # against fake engine modules.
+    monkeypatch.setitem(sys.modules, entry.module, None)
+    del sys.modules[entry.module]
+    original = metadata.distribution
+    monkeypatch.setattr(metadata, "distribution", lambda name: (
+        SimpleNamespace(entry_points=metadata.EntryPoints([entry])) if name == package else original(name)))
+
+
+def test_only_unique_solver_from_the_admitted_distribution_is_loaded(tmp_path, monkeypatch):
+    import importlib.metadata as metadata
+    from capstone_agent.grid_case_execution import build_local_authority_solver
+    from unittest.mock import Mock
+
+    entries = Mock()
+    lookup = Mock(return_value=SimpleNamespace(entry_points=entries))
+    monkeypatch.setattr(metadata, "distribution", lookup)
+    solve = build_local_authority_solver()
+    grant = {"_workspace_dir": str(tmp_path), "input_ref": "input:1", "engine": "untrusted"}
+    assert solve(grant, "untrusted")["gap"] == "engine_not_admitted"
+    lookup.assert_not_called()
+    for matches in ((), (Mock(), Mock())):
+        entries.select.return_value = matches
+        assert solve(grant, "pandapower")["gap"] == "authority_solver_unavailable"
+        lookup.assert_called_with("pandapower-application")
+        entries.select.assert_called_with(group="capstone.grid_case_solver.v1", name="pandapower")
+        for item in matches:
+            item.load.assert_not_called()
+    lookup.side_effect = metadata.PackageNotFoundError("pypsa-model-authority")
+    assert solve(grant, "pypsa")["gap"] == "authority_solver_unavailable"
+
+
+def test_uninstalled_authority_never_stages_and_does_not_break_verified_recall(monkeypatch):
+    import importlib.metadata as metadata
+    from unittest.mock import Mock
+    from capstone_agent.grid_case_execution import build_local_authority_solver, execute_national_case_action
+
+    lookup = Mock(side_effect=metadata.PackageNotFoundError("pandapower-application"))
+    monkeypatch.setattr(metadata, "distribution", lookup)
+    broker = Mock(return_value={"input_ref": "input:1", "artifact_ref": "artifact:1"})
+    journal = []
+    options = dict(action="run_ac_powerflow", engine="pandapower", broker=broker)
+    binding = {"connection_id": "conn-1", "instance_id": "inst-r38"}
+    local = build_local_authority_solver()
+    denied = execute_national_case_action(journal, binding, BRANCH_CASE, solver=local, **options)
+    assert denied["status"] == "limited" and denied["gap"] == "authority_solver_unavailable"
+    assert denied["model_wakes"] == 0 and not denied["overlay_allowed"]
+    broker.assert_not_called()
+    lookup.assert_called_once_with("pandapower-application")
+    injected = Mock(return_value={"authority_ref": "registered:grid-simulator", "run_ref": "run:1",
+                                  "solver_status": "converged", "evidence_ref": "evidence:1"})
+    verified = execute_national_case_action(journal, binding, BRANCH_CASE, solver=injected, **options)
+    assert verified["status"] == "delivered"
+    recalled = execute_national_case_action(journal, binding, BRANCH_CASE, solver=local, **options)
+    assert recalled["status"] == "delivered" and recalled["mode"] == "recall"
+    assert broker.call_count == injected.call_count == lookup.call_count == 1
+
+
+def _fixture_ac_evidence(req, context, loss, *, result="1"):
+    return SimpleNamespace(
+        ok=True, request_id=req.request_id, error=None,
+        result={
+            "evidence_ref": req.arguments["evidence_ref"],
+            "document": {
+                "capability_id": "analysis.powerflow.ac.run", "context_ref": context, "revision_ref": "rev:1",
+                "result_ref": "result:sha256:" + result * 64,
+                "facts": {"converged": True, "total_active_loss": {"value": loss, "unit": "MW"}},
+            },
+        },
+    )
+
+
 def test_build_local_authority_solver_pandapower_and_pypsa_branches(tmp_path, monkeypatch):
     from pathlib import Path
     import re
@@ -1089,13 +1174,18 @@ def test_build_local_authority_solver_pandapower_and_pypsa_branches(tmp_path, mo
     def fake_gs_dispatch(req, workspace_path):
         pp_calls.append((req.capability, req.arguments, Path(workspace_path)))
         if req.capability == "model.artifact.import":
-            return SimpleNamespace(ok=True, request_id=req.request_id, result={"context_ref": "ctx:1"}, error=None)
+            return SimpleNamespace(ok=True, request_id=req.request_id, result={"context_ref": "ctx:1", "revision_ref": "rev:1"}, error=None)
+        if req.capability == "evidence.get":
+            return _fixture_ac_evidence(req, "ctx:1", 1.6)
+        if req.capability == "result.aggregate":
+            return SimpleNamespace(ok=False, request_id=req.request_id, result=None, error=None)
         assert req.capability == "analysis.powerflow.ac.run"
         return SimpleNamespace(
             ok=True,
             request_id=req.request_id,
             result={
-                "result_ref": "res:sha256:" + "1" * 64,
+                "context_ref": "ctx:1", "revision_ref": "rev:1",
+                "result_ref": "result:sha256:" + "1" * 64,
                 "converged": True,
                 "total_active_loss": {"value": 1.6, "unit": "MW"},
                 "evidence_refs": ["evidence:sha256:" + "2" * 64],
@@ -1108,6 +1198,7 @@ def test_build_local_authority_solver_pandapower_and_pypsa_branches(tmp_path, mo
     fake_gs_ops.dispatch = fake_gs_dispatch
     fake_gs_proto = types.ModuleType("grid_simulator.protocol")
     fake_gs_proto.GridCapabilityRequest = FakeReq
+    _register_fixture_solver(monkeypatch, "pandapower-application", "pandapower", types.ModuleType("pandapower_application"))
     monkeypatch.setitem(sys.modules, "grid_simulator", fake_gs)
     monkeypatch.setitem(sys.modules, "grid_simulator.operations", fake_gs_ops)
     monkeypatch.setitem(sys.modules, "grid_simulator.protocol", fake_gs_proto)
@@ -1128,10 +1219,21 @@ def test_build_local_authority_solver_pandapower_and_pypsa_branches(tmp_path, mo
     )
     assert pp_out["authority_ref"] == "registered:grid-simulator"
     assert pp_out["solver_status"] == "converged"
-    assert pp_out["run_ref"] == "res:sha256:" + "1" * 64
+    assert pp_out["run_ref"] == "result:sha256:" + "1" * 64
     assert pp_out["metrics"] == {"total_active_loss_mw": 1.6}
     assert pp_out["evidence_ref"] == "evidence:sha256:" + "2" * 64
-    assert [c[0] for c in pp_calls] == ["model.artifact.import", "analysis.powerflow.ac.run"]
+    assert [c[0] for c in pp_calls] == [
+        "model.artifact.import", "analysis.powerflow.ac.run", "evidence.get", "result.aggregate", "result.aggregate"
+    ]
+    def stale_evidence(req, ws):
+        if req.capability == "evidence.get":
+            return _fixture_ac_evidence(req, "ctx:other", 1.6)
+        return fake_gs_dispatch(req, ws)
+
+    fake_gs_ops.dispatch = stale_evidence
+    rejected = solver({"input_ref": "input:sha256:" + "a" * 64, "_workspace_dir": str(modeling_dir)}, "pandapower")
+    assert rejected["solver_status"] == "failed" and rejected["gap"] == "authority_evidence_invalid"
+    assert "metrics" not in rejected and "evidence_ref" not in rejected
 
     # 2. PyPSA branch: verifies exact ModelCapabilityError symbol, workspace hierarchy invariants,
     #    and exact summary metrics extraction (not truncated bus_voltage_pu length).
@@ -1162,7 +1264,7 @@ def test_build_local_authority_solver_pandapower_and_pypsa_branches(tmp_path, mo
         assert source_root.name != target_root.name
         assert target_root.parent.parent.name == run_id
         pypsa_seen["target_root"] = target_root
-        return {
+        pypsa_seen["stored"] = {
             "result_ref": "pypsa-result:sha256:" + "4" * 64,
             "evidence_refs": ["pypsa-evidence:sha256:" + "5" * 64],
             "converged": True,
@@ -1176,6 +1278,24 @@ def test_build_local_authority_solver_pandapower_and_pypsa_branches(tmp_path, mo
             "line_active_power_mw": {"l1": [10.0]},
         }
 
+        return {**pypsa_seen["stored"], "bus_count": -1}  # Only the stored value can be trusted.
+
+    fake_ref = types.ModuleType("pypsa_model_authority.references")
+    fake_store = types.ModuleType("pypsa_model_authority.store")
+    fake_store.ModelStoreError = RuntimeError
+
+    def checked_pair(target, source, run, evidence):
+        assert target == modeling_dir.parent / "operations" and source == modeling_dir and run == run_id
+        stored = pypsa_seen["stored"]
+        return (SimpleNamespace(reference=evidence), SimpleNamespace(
+            reference=stored["result_ref"], document={
+                "model_ref": pypsa_seen.get("model_override", "pypsa-model:sha256:" + "3" * 64),
+                "capability": "operations.ac_powerflow", "details": stored,
+            }))
+
+    fake_ref.verify_operation_pair = checked_pair
+    monkeypatch.setitem(sys.modules, "pypsa_model_authority.references", fake_ref)
+    monkeypatch.setitem(sys.modules, "pypsa_model_authority.store", fake_store)
     fake_pypsa_pkg = types.ModuleType("pypsa_model_authority")
     fake_pypsa_ops = types.ModuleType("pypsa_model_authority.operations")
     fake_pypsa_ops.ModelCapabilityError = FakeModelCapabilityError
@@ -1183,6 +1303,7 @@ def test_build_local_authority_solver_pandapower_and_pypsa_branches(tmp_path, mo
     fake_pypsa_pow = types.ModuleType("pypsa_model_authority.power_operations")
     fake_pypsa_pow.OperationError = FakeOperationError
     fake_pypsa_pow.execute_operation = fake_pypsa_execute_op
+    _register_fixture_solver(monkeypatch, "pypsa-model-authority", "pypsa", fake_pypsa_pkg)
     monkeypatch.setitem(sys.modules, "pypsa_model_authority", fake_pypsa_pkg)
     monkeypatch.setitem(sys.modules, "pypsa_model_authority.operations", fake_pypsa_ops)
     monkeypatch.setitem(sys.modules, "pypsa_model_authority.power_operations", fake_pypsa_pow)
@@ -1208,6 +1329,11 @@ def test_build_local_authority_solver_pandapower_and_pypsa_branches(tmp_path, mo
         "total_line_active_loss_mw": 3.45,
     }
     assert pypsa_seen["target_root"] == modeling_dir.parent / "operations"
+
+    pypsa_seen["model_override"] = "pypsa-model:sha256:" + "0" * 64
+    stale = solver({"input_ref": "input:1", "_workspace_dir": str(modeling_dir)}, "pypsa")
+    assert stale["solver_status"] == "failed" and stale["gap"] == "authority_evidence_invalid"
+    assert "metrics" not in stale and "evidence_ref" not in stale
 
     # Also verify ModelCapabilityError is caught cleanly as structured failure.
     def failing_import(capability, arguments, workspace, *, run_id):
@@ -1387,12 +1513,15 @@ def test_local_authority_solver_extracts_distinct_line_loss_and_reference_slack_
     def fake_dispatch(req, ws):
         dispatched.append((req.capability, dict(req.arguments)))
         if req.capability == "model.artifact.import":
-            return SimpleNamespace(ok=True, request_id=req.request_id, result={"context_ref": "ctx:se"}, error=None)
+            return SimpleNamespace(ok=True, request_id=req.request_id, result={"context_ref": "ctx:se", "revision_ref": "rev:1"}, error=None)
+        if req.capability == "evidence.get":
+            return _fixture_ac_evidence(req, "ctx:se", 19.699)
         if req.capability == "analysis.powerflow.ac.run":
             return SimpleNamespace(
                 ok=True,
                 request_id=req.request_id,
                 result={
+                    "context_ref": "ctx:se", "revision_ref": "rev:1",
                     "converged": True,
                     "result_ref": "result:sha256:" + "1" * 64,
                     "total_active_loss": {"value": 19.699, "unit": "MW"},
@@ -1422,6 +1551,7 @@ def test_local_authority_solver_extracts_distinct_line_loss_and_reference_slack_
     fake_ops.dispatch = fake_dispatch
     fake_proto = types.ModuleType("grid_simulator.protocol")
     fake_proto.GridCapabilityRequest = FakeReq
+    _register_fixture_solver(monkeypatch, "pandapower-application", "pandapower", types.ModuleType("pandapower_application"))
     monkeypatch.setitem(sys.modules, "grid_simulator", fake_gs)
     monkeypatch.setitem(sys.modules, "grid_simulator.operations", fake_ops)
     monkeypatch.setitem(sys.modules, "grid_simulator.protocol", fake_proto)

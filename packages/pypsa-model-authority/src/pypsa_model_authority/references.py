@@ -84,6 +84,13 @@ def verify_operation_result(
 def verify_operation_evidence(
     workspace: Path, source_workspace: Path, run_id: str, reference: str
 ) -> VerifiedDocument:
+    return verify_operation_pair(workspace, source_workspace, run_id, reference)[0]
+
+
+def verify_operation_pair(
+    workspace: Path, source_workspace: Path, run_id: str, reference: str
+) -> tuple[VerifiedDocument, VerifiedDocument]:
+    """Verify the evidence and return its bound result without a second store read."""
     store = ModelStore(workspace, run_id=run_id)
     document = store.load(reference, "evidence")
     result_ref = document.get("result_ref")
@@ -100,7 +107,7 @@ def verify_operation_evidence(
         or document.get("formulation") != result.document.get("formulation")
     ):
         raise ModelStoreError("operation evidence result binding differs")
-    return VerifiedDocument(reference, document, store.artifact_path(reference, "evidence"))
+    return VerifiedDocument(reference, document, store.artifact_path(reference, "evidence")), result
 
 
 def verify_planning_result(
