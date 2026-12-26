@@ -373,7 +373,7 @@ def delivery_presentation(view, *, task_id, attempt_id, owner):
     return None
 
 
-def graph_delivery_presentation(view, *, task_id, attempt_id, binding):
+def graph_delivery_presentation(view, *, task_id, attempt_id, binding, expected_delivery=None):
     """Project explicitly selected graph results; retain exact file identities."""
     from .native_research_bridge import checked_graph_progress
     owner = binding.get('cycle_owner')
@@ -390,6 +390,8 @@ def graph_delivery_presentation(view, *, task_id, attempt_id, binding):
         checked_graph_progress({**saved.get('public_progress', {}), 'checkpoint': checkpoint},
             binding=binding, task_id=task_id, attempt_id=attempt_id, view=view)
         delivery = saved.get('delivery')
+        if expected_delivery is not None and delivery != expected_delivery:
+            raise ValueError('Graph delivery differs from its committed checkpoint')
         if delivery is None:
             return None
         if (not isinstance(delivery, dict) or set(delivery) != {'outcome', 'delivery_result_refs',

@@ -52,11 +52,17 @@ function snapshotOptions(value){
  * emit receives only public request identities, states and timestamps. The
  * application adds its selected event type/schema and owning task envelope.
  */
-export function createModelRequestPool({runtime,concurrency,maxRequests,emit=()=>{},signal,requestTimeoutMs,authorizeMain}){
+export function createModelRequestPool({runtime,concurrency,maxRequests,emit=()=>{},signal,requestTimeoutMs,authorizeMain,entryCompleted=false}){
   if(authorizeMain!==undefined&&typeof authorizeMain!=='function')throw new TypeError('Invalid main dispatch authority');
   if(typeof runtime?.streamSimple!=='function'||typeof emit!=='function'||!Number.isSafeInteger(maxRequests)||maxRequests<1||
     (requestTimeoutMs!==undefined&&(!Number.isSafeInteger(requestTimeoutMs)||requestTimeoutMs<1||requestTimeoutMs>2147483647)))throw new TypeError('Invalid model request pool configuration');
   const entries=new Map(),events=new Map(),chains=new Map();let sequence=0,closing;
+  // The same task has already used one slot before the isolated workspace
+  // was needed. Retain the predecessor for provenance, never schedule it.
+  if(entryCompleted){
+    sequence=1;
+    events.set('request-1',{status:'completed'});
+  }
   function publish(entry,status,record={}){
     const previous=events.get(entry.id);
     if(previous&&terminal.has(previous.status))return;
@@ -85,7 +91,7 @@ export function createModelRequestPool({runtime,concurrency,maxRequests,emit=()=
     // than retaining its chain barrier behind unrelated occupied slots.
     if(!entry.started)pool.cancel([entry.id]);
   }
-  const pool=createAsyncCallPool({concurrency,maxJobs:maxRequests,signal,
+  const pool=createAsyncCallPool({concurrency,maxJobs:maxRequests-sequence,signal,
     onState:record=>{
       const entry=entries.get(record.id);if(!entry)return;
       if(record.status==='running'){
@@ -154,7 +160,7 @@ export function createModelRequestPool({runtime,concurrency,maxRequests,emit=()=
     if(existing&&JSON.stringify(existing.metadata)!==JSON.stringify(selected))throw new TypeError('Model request chain identity changed');
     if(existing){if(metadata.getModelTurnNumber)existing.getModelTurnNumber=metadata.getModelTurnNumber;return existing.proxy;}
     if(chains.size>=maxRequests+1)throw new TypeError('Model request chain budget exceeded');
-    const chain={metadata:selected,last:undefined,proxy:undefined,requests:0,getModelTurnNumber:metadata.getModelTurnNumber,activeIds:new Set(),waiters:new Set()};
+    const chain={metadata:selected,last:entryCompleted&&kind==='main'?'request-1':undefined,proxy:undefined,requests:entryCompleted&&kind==='main'?1:0,getModelTurnNumber:metadata.getModelTurnNumber,activeIds:new Set(),waiters:new Set()};
     const enqueue=(model,context,options={},observeDispatch)=>{
         const turn=chain.getModelTurnNumber?.()??chain.requests+1;
         if(!Number.isSafeInteger(turn)||turn<1)throw new TypeError('Invalid host model turn number');

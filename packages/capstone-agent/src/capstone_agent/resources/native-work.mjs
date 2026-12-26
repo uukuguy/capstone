@@ -767,7 +767,7 @@ function projectCausalTurns(packet,messages,model){
   return {turns,matchedImageRefs,newSet,expandedSet};
 }
 
-export function installWorkLoop(session,{request,invoke,prepare,steering,emit,project,bindReferences,options,activeTools,canonicalize,gatewayKnowledge,gatewayTools,gatewayPriorVisible=false,gatewayOnDemandContext,bindInputs,bindRechecks,workKeys}){
+export function installWorkLoop(session,{request,invoke,prepare,steering,emit,entryDirectory,research,project,bindReferences,options,activeTools,canonicalize,gatewayKnowledge,gatewayTools,gatewayPriorVisible=false,gatewayOnDemandContext,bindInputs,bindRechecks,workKeys}){
   const agent=session.agent;
   const {transformContext:transform,beforeToolCall:before,shouldStopAfterTurn:stop}=agent;
   const running=new Map();
@@ -869,6 +869,9 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
   }
   agent.transformContext=async(messages,signal)=>{
     await pauseReads();
+    // If all remaining work is in flight, wait for a real decision. Preparing
+    // the graph snapshot first would race the returning child's checkpoint.
+    await research?.()?.waitForDecision({signal});
     const source=transform?await transform.call(agent,messages,signal):messages;
     claim=await next(signal);
     turnSignal=signal;
@@ -877,6 +880,11 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
     // Keep unchanged selected originals in event order. Changing request
     // identity, remaining budget and latest trigger follow the stable data.
     const packet={observations,findings,objects,limits,index,...other,diagnostic,decision_need};
+    if(entryDirectory){
+      // A prior directory read is metadata, never a source, grant or finding.
+      packet.tool_directory=entryDirectory;
+      entryDirectory=undefined;
+    }
     if(packet.scope)packet.scope=Object.fromEntries(Object.entries(packet.scope)
       .filter(([name])=>!name.startsWith('recheck_')&&!name.startsWith('bind_recheck_')&&
         !['parameter_edit','replacement','scope_choice','resume_scope','resume_target','staged_source',
@@ -948,7 +956,11 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
     }
     // Timestamp zero is reserved for application-injected, read-only frames.
     // Neither past assistant turns nor tool messages form this decision input.
-    const admitted=source.filter(m=>m.role==='user'&&m.timestamp===0);
+    // The active graph hooks rebuild and verify exactly one current snapshot
+    // and, when applicable, its input map. Never recover either from history.
+    const admitted=source.filter(m=>m.timestamp===0&&(m.role==='user'||
+      (research?.()&&m.role==='custom'&&m.display===false&&
+       (m.customType==='capstone-research-state'||m.customType==='capstone-graph-parent-inputs'))));
     const images=messages.filter(m=>m.role==='toolResult'&&m.content?.some(p=>p.type==='image')
       &&Object.values(packet.observations).some(o=>o.ref===m.toolCallId)&&!matchedImageRefs.has(m.toolCallId))
       .flatMap(m=>m.content.filter(p=>p.type==='image'));
@@ -1120,7 +1132,12 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
       continuation={actionId:claim.request,prompt:'Recheck outstanding observations before delivery.'};
     }else if(!calls.length&&message.stopReason==='stop'){
       const text=message.content.filter(p=>p.type==='text').map(p=>p.text).join('');
-      if(claim.view.inputs?.draft||text.trim()){
+      const graph=await research?.()?.continuationState({signal});
+      if(graph){
+        // A draft cannot settle the Work while its graph still owns delivery.
+        await request('invalid',{request:claim.request,diagnostic:'Research is open. Use the active graph controls to settle it before delivery.'});
+        continuation=graph;
+      }else if(claim.view.inputs?.draft||text.trim()){
         const checked=await request('review_text',{request:claim.request,text});
         if(!checked.accepted)continuation={actionId:claim.request,prompt:checked.diagnostic};
       }

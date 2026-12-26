@@ -207,7 +207,7 @@ let activeResearchBinding;
 export function researchExecutionPort(config){
   const binding=activeResearchBinding;
   return binding&&['researchTaskId','researchAttemptId','researchChannelPath'].every(key=>
-    typeof config[key]==='string'&&config[key]===binding.config[key])?binding.controller:undefined;
+    typeof config[key]==='string'&&config[key]===binding.config[key])?binding.active():undefined;
 }
 
 export function validatePromptFrame(line, config) {
@@ -368,7 +368,9 @@ export function guardToolExecution(tool, admit) {
 
 export function applicationToolAdmission(config, toolName) {
   if(config.answerOnly)return {accepted:false,reason:'Tool use is disabled for this instruction.'};
-  if(config.researchRuntime?.deepResearch===false&&toolName.startsWith('agent_research_'))
+  const admittedGraph=config.deferResearch===true&&config.workRuntime&&config.researchChannelPath&&
+    config.researchRuntime?.enabled===true&&usesEnterpriseGraph(config);
+  if(!admittedGraph&&config.researchRuntime?.deepResearch===false&&toolName.startsWith('agent_research_'))
     return {accepted:false,reason:'Use the ordinary reasoning and tool loop.'};
   const policy = config.applicationPolicy;
   return { accepted: (config.researchRuntime?.adaptiveAgentLoop===true||!config.researchRuntime?.isolatedTaskExecution||diagnosisTools.includes(toolName)||Object.hasOwn(config.debugTools?.catalog??{},toolName)||Object.hasOwn(config.missionTools?.catalog??{},toolName)||toolName!=='agent_research_inspect'&&(toolName.startsWith('agent_research_')||toolName==='agent_task_progress'))&&
@@ -1862,6 +1864,45 @@ export function observeModelContext(runtime, kind, nextId, emit=hostEmit, captur
   }});
 }
 
+// Registration publishes schemas. Only an admitted research operation may
+// open the Worker channel. Context hooks must not read an uninitialized view.
+export function deferredResearch(pi, activate){
+  let opening,active=false;
+  const start=id=>opening??=Promise.resolve().then(()=>activate(id)).then(receipt=>{
+    if(receipt?.ready!==true)throw Error('Research activation was not acknowledged');
+    active=true;
+  });
+  const wrapped=new Proxy(pi,{get(target,key){
+    if(key==='registerTool')return tool=>target.registerTool(tool.name==='agent_task_progress'?tool:{...tool,async execute(id,args,signal,...rest){
+      signal?.throwIfAborted();
+      if(!active&&(tool.name!=='agent_research_read'||!args||typeof args!=='object'||Array.isArray(args)||
+          Object.keys(args).some(key=>key!=='section')||(Object.hasOwn(args,'section')&&args.section!=='overview')))
+        throw Error('Read the admitted research overview before starting a graph');
+      await start(id);
+      signal?.throwIfAborted();
+      return tool.execute(id,args,signal,...rest);
+    }});
+    if(key==='on')return (event,fn)=>target.on(event,(...args)=>active?fn(...args):undefined);
+    const value=Reflect.get(target,key);
+    return typeof value==='function'?value.bind(target):value;
+  }});
+  return {pi:wrapped,active:()=>active};
+}
+
+export async function openToolDirectory(query, discovery){
+  if(typeof query!=='string'||!query.trim()||query.length>256)throw Error('Invalid tool directory request');
+  const result={query,notice:'Use active workspace tools directly. Catalog entries are candidates only. Load needed contracts before use.'};
+  const search=discovery?.tools.find(t=>t.name==='agent_tool_search');
+  if(!search)return {...result,catalog:'not_published'};
+  // Reuse the exact authorized index and ranking. No provider data is read.
+  const reply=await search.execute('entry-directory',{query});
+  const found=JSON.parse(reply.content[0].text);
+  return {...result,match_mode:found.match_mode,tools:found.tools.slice(0,4).map(item=>({
+    name:item.name,active:item.active,description:item.description.slice(0,240),
+    ...(item.companion_tools?{companion_tools:item.companion_tools}:{}),
+  }))};
+}
+
 export async function runManagedSession(config, sdk, suppliedModelRuntime) {
   config={...config,contextDiagnosticSources:config.contextDiagnostics===true?new Map():undefined,runtimeLimits:resolveLimits(config.runtimeLimits,{mode:config.runtimeLimitMode})};
   if(config.answerOnly){
@@ -1906,6 +1947,7 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
     const canLoad=['agent_runtime_tools','agent_tool_load'].every(name=>config.applicationPolicy.allowed_tools.includes(name));
     const residentWork=compactWork&&canLoad?[
       workToolName,'agent_resource_open',showName,seriesName,'agent_resource_read','bash','write',
+      ...(config.deferResearch?config.applicationPolicy.allowed_tools.filter(name=>name.startsWith('agent_research_')):[]),
       ...(config.alignment?['agent_align_checkpoint']:[]),
       ...domainNames,...gatewayNames,
       ...([config.domainTools,config.dataGateway].some(c=>c?.catalog?.entry_tools?.length)||domainNames.length>0||config.dataGateway?.silentDiscovery===true?discoveryToolNames:[]),
@@ -1924,6 +1966,10 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
     config.stablePresentationStep=true;
   }
   const discovery=createApplicationToolDiscovery(config);
+  const entryCompleted=config.entrySearch!==undefined;
+  const entryDirectory=entryCompleted?await openToolDirectory(config.entrySearch,discovery):undefined;
+  let transport,researchGate;
+  const activeResearch=()=>researchGate&&!researchGate.active()?undefined:researchController;
   let researchController,dispatchSubtasks,dispatchGraphNode,graphContext,graphGuard,diagnosisCorrectionGuard,committedDelivery;
   const extensionFactories = [pi=>{diagnosisCorrectionGuard=configureDiagnosisCorrectionGuard(pi,config);}];
   if(config.researchRuntime?.deepResearch===false)
@@ -1941,6 +1987,11 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
     const {createGraphContextClient} = await import('./graph-context-client.mjs');
     const {inspectResearchProducts} = await import('./research-products.mjs');
     extensionFactories.push(pi => {
+      if(config.deferResearch){
+        if(!graphResearch||!adaptiveLoop||!config.workRuntime)throw Error('Deferred research requires adaptive work');
+        researchGate=deferredResearch(pi,id=>transport.request('activate_research',{id}));
+        pi=researchGate.pi;
+      }
       configureAdaptiveToolHandoff(pi,config,discovery);
       pi.on('tool_result', event => {
         if (event.toolName === 'agent_delegate' && Array.isArray(event.details?.children) &&
@@ -2003,7 +2054,7 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
           const result = await inspectResearchProducts(process.cwd(),declared,control);
           return result;
         }});
-      activeResearchBinding={config,controller:researchController};
+      activeResearchBinding={config,controller:researchController,active:activeResearch};
       researchController.register(pi);
     });
   }
@@ -2106,16 +2157,16 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
   if (errors.length) throw new Error("Native resources failed to load");
   const baseModelRuntime = suppliedModelRuntime ?? await sdk.ModelRuntime.create({ authPath: `${process.env.PI_CODING_AGENT_DIR}/auth.json`,
     modelsPath: `${process.env.PI_CODING_AGENT_DIR}/models.json`, allowModelNetwork: false });
-  let mainModelTurn=0,modelRequestPool,work;
+  let mainModelTurn=entryCompleted?1:0,modelRequestPool,work;
   if(config.researchRuntime?.deepResearch===false&&config.modelRequestPool){
     const policy=JSON.parse(readFileSync(new URL('./model-request-pool-policy.json',import.meta.url),'utf8'));
     if(JSON.stringify(canonical(policy))!==JSON.stringify(canonical(config.modelRequestPool)))throw new Error('Unregistered model request pool policy');
     modelRequestPool=createModelRequestPool({runtime:baseModelRuntime,concurrency:policy.concurrency,
-      maxRequests:policy.max_requests,requestTimeoutMs:policy.request_timeout_ms,
+      maxRequests:policy.max_requests,requestTimeoutMs:policy.request_timeout_ms,entryCompleted,
       authorizeMain:config.workRuntime?((id,signal)=>work?.authorizeMain(id,signal)):undefined,
       emit:event=>hostEmit({type:'model_request_pool',schema:policy.schema,...event})});
   }
-  let contextRequest=0,compactingContext=false,modelBudgetFailure;
+  let contextRequest=entryCompleted?1:0,compactingContext=false,modelBudgetFailure;
   const nextContextRequest=()=>{
     // The SDK may try another turn after an unsolicited tool call. Refuse
     // before streamSimple can contact the provider a second time.
@@ -2141,7 +2192,15 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
       const active=config.thinToolView?
         config.thinToolView.project(projected,deferRanges,deferOpen,deferWorkspace):projected;
       if(!config.workRuntime)return active;
-      const workProjected=projectWorkTools(active,tool=>{
+      // Keep graph mutation schemas out of ordinary tool calls. Registration
+      // also guards execution, including hallucinated names absent from this menu.
+      const menu=researchGate&&!researchGate.active()?{...active,tools:active.tools?.flatMap(tool=>{
+        if(!tool.name.startsWith('agent_research_'))return [tool];
+        if(tool.name!=='agent_research_read')return [];
+        return [{...tool,description:'Open the verified research state for a complex investigation requiring an explicit task graph or independent workers. Use ordinary tools directly for simpler work.',
+          parameters:{type:'object',properties:{section:{type:'string',enum:['overview']}},additionalProperties:false}}];
+      })}:active;
+      const workProjected=projectWorkTools(menu,tool=>{
         const schema=config.dataGateway?.catalog.tools[tool.name];
         const inputs=schema?.inputSchema?.properties??{};
         return schema?.inputSchema&&reusableGatewayRead(schema,inputs);
@@ -2197,8 +2256,23 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
     }});
     nativeTools.push(...llmPool.tools);
   }
-  if(graphResearch)dispatchGraphNode=createGraphNodeDispatcher(config,sdk,modelRuntime,
-    {skills:loader.getSkills().skills,contextClient:graphContext});
+  if(graphResearch){
+    const dispatcher=runtime=>createGraphNodeDispatcher(config,sdk,runtime,
+      {skills:loader.getSkills().skills,contextClient:graphContext});
+    dispatchGraphNode=config.deferResearch?async (selection,control)=>{
+      // Graph children own a committed action. They share the task pool but
+      // must never spend the parent Work decision or inject its tool menu.
+      const {action,node}=selection;
+      const childId='graph:'+createHash('sha256').update(action.id+'\0'+node.id).digest('hex');
+      const chainId='analysis:'+createHash('sha256').update(childId).digest('hex');
+      const chain=modelRequestPool.forChain(chainId,{
+        kind:'analysis',child_id:childId,parent_tool_call_id:action.id,title:node.id.slice(0,120),
+      });
+      const runtime=observeModelContext(chain,'analysis',nextContextRequest,hostEmit,config.contextDiagnostics===true);
+      try{return await dispatcher(runtime)(selection,control);}
+      finally{await modelRequestPool.drainChain(chainId);}
+    }:dispatcher(modelRuntime);
+  }
   if (managedResearch && !graphResearch && config.applicationPolicy.allowed_tools.includes('agent_delegate')) {
     const {createManagedSubagents} = await import('./managed-subagents.mjs');
     const {createDelegationTool,delegationScopePrompt} = await import('./delegation-tool.mjs');
@@ -2257,7 +2331,7 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
       }}:{}),
       emit:event=>process.stdout.write(JSON.stringify(event)+'\n')}));
   }
-  const toolOptions=applicationToolOptions(config,nativeTools,()=>researchController,discovery);
+  const toolOptions=applicationToolOptions(config,nativeTools,activeResearch,discovery);
   const delegatedTool=toolOptions.customTools?.find(tool=>tool.name==='agent_delegate');
   if(delegatedTool)dispatchSubtasks=async(toolCallId,tasks,signal)=>{
     const args={tasks},emit=event=>process.stdout.write(JSON.stringify(event)+'\n');
@@ -2320,8 +2394,9 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
     const lines = createInterface({ input: process.stdin });
     const emit=event=>process.stdout.write(JSON.stringify(event)+'\n');
     const steering=createInstructionSteering(session,config,emit);
-    const transport=config.workRuntime?workTransport(emit):undefined;
-    work=transport?installWorkLoop(session,{request:transport.request,canonicalize:canonical,
+    transport=config.workRuntime?workTransport(emit):undefined;
+    work=transport?installWorkLoop(session,{request:transport.request,canonicalize:canonical,entryDirectory,
+      research:()=>researchGate?.active()?researchController:undefined,
       gatewayTools:config.dataGateway?.catalog?.tools,
       gatewayPriorVisible:config.dataGateway?.silentDiscovery!==true,
       gatewayOnDemandContext:config.dataGateway?.onDemandContextFiles,
@@ -2373,7 +2448,7 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
           opened:new Set(files.map(file=>file.id)),
           variables:[...new Set(files.map(file=>file.variable))],
           catalogFailure:packet.decision_need.failed?.some(k=>packet.index[k]?.tool==='agent_tool_search'),
-          catalogSearched:packet.eligible_refs.some(k=>packet.index[k]?.tool==='agent_tool_search'),
+          catalogSearched:Boolean(entryDirectory?.tools)||packet.eligible_refs.some(k=>packet.index[k]?.tool==='agent_tool_search'),
           historyAvailable:Object.values(packet.objects).some(row=>row.previous_through),
           recheck:packet.prior_scope,pending:packet.decision_need.pending?.length,
           indexed:Object.keys(packet.index).length||Object.keys(packet.objects).length,
@@ -2398,7 +2473,7 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
           try{validatePromptFrame(line,config);}catch(error){fail(error);return;}
           started=true;
           runSettledPrompt(session,config.input,config.skillName,emit,
-            async()=>work?.continuation()??await llmPool?.continuation()??await researchController?.continuationState(),
+            async()=>work?.continuation()??await llmPool?.continuation()??await activeResearch()?.continuationState(),
             {taskId:config.taskId,project:work?workEvent:rpcEvent,unsent:()=>work?.unsent(),
               failure:()=>modelBudgetFailure??diagnosisCorrectionGuard?.failure()??graphGuard?.failure(),
               delivery:()=>committedDelivery?.delivery()??alignmentFor(config)?.delivery()})
@@ -2412,7 +2487,7 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
     stopModelTurn();
     stopPoolConsumption();
     try{await llmPool?.close()}finally{await modelRequestPool?.close()}
-    try {await researchController?.close?.({reason:'Native parent session ended'});}
+    try {await activeResearch()?.close?.({reason:'Native parent session ended'});}
     finally {
     try {await session.extensionRunner?.emit?.({type:'session_shutdown',reason:'quit'});}
     finally {stopDiagnosisValidation();session.dispose();releaseDebug();if(activeResearchBinding?.controller===researchController)activeResearchBinding=undefined;}

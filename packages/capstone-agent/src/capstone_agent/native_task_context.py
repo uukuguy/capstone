@@ -16,6 +16,27 @@ class MissionEquipmentChanged(ValueError):
     """The delegated selection belongs to a different registry revision."""
 
 
+CONVERSATION_ENTRY = 'capstone-conversation-entry/1'
+
+
+def automatic_conversation(submission, binding):
+    """Only structured inputs can require execution up front. Never inspect the question."""
+    capability = binding.get('capability', {})
+    profile = binding.get('application_profile', {})
+    selections = submission.get('context_selection') or {}
+    return (capability.get('conversation_entry') == CONVERSATION_ENTRY
+            and profile.get('profile_id') == 'enterprise-research'
+            and profile.get('profile_version') in {'1.18.0', '1.19.0', '1.20.0'}
+            and submission.get('work_mode') == 'aligned'
+            and submission.get('input', {}).get('kind') == 'text'
+            and not any(selections.values())
+            and not any(submission.get(k) for k in (
+                '_goal_step', '_mission', '_mission_review', '_mission_equipment', '_debug_investigation',
+                'alignment_response', 'work_selection', '_task_handoff', '_domain_execution', 'resource_profile',
+                'material_refs', '_materials', '_material_notices', 'attachment_refs', 'context_product_refs',
+                '_product_context', '_delegation_resources', 'source_attempt_id')))
+
+
 APP_CONTEXT_SCHEMA = 'capstone-app-context/1'
 _APP_CONTEXT_KEYS = frozenset({'schema', 'source', 'summary', 'data'})
 
@@ -266,6 +287,15 @@ def _session_work(claim, source):
 def checked_native_context(value):
     value = public_document(value)
     fields = {'policy', 'selected_task_records', 'selected_task_source', 'records_truncated'}
+    if isinstance(value, dict) and 'conversation_entry' in value:
+        inputs = value.get('work_inputs')
+        if (value['conversation_entry'] != CONVERSATION_ENTRY or value.get('work_mode') != 'aligned'
+                or value.get('deep_research') is not False or 'session_work' not in value
+                or 'graph_work' not in value or {'debug_scope', 'goal_step', 'mission_binding', 'mission_equipment',
+                    'work_selection', 'alignment_response', 'materials', 'material_notices'} & value.keys()
+                or (isinstance(inputs, dict) and inputs.get('attached'))):
+            raise ValueError('Invalid conversation entry scope')
+        fields.add('conversation_entry')
     if isinstance(value, dict) and 'work_selection' in value:
         if value.get('work_mode') != 'aligned' or 'alignment_response' in value:
             raise ValueError('Selected work needs an aligned instruction')
@@ -609,6 +639,8 @@ def native_context_for(claim, binding):
         'deep_research': False,  # Wire compatibility with older native executors.
         **({'llm_selection': submission['llm_selection']} if 'llm_selection' in submission else {}),
         **({'work_mode': 'aligned'} if submission.get('work_mode') == 'aligned' else {}),
+        **({'conversation_entry': CONVERSATION_ENTRY}
+           if automatic_conversation(submission, binding) and claim.task_context is not None else {}),
         **({'alignment_response': public_document(submission['alignment_response'])}
            if submission.get('work_mode') == 'aligned' and 'alignment_response' in submission else {}),
         **({'app_context': public_document(submission['app_context'])}

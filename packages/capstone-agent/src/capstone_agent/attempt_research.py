@@ -16,6 +16,10 @@ from .thread_protocol import ModelContextSnapshot
 from .enterprise_context import TaskContext
 
 
+def storage_identity(owner):
+    return "study-" + sha256(json.dumps(owner, sort_keys=True).encode()).hexdigest()[:48]
+
+
 class AttemptResearch:
     """Keep task research separate from reusable model preparation workspaces.
 
@@ -58,7 +62,7 @@ class AttemptResearch:
             if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", research_generation):
                 raise ValueError("invalid research generation")
             owner["research_generation"] = research_generation
-        storage_id = "study-" + sha256(json.dumps(owner, sort_keys=True).encode()).hexdigest()[:48]
+        storage_id = storage_identity(owner)
         existing = (root / storage_id).exists()
         workspace = (ApplicationWorkspace.open_existing(root, run_id=storage_id) if existing
                      else ApplicationWorkspace.create(root, run_id=storage_id))

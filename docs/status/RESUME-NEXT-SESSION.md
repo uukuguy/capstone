@@ -1,11 +1,12 @@
 # Next-Session Handoff
 
-> Updated: 2026-12-27 +08:00 · `shared-agent` P0 从 `dev 5126a8e74`（#864）开始。专业入口 `e9f1cecde`、应用 `ec1ee2637`、验证 `12ce10f83`。用 `git log -1 -- docs/status/RESUME-NEXT-SESSION.md` 定位本次交接。只完成源码和离线验证，未切换部署。
+> Updated: 2026-12-27 +08:00 · `shared-agent` [PR #866](https://github.com/uukuguy/capstone/pull/866)，基于 `dev 624e1759f`（#865），实现 `290c69452`。用 `git log -1 -- docs/status/RESUME-NEXT-SESSION.md` 定位交接。未切换部署。
 
 ## TL;DR
 
-- 先读[P0 联调结果和内网复验清单](../reviews/2026-12-27-p0-verification.md)和[Data Gateway `4f71669` 的发布记录](https://github.com/uukuguy/data-gateway/blob/4f71669671090ad2ba98118c17b1f0dea221e653/docs/validation/2026-12-27-p0-release.md)。网关先升级，核对实例、授权工具、目录修订、`gateway-navigation/1` 与回源协同资源，再完整重建应用、Worker、general-pi 及前端。嵌入方同步 Copilot 包。保留两个实例的原配置、在途作业、结果和回滚点。
-- 省略模式的文本仍默认对齐。经典选择显式传递。选择“仅回答”可把执行限制为纯文本单次生成，无工具、研究、回源或后台标题请求。自然语言识别与端到端提速仍待真实模型复验。先跑解释、只问方法、改写、禁止检索负例，再跑显式冲突、批量未解、半窗缺测和中断恢复。
+- 先读[默认轻量对话与内网复验](../reviews/2026-12-27-conversation-entry.md)。工作会话和 Copilot 直接发送普通文本。先用新会话和取数后的会话各测一次写诗、改写、解释，再核对目录、授权读取、复杂任务和取消。实际模型选择与端到端提速须在内网确认。
+- 本次只改 Capstone。若尚未部署上一轮，核对[P0 联调结果和内网复验清单](../reviews/2026-12-27-p0-verification.md)和[Data Gateway `4f71669` 的发布记录](https://github.com/uukuguy/data-gateway/blob/4f71669671090ad2ba98118c17b1f0dea221e653/docs/validation/2026-12-27-p0-release.md)。网关先升级，核对实例、授权工具、目录修订、`gateway-navigation/1` 与回源协同资源，再完整重建应用、Worker、general-pi 及前端。嵌入方同步 Copilot 包。保留两个实例的原配置、在途作业、结果和回滚点。
+- 启动前确认 API、Worker、general-pi 与前端同版，执行器发布 `capstone-conversation-entry/1`。常规直答在一次主请求中完成，不启动执行工作区或研究存储。工具目录按需打开，研究概览获准后才启动研究通道。旧客户端与旧草稿显式禁用工具时保留约束。
 - 静默 Work 在需要时才加载限域先验。实例级并发保护在 `instance_access.py`，合并本地未推送工作时核对同类实现。状态判定、表格复用与分页验证见[形式化验证说明](../../tools/harness_verification/README.md)。跨进程共享额度仍需网关侧单独安排，未统一前不要多副本并发回源。
 - 发布前检查后台、Worker 与通用 Pi 能通过已配置的内部服务地址直连，不依赖环境代理或跳转。检查主机内核能安装完整的 `nft` 规则，确认通用 Pi 的低权限任务只访问获准目标。核对双 Worker 领取、转交和中断后的终态与证据。旧租约不得再次完成。向 `main` 发布前另行复核已存在的模拟器保护清单差异。
 

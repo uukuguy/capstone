@@ -104,11 +104,11 @@ it('never converts restrictive drafts to an executable instruction',async()=>{
     expect(submission.work_mode).toBe('answer_only')
     const args=['thread','run','cmd','idem','new',0,'Explain'] as const
     expect(buildSendMessageCommand(...args,submission).payload.work_mode).toBe('answer_only')
-    expect(()=>buildSendMessageCommand(...args,submission,'source')).toThrow('仅回答')
-    expect(()=>buildSendMessageCommand(...args,{...submission,attachment_refs:['resource_'+'a'.repeat(32)]})).toThrow('仅回答')
+    expect(()=>buildSendMessageCommand(...args,submission,'source')).toThrow('工具已禁用')
+    expect(()=>buildSendMessageCommand(...args,{...submission,attachment_refs:['resource_'+'a'.repeat(32)]})).toThrow('工具已禁用')
   }
   for(const changed of [{...draft,mode:'pi_reference' as const},{...draft,context:{include_refs:['model'],exclude_refs:[]}}]){
-    expect(inputDraftError(changed)).toContain('仅回答')
-    expect(()=>buildInputSubmission('Explain',changed)).toThrow('仅回答')
+    expect(inputDraftError(changed)).toContain('工具已禁用')
+    expect(()=>buildInputSubmission('Explain',changed)).toThrow('工具已禁用')
   }
 })

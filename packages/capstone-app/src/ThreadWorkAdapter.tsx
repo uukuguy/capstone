@@ -799,7 +799,7 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
       if (!nativeChat || active || concurrentSend || selectedWork?.goalMode || processReference ||
           attachments.length || attachmentsLoading || sourceAttemptIdOverride || missionPending ||
           pending && (pending.kind !== 'send_message' || pending.payload.work_mode !== 'answer_only' || pending.payload.text !== text))
-        throw new MessageNotSentError('请在会话空闲时发送仅回答问题，先移除附件和执行引用。')
+        throw new MessageNotSentError('工具已禁用，请移除附件和执行引用，等会话空闲后发送。')
       return sendToWork(text, submission, true)
     }
     if(submission?.alignment_response && pendingMessage){

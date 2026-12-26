@@ -24,7 +24,7 @@ def registered_model_request_pool(value):
 
 def checked_model_request_pool(event, native, capability, record):
     """Commit a validated transition atomically; the caller owns event serialization."""
-    from .native_task_context import public_document
+    from .native_task_context import CONVERSATION_ENTRY, public_document
     from .native_llm_pool import registered_llm_call_pool
     native = public_document(native)
     if (not isinstance(native, dict) or native.get('deep_research') is not False
@@ -54,13 +54,28 @@ def checked_model_request_pool(event, native, capability, record):
             raise ValueError('main model request identity is invalid')
     elif event['kind'] == 'analysis':
         native_policy = native.get('policy')
-        if (not text(event.get('child_id')) or not text(event.get('parent_tool_call_id'))
-                or event['chain_id'] != 'analysis:' + sha256(event['child_id'].encode()).hexdigest()
-                or not registered_llm_call_pool(native.get('llm_call_pool'))
+        child, parent = event.get('child_id'), event.get('parent_tool_call_id')
+        if (not isinstance(child, str) or not text(child) or not text(parent)
+                or event['chain_id'] != 'analysis:' + sha256(child.encode()).hexdigest()
+                or not isinstance(native_policy, dict)):
+            raise ValueError('analysis model request is not admitted')
+        # A graph child has a verified, live action as its parent. A submitted
+        # parallel analysis still requires the separate LLM pool capability.
+        graph = record.get('graph_events')
+        if child.startswith('graph:') and native.get('conversation_entry'):
+            previous = record.get('model_request_pool_bindings', {}).get(event['request_id'])
+            replay = previous == event and event['status'] in _TERMINAL
+            if (graph is None or native['conversation_entry'] != CONVERSATION_ENTRY
+                    or capability.get('conversation_entry') != CONVERSATION_ENTRY
+                    or 'agent_research_plan' not in native_policy.get('allowed_tools', ())
+                    or not any(action == parent and (replay or (action, step) not in graph.terminals)
+                        and child == 'graph:' + sha256((action + '\0' + step).encode()).hexdigest()
+                        for action, step in graph.children)):
+                raise ValueError('graph model request has no active action')
+        elif (not registered_llm_call_pool(native.get('llm_call_pool'))
                 or not registered_llm_call_pool(capability.get('llm_call_pool'))
-                or not isinstance(native_policy, dict)
                 or 'agent_llm_submit' not in native_policy.get('allowed_tools', ())
-                or event['parent_tool_call_id'] not in record.get('llm_pool_submit_calls', ())):
+                or parent not in record.get('llm_pool_submit_calls', ())):
             raise ValueError('analysis model request is not admitted')
     else:
         raise ValueError('model request kind is invalid')

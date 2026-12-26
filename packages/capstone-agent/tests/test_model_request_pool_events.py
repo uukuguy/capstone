@@ -165,3 +165,33 @@ def test_process_forwards_dispatch_metadata_without_accounting_it(tmp_path):
     received=[]
     assert process.run('task',timeout=5,cancelled=lambda:False,on_event=received.append)=='Answer'
     assert [row for row in received if row['type']=='model_request_pool']==rows
+
+
+def test_graph_child_requires_the_committed_action_and_cannot_start_again_after_settlement():
+    from types import SimpleNamespace
+    from capstone_agent.native_task_context import CONVERSATION_ENTRY
+    native, capability, record = setup()
+    native['conversation_entry'] = capability['conversation_entry'] = CONVERSATION_ENTRY
+    native['policy']['allowed_tools'] = ['agent_research_plan']
+    action, step = 'action:reference', 'evaluate'
+    child = 'graph:' + sha256((action + '\0' + step).encode()).hexdigest()
+    args = dict(kind='analysis', chain_id='analysis:' + sha256(child.encode()).hexdigest(),
+                child_id=child, parent_tool_call_id=action)
+    guard = SimpleNamespace(children=set(), terminals={})
+    record['graph_events'] = guard
+    for owners in (set(), {(action, 'different')}, {('another', step)}):
+        guard.children = owners
+        with pytest.raises(ValueError, match='active action'):
+            checked_model_request_pool(event(**args), native, capability, record)
+        assert not record.get('model_request_pool_bindings')
+    guard.children = {(action, step)}
+    for change in ({'policy': {'allowed_tools': []}}, {'conversation_entry': 'unknown'}):
+        with pytest.raises(ValueError):
+            checked_model_request_pool(event(**args), {**native, **change}, capability, record)
+    for row in (event(**args), event('running', started_at_ms=101, **args),
+                event('completed', started_at_ms=101, finished_at_ms=102, **args)):
+        assert checked_model_request_pool(row, native, capability, record) == row
+    guard.terminals[(action, step)] = {}
+    assert checked_model_request_pool(row, native, capability, record) == row
+    with pytest.raises(ValueError, match='active action'):
+        checked_model_request_pool(event(number=2, depends_on=['request-1'], **args), native, capability, record)

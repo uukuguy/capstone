@@ -57,10 +57,13 @@ def _sum_observed(values):
 class _NativeUsage:
     """Count actual parent/child receipts without importing child answers."""
 
-    def __init__(self):
+    def __init__(self, initial_usage=None):
+        # The SDK's final transcript does not include an earlier directory
+        # lookup. Keep it separate so transcript reconciliation can't drop it.
+        self.previous = [] if initial_usage is None else [{'usage': initial_usage}]
         self.messages = []
         self.final_messages = []
-        self.turns = 0
+        self.turns = len(self.previous)
         self.started = set()
         self.results = {}
         self.complete = False
@@ -111,6 +114,7 @@ class _NativeUsage:
 
     def summary(self):
         messages = self.final_messages if len(self.final_messages) >= len(self.messages) else self.messages
+        messages = self.previous + messages
         children = [child for group in self.results.values() for child in group]
         missing = bool(self.started - self.results.keys())
         parent = {key: _sum_observed([m.get('usage', {}).get(key) for m in messages]) for key in _TOKEN_FIELDS}
@@ -553,7 +557,7 @@ class GeneralPiProcess:
     def run(self, instruction: str, *, timeout: float, cancelled: Callable[[], bool],
             on_event: Callable[[dict], None], inventory_only: bool = False,
             on_process_started: Callable[[], None] | None = None, answer_format: str | None = None,
-            work_port=None) -> str:
+            work_port=None, initial_usage=None) -> str:
         if timeout <= 0:
             raise ValueError('General Pi deadline is invalid')
         privilege = {} if self.uid is None else {'user': self.uid, 'group': self.uid, 'extra_groups': []}
@@ -630,8 +634,9 @@ class GeneralPiProcess:
 
         Thread(target=read, daemon=True).start()
         Thread(target=drain, daemon=True).start()
-        accounting = _NativeUsage()
+        accounting = _NativeUsage(initial_usage)
         committed_delivery = None
+        committed_call = None
         committed_alignment = None
         completed_answer: str | None = None
         waiting_for_main = False
@@ -804,7 +809,8 @@ class GeneralPiProcess:
                         answer = delivered['summary']
                         require_capacity('answer_bytes', len(answer.encode('utf-8')), 'native_answer')
                         if work_port:
-                            answer = work_port.finish(answer, alignment=delivered['outcome'] == 'needs_alignment')
+                            answer = (work_port.finish(answer, alignment=True) if delivered['outcome'] == 'needs_alignment'
+                                      else work_port.finish_graph(delivered, committed_call))
                         self.usage['native_tools'] = self.tools
                         completed_answer = answer
                         return answer
@@ -866,6 +872,7 @@ class GeneralPiProcess:
                                          'delegation_child_tool', 'delegation_child_finished', 'delegation_child_response', 'llm_pool_call', 'model_request_pool', 'model_context_usage', 'model_context_snapshot', 'investigation_checkpoint'}:
                     if event.get('type') == 'tool_execution_end' and event.get('toolName') == 'agent_research_finish':
                         details = event.get('result', {}).get('details', {})
+                        committed_call = event.get('toolCallId')
                         committed_delivery = (details.get('result', {}).get('delivery')
                             if event.get('isError') is not True and details.get('ok') is True else None)
                     if event.get('type') == 'tool_execution_end' and event.get('toolName') == 'agent_align_checkpoint':

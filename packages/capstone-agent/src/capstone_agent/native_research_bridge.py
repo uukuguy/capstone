@@ -392,7 +392,19 @@ class ResearchMirror:
             (root / name).mkdir(mode=0o750)
         write_json(root / 'binding.json', self.binding,maximum=self.limits['control_document_bytes'])
         self.ready = Event()
+        self.requested = Event()
         self._lock, self._owner, self._view = RLock(), None, None
+
+    def activate(self, cancelled):
+        """Rendezvous with the lease-owning Worker before the first graph command."""
+        if cancelled():
+            raise InterruptedError('Research activation cancelled')
+        self.requested.set()
+        while not self.ready.wait(.025):
+            if cancelled():
+                raise InterruptedError('Research activation cancelled')
+        if cancelled():
+            raise InterruptedError('Research activation cancelled')
 
     def _check_owner(self, owner):
         if not isinstance(owner, str) or not re.fullmatch(r'[a-f0-9]{64}', owner):

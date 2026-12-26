@@ -86,6 +86,7 @@ COPY packages/capstone-agent/src/capstone_agent/__init__.py \
      packages/capstone-agent/src/capstone_agent/native_environment.py \
      packages/capstone-agent/src/capstone_agent/resource_permissions.py \
      packages/capstone-agent/src/capstone_agent/capacity_contract.py \
+     packages/capstone-agent/src/capstone_agent/conversation_entry.py \
      packages/capstone-agent/src/capstone_agent/general_pi_executor.py \
      packages/capstone-agent/src/capstone_agent/native_work.py \
      packages/capstone-agent/src/capstone_agent/turn_policy.py \

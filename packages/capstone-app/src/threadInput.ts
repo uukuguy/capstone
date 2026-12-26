@@ -48,7 +48,7 @@ function workModeError(draft: InputDraft) {
   if (draft.work_mode !== 'answer_only') return
   if (draft.mode !== 'capstone' || draft.skill || draft.context.include_refs.length ||
     draft.context.exclude_refs.length || draft.material_refs?.length || draft.context_product_refs?.length ||
-    draft.excluded_session_skills?.length) return '仅回答只支持文字对话，请清除技能和引用或退出仅回答。'
+    draft.excluded_session_skills?.length) return '工具已禁用，只能发送文字，请清除技能和引用。'
 }
 export function inputDraftError(draft: InputDraft, catalog?: InputCatalog): string | undefined {
   const modeError = workModeError(draft)

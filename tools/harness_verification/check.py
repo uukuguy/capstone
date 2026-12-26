@@ -87,6 +87,15 @@ OSCILLATION_DELIVERY_FAULTS = {
 }
 
 
+CONVERSATION_FAULTS = {
+    "interpret_text": "DirectoryRequiresCall",
+    "unsolicited": "Requested",
+    "expired": "OwnerLive",
+    "duplicate": "Once",
+    "early": "SettledBeforeDelivery",
+}
+
+
 TURN_FAULTS = {
     "answer_granted": "AnswerIsolated",
     "prior_on_answer": "KnowledgeAfterSelection",
@@ -180,7 +189,8 @@ def main():
     jar = Path(sys.argv[1]).resolve()
     if hashlib.sha256(jar.read_bytes()).hexdigest() not in JAR_SHA256S:
         raise ValueError("Expected the pinned tla2tools.jar release")
-    from turn_replay import compare_turn
+    from turn_replay import compare_conversation, compare_turn
+    compare_conversation(suite(jar, 'Conversation', CONVERSATION_FAULTS))
     compare_turn(suite(jar, 'Turn', TURN_FAULTS))
     from event_replay import compare_events
     compare_events(suite(jar, 'EventBuffer', EVENT_FAULTS))

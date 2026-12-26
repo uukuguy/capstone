@@ -230,3 +230,21 @@ test('observes the frozen input only after a dispatch starts',async()=>{
  await close();
  assert.deepEqual(dispatched,[['request-1','main']]);
 });
+
+test('opening the directory spends one call on the original chain without replay',async()=>{
+ const events=[],hold=gate(),calls=[];
+ const pool=createModelRequestPool({concurrency:1,maxRequests:2,entryCompleted:true,
+   runtime:{streamSimple(_model,input){calls.push(input.messages[0].content);return source(hold)}},
+   emit:event=>events.push(event)});
+ hold.resolve();
+ await consume(pool.runtime.streamSimple(model,context('next')));
+ assert.throws(()=>pool.runtime.streamSimple(model,context('extra')),/budget/);
+ await pool.close();
+ assert.deepEqual(calls,['next']);
+ assert.ok(events.length>0);
+ for(const event of events){
+   assert.equal(event.request_id,'request-2');
+   assert.equal(event.model_turn_number,2);
+   assert.deepEqual(event.depends_on,['request-1']);
+ }
+});

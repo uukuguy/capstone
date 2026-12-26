@@ -76,3 +76,37 @@ def compare_turn(counterexamples):
                 assert not can_follow(True, receipt == "stop", receipt != "missing",
                                       post["follow"] == "auto", receipt == "review", receipt != "many")
     print(f"Turn runtime rejected {len(counterexamples)} TLC counterexamples.")
+
+
+def compare_conversation(counterexamples):
+    """Replay each bad boundary against the production entry, rendezvous or delivery guard."""
+    from threading import Event
+    from types import SimpleNamespace
+
+    from capstone_agent.conversation_entry import _Completion
+    from capstone_agent.general_pi_server import GeneralPiHost
+
+    for fault, trace in counterexamples.items():
+        pre, post = trace[-2:]
+        if fault == "interpret_text":
+            assert pre["first"] == "text" and post["phase"] == "tools"
+            frame = _Completion(lambda _: None)
+            frame.feed({"choices": [{"message": {"content": '{"name":"agent_open_tools"}'}, "finish_reason": "stop"}]})
+            assert frame.finish(None).search is None
+        elif fault in {"unsolicited", "expired", "duplicate"}:
+            assert post["openings"] == pre["openings"] + 1
+            mirror = SimpleNamespace(ready=Event(), requested=Event())
+            if pre["asked"]:
+                mirror.requested.set()
+            if pre["openings"]:
+                mirror.ready.set()
+            authority = SimpleNamespace(active=lambda: not pre["revoked"])
+            item = {"status": "running", "cancel": Event(), "execution_authority": authority}
+            assert not GeneralPiHost._pending_research(item, mirror)
+        else:
+            assert fault == "early" and not pre["returned"] and post["published"]
+            # No committed terminal checkpoint. Ordinary text cannot stand in for one.
+            from capstone_agent.native_product_roles import graph_delivery_presentation
+            assert graph_delivery_presentation({"state": None}, task_id="task", attempt_id="attempt",
+                binding={}, expected_delivery={"summary": "unverified"}) is None
+    print(f"Conversation guards rejected {len(counterexamples)} counterexamples.")

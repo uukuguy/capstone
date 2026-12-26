@@ -71,6 +71,8 @@ def test_combined_hosted_roles_use_real_resources_and_authority(tmp_path, docker
     errors: list[str] = []
     plain_request = "Explain the difference between a forecast and a measurement, without any lookup."
     plain_answer = "A forecast estimates a future value. A measurement records an observation."
+    poem_request = "帮我写首诗"
+    poem_answer = "月落长河明，舟行万籁清。"
 
     def content(value):
         return value if isinstance(value, str) else "".join(part.get("text", "") for part in value)
@@ -87,7 +89,10 @@ def test_combined_hosted_roles_use_real_resources_and_authority(tmp_path, docker
                 tools = {item["function"]["name"]: item["function"] for item in request.get("tools", [])}
                 messages = request["messages"]
                 previous = [message for message in messages if message["role"] == "tool"]
-                if not tools and plain_request in str(messages):
+                if set(tools) == {"agent_open_tools"} and messages[-1] == {"role": "user", "content": poem_request}:
+                    assert not previous
+                    name, arguments = None, poem_answer
+                elif not tools and plain_request in str(messages):
                     assert not previous
                     name, arguments = None, plain_answer
                 elif "capstone_context_selection" in tools or "capstone_intent_decision" in tools:
@@ -302,31 +307,37 @@ raise SystemExit(subprocess.call(['/app/deploy/entrypoint.sh','worker']))
         identities = [docker("inspect", "-f", "{{.Image}}", name) for name in (api, native_worker, worker, pypsa)]
         assert len(set(identities)) == 1
         with httpx.Client(base_url=origin, headers={"Capstone-Thread-Version": "2"}, timeout=120) as client:
-            created = client.post("/api/v1/threads", json={})
-            assert created.status_code == 201, created.text
-            snapshot = created.json()
-            path = "/api/v1/threads/" + snapshot["thread_id"]
-            message = {"schema": "capstone-command/2", "command_id": "cmd_" + uuid4().hex,
-                "idempotency_key": "idem_" + uuid4().hex, "thread_id": snapshot["thread_id"],
-                "run_id": snapshot["run"]["run_id"], "kind": "send_message",
-                "target": {"kind": "work", "id": "new", "expected_revision": 0},
-                "payload": {"text": plain_request, "work_mode": "answer_only"}}
-            for _ in range(2):
-                receipt = client.post(path + "/commands", json=message)
-                assert receipt.status_code == 202 and receipt.json()["status"] == "accepted", receipt.text
-            deadline = time.monotonic() + 180
-            while time.monotonic() < deadline:
-                events = client.get(path + "/events", params={"after": snapshot["last_event_seq"]}).json()["events"]
-                terminal = [event for event in events if event["event_type"] in
-                            {"attempt_completed", "attempt_failed", "attempt_interrupted", "attempt_cancelled"}]
-                if terminal:
-                    break
-                time.sleep(.25)
-            assert [event["event_type"] for event in terminal] == ["attempt_completed"], (terminal, errors)
-            assert plain_answer in str(events)
-            assert not terminal[0]["payload"].get("result_refs") and not terminal[0]["payload"].get("evidence_refs")
-            assert len(calls) == 1 and not calls[0].get("tools") and not errors
-            print("Answer-only request and idempotent replay passed.", flush=True)
+            for payload, answer, menu in [
+                ({"text": poem_request}, poem_answer, ["agent_open_tools"]),
+                ({"text": plain_request, "work_mode": "answer_only"}, plain_answer, []),
+            ]:
+                before = len(calls)
+                created = client.post("/api/v1/threads", json={})
+                assert created.status_code == 201, created.text
+                snapshot = created.json()
+                path = "/api/v1/threads/" + snapshot["thread_id"]
+                message = {"schema": "capstone-command/2", "command_id": "cmd_" + uuid4().hex,
+                    "idempotency_key": "idem_" + uuid4().hex, "thread_id": snapshot["thread_id"],
+                    "run_id": snapshot["run"]["run_id"], "kind": "send_message",
+                    "target": {"kind": "work", "id": "new", "expected_revision": 0},
+                    "payload": payload}
+                for _ in range(2):
+                    receipt = client.post(path + "/commands", json=message)
+                    assert receipt.status_code == 202 and receipt.json()["status"] == "accepted", receipt.text
+                deadline = time.monotonic() + 180
+                while time.monotonic() < deadline:
+                    events = client.get(path + "/events", params={"after": snapshot["last_event_seq"]}).json()["events"]
+                    terminal = [event for event in events if event["event_type"] in
+                                {"attempt_completed", "attempt_failed", "attempt_interrupted", "attempt_cancelled"}]
+                    if terminal:
+                        break
+                    time.sleep(.25)
+                assert [event["event_type"] for event in terminal] == ["attempt_completed"], (terminal, errors)
+                assert answer in str(events)
+                assert not terminal[0]["payload"].get("result_refs") and not terminal[0]["payload"].get("evidence_refs")
+                assert len(calls) == before + 1 and not errors
+                assert [t["function"]["name"] for t in calls[-1].get("tools", [])] == menu
+                print("Conversation and idempotent replay passed.", menu, flush=True)
         with httpx.Client(base_url=origin, timeout=120) as client:
             created = client.post("/api/v1/threads", json={"model_id": "ieee39"})
             print("Thread creation HTTP status:", created.status_code, flush=True)
@@ -393,7 +404,8 @@ raise SystemExit(subprocess.call(['/app/deploy/entrypoint.sh','worker']))
                 else:
                     pytest.fail("Attempt did not finish: " + str(errors))
                 assert not errors, errors
-        assert sum(plain_request in str(request["messages"]) for request in calls) == 1
+        for prompt in (plain_request, poem_request):
+            assert sum(prompt in str(request["messages"]) for request in calls) == 1
         print("Combined backend image:", identities[0])
         print("Native image:", docker("inspect", "-f", "{{.Image}}", general))
         print("Controlled model requests:", len(calls))
