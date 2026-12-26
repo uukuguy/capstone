@@ -1,5 +1,9 @@
 # Unified Enterprise Execution Implementation Plan
 
+## 2026-12-27 · shared-agent 普通问答与国调 P0
+
+[诊断](../../reviews/2026-12-26-agent-gateway-diagnosis.md)与[离线验收](../../reviews/2026-12-27-p0-verification.md)覆盖显式授权、按需先验、网关发现、每页准入、受限交付与历史复用。新增 Lean 决策对照、TLC 安全和停滞反例及双目录 MCP 回放。P1 先在内网核对同组版本的真实意图与时延，强化后续指令修订、批次依赖和同源跨进程预算。保留 Sample 02 双场盲测及电网专题原任务。
+
 ## 2026-12-25 · 电网振荡传播推演与汇报网页
 
 - 归属 national-grid-cases 专业扩展，见[设计与分阶段验收](../specs/2026-12-24-grid-oscillation-report.md)。P0 工具基准已合入 #858。浙江 V4 为受限离线样本。

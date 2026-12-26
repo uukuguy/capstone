@@ -13,6 +13,9 @@
 
 ## Current Architecture
 
+- [指令与网关 P0](../reviews/2026-12-27-p0-verification.md)明确纯文本 `answer_only`、显式经典模式与默认对齐的分界。受限指令在应用与 SDK 两端校验，不另发模型请求生成标题。静默先验按需装载，已知实例的回源受进程内互斥和冷却约束。每次续页重验原始建议和终止信号。历史表格复用核对宿主回执与版本。
+- [形式化验证](../../tools/harness_verification/README.md)新增 Turn 权限、单步后继、未完成判定、冷却进展和复用条件。Refresh 检查连接重建和乱序探测，EventBuffer 检查容量、取消及确认前缀，Claim 检查双 Worker 的领取、转交、终态原子性和失败恢复。求解适配器只从指定包装载，模型与证据仍归注册的 Authority。源码与部署能力分开确认。
+
 ### Ownership Layers
 - Ownership follows `Application -> Domain Pack -> Kernel -> registered Authority`.
 - Applications select bindings, providers, public UI/CLI contracts, and compatibility projections.

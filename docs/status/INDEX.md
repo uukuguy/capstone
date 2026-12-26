@@ -18,6 +18,8 @@
 
 ## Active references
 
+- [P0 验收](../reviews/2026-12-27-p0-verification.md)包括普通问答、工具导航、表格复用、形式化检查和内网升级顺序。早期对照见[联合诊断](../reviews/2026-12-26-agent-gateway-diagnosis.md)。
+
 - [推理执行链重设计](../superpowers/specs/2026-12-21-reasoning-execution.md)记录职责、迁移顺序和验证边界。
 - [交付原则的 TLA+ 和 Lean 实例](../../tools/harness_verification/HANDOFF.md)说明如何核对本轮成果、来源和下一步。设计决策见 [DECISIONS.md](DECISIONS.md)。
 
