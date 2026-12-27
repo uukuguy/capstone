@@ -576,61 +576,115 @@ def extract_core_summary(answer: str, *, max_chars: int = 480) -> str | None:
     return summary
 
 
-def reader_bundle(raw: str):
-    """Decode a single closed legacy envelope. Never pick a nested or adjacent answer."""
-    from capability_agent.application.answer_format import AnswerBundle, parse_answer_bundle
+@dataclass(frozen=True, slots=True)
+class ReaderBundle:
+    """One approved projection, usable in the isolated executor and on recovery."""
+
+    answer: str
+    summary: str | None = None
+    diagnostic_codes: tuple[str, ...] = ()
+    layout: RenderedAnswerLayout | None = None
+
+
+def reader_bundle(raw: str) -> ReaderBundle | None:
+    """Decode a closed legacy envelope without loading an application in general-pi."""
     from .answer_presentation import unique_fields
 
-    candidate = _candidate(raw)
     if reader_text(raw):
-        return AnswerBundle(raw.strip(), None)
-    if not candidate.startswith("{"):
+        return ReaderBundle(raw.strip())
+    candidate = _candidate(raw)
+    if not candidate.startswith("{") or not allows_projection(raw):
         return None
     try:
         decoded = json.loads(candidate, strict=False, object_pairs_hook=unique_fields)
     except json.JSONDecodeError:
-        # Preserve the bounded repair for literal quotes in a complete old envelope.
+        # Permit literal quotes in a complete old answer, never close a
+        # truncated string or choose between multiple protocol objects.
         if not re.match(r'^\{\s*"answer"\s*:\s*"', candidate) or not candidate.endswith("}"):
             return None
+        fixed = detect_and_repair_json_object(candidate)
+        if (fixed is None or fixed.appendix
+                or set(fixed.repairs) - {"unescaped_inner_quote_fixed", "control_chars_escaped"}):
+            return None
+        decoded = fixed.data
     except (ValueError, RecursionError):
         return None
-    else:
-        if (not isinstance(decoded, dict) or "answer" not in decoded
-                or decoded.keys() - {"answer", "summary", "task_state_report"}
-                or not isinstance(decoded.get("task_state_report", {}), dict)):
-            return None
-        candidate = json.dumps(decoded, ensure_ascii=False)
-    bundle = parse_answer_bundle(candidate, runtime_limits={"answer_summary_chars": 480}, allow_preamble=False)
-    if (not allows_projection(raw) or not reader_text(bundle.answer)
-            or (bundle.summary and not reader_text(bundle.summary))):
+    if (not isinstance(decoded, dict) or not isinstance(decoded.get("answer"), str)
+            or decoded.keys() - {"answer", "summary", "task_state_report"}
+            or not isinstance(decoded.get("task_state_report", {}), dict)):
         return None
-    return bundle
+    body, summary = decoded["answer"].strip(), decoded.get("summary")
+    if not reader_text(body):
+        return None
+    if not isinstance(summary, str) or not 0 < len(summary.strip()) <= 480:
+        return ReaderBundle(body, diagnostic_codes=("answer_summary_invalid",))
+    if not reader_text(summary):
+        return None
+    return ReaderBundle(body, summary.strip())
 
 
-def admit_native_answer(raw: str, *, core: bool):
-    """One reader projection for a live completion and a restored owner receipt."""
-    from capability_agent.application.answer_format import AnswerBundle
-    from .answer_presentation import unique_fields
+def admit_native_answer(raw: str, *, core: bool) -> ReaderBundle | None:
+    """Resolve one final field. Do not scan preambles, outputs or nested fields for a candidate."""
+    from .answer_presentation import OPEN, CLOSE, unique_fields
 
+    if not isinstance(raw, str) or not raw.strip():
+        return None
     try:
-        candidate = _candidate(raw)
-        if candidate.startswith("{"):
-            try:
-                fields, end = json.JSONDecoder(strict=False, object_pairs_hook=unique_fields).raw_decode(candidate)
-            except json.JSONDecodeError:
-                pass
-            else:
-                if candidate[end:].strip() and ("answer" in fields or candidate[end:].lstrip().startswith(("{", "["))):
-                    return None
-            layout = resolve_answer_layout(candidate)
-            if layout is not None and allows_projection(raw):
-                return AnswerBundle(layout.formal_markdown, layout.summary_markdown if core else None)
-        bundle = reader_bundle(raw)
+        text = raw.strip()
+        # A complete Work transport wrapper may reach a graph, historical
+        # receipt or adapter unchanged. Never recover a prefix, suffix,
+        # competing body or nested control record from these sealed fields.
+        if OPEN in text or CLOSE in text:
+            if (text.count(OPEN) != 1 or text.count(CLOSE) != 1
+                    or not text.startswith(OPEN) or not text.endswith(CLOSE)):
+                return None
+            text = text[len(OPEN):-len(CLOSE)].strip()
+            if not text or re.search(r'</?capstone-(?:answer(?:-summary)?|work)(?:[>\s]|$)', text, re.I):
+                return None
+        if reader_text(text):
+            return ReaderBundle(text)
+        candidate = _candidate(text)
+        if not candidate.startswith("{") or not allows_projection(text):
+            return None
+        try:
+            fields, end = json.JSONDecoder(strict=False, object_pairs_hook=unique_fields).raw_decode(candidate)
+        except json.JSONDecodeError:
+            pass
+        else:
+            if candidate[end:].strip() and ("answer" in fields or candidate[end:].lstrip().startswith(("{", "["))):
+                return None
+        layout = resolve_answer_layout(candidate)
+        if layout is not None:
+            return ReaderBundle(layout.formal_markdown, layout.summary_markdown if core else None,
+                                layout.repairs, layout)
+        bundle = reader_bundle(text)
         if bundle is not None and not core:
-            return AnswerBundle(bundle.answer, None, bundle.diagnostic_codes)
+            return ReaderBundle(bundle.answer, None, bundle.diagnostic_codes)
         return bundle
     except (ValueError, RecursionError):
         return None
+
+
+def reader_disposition(*, admitted: bool, sealed: bool, correctable: bool, saved: bool) -> str:
+    """The only legal next action for a candidate body. See ReaderDelivery.lean."""
+    if admitted:
+        return "publish"
+    if not sealed and correctable:
+        return "correct"
+    return "saved" if saved else "limited"
+
+
+@dataclass(frozen=True, slots=True)
+class ReaderDecision:
+    action: str
+    bundle: ReaderBundle | None
+
+
+def decide_reader(raw: str, *, core: bool, sealed: bool, correctable: bool = False,
+                  saved: bool = False) -> ReaderDecision:
+    bundle = admit_native_answer(raw, core=core)
+    return ReaderDecision(reader_disposition(admitted=bundle is not None, sealed=sealed,
+                                             correctable=correctable, saved=saved), bundle)
 
 
 def _visible_fields(value: Any) -> bool:
@@ -692,24 +746,31 @@ def reader_payload(payload, *, terminal):
             not isinstance(summary, str) or len(summary) > 480 or not reader_text(summary)):
         result.pop("answer_core_summary")
     if "answer" in result and (not isinstance(raw, str) or not reader_text(raw)):
-        bundle = admit_native_answer(raw, core=True) if isinstance(raw, str) else None
+        decision = decide_reader(raw, core=True, sealed=True)
+        bundle = decision.bundle
         if bundle is None:
             result["answer"] = UNCONFIRMED
-            result.pop("answer_core_summary", None)
-            result.pop("task_state_report", None)
             if terminal:
-                result["admission"] = {"mode": "limited", "assurance": "limited"}
-                fulfillment = result.get("work_fulfillment")
-                if fulfillment in ({"outcome": "complete", "gap_count": 0}, {"outcome": "reported", "gap_count": 0}):
-                    result["work_fulfillment"] = {"outcome": "limited", "gap_count": 1}
+                result["limitation_code"] = "reader_answer_unconfirmed"
         else:
             result["answer"] = bundle.answer
             if bundle.summary:
                 result["answer_core_summary"] = bundle.summary
             # For legacy envelopes, reconstruct on the server only. The
             # original bytes never become a client-side recovery source.
-            layout = resolve_answer_layout(raw) if isinstance(raw, str) else None
-            view = layout.view if layout is not None else None
+            view = bundle.layout.view if bundle.layout is not None else None
+    # A verified file notice is readable, but does not certify the missing
+    # answer. Keep the original application receipt and any existing gaps.
+    if result.get("answer") == UNCONFIRMED or result.get("limitation_code") == "reader_answer_unconfirmed":
+        result.pop("answer_core_summary", None)
+        result.pop("task_state_report", None)
+        view = None
+        if terminal:
+            result["admission"] = {"mode": "limited", "assurance": "limited"}
+            result["delivery_status"] = "limited"
+            fulfillment = result.get("work_fulfillment")
+            if fulfillment in ({"outcome": "complete", "gap_count": 0}, {"outcome": "reported", "gap_count": 0}):
+                result["work_fulfillment"] = {"outcome": "limited", "gap_count": 1}
     attached = _bound_view(result.get("answer"), view)
     if attached is not None:
         result["answer_view"] = attached
@@ -722,14 +783,14 @@ def verify_reader_payload(payload, *, terminal):
 
     if "answer" in payload:
         body = payload["answer"]
-        if body == UNCONFIRMED:
-            if "answer_core_summary" in payload or terminal and (
-                payload.get("admission", {}).get("mode") != "limited" or
+        if body != UNCONFIRMED and (not isinstance(body, str) or not reader_text(body)):
+            raise ValueError("Unadmitted answer")
+        if body == UNCONFIRMED or payload.get("limitation_code") == "reader_answer_unconfirmed":
+            if {"answer_core_summary", "answer_view", "task_state_report"}.intersection(payload) or terminal and (
+                payload.get("admission", {}).get("mode") != "limited" or payload.get("delivery_status") != "limited" or
                 (payload.get("work_fulfillment") or {}).get("outcome") in ("complete", "reported")
             ):
                 raise ValueError("Unconfirmed delivery was projected as a completed answer")
-        elif not isinstance(body, str) or not reader_text(body):
-            raise ValueError("Unadmitted answer")
     if "answer_view" in payload:
         view = _bound_view(payload.get("answer"), payload["answer_view"])
         if view is None or view != payload["answer_view"]:

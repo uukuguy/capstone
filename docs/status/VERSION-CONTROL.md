@@ -1,3 +1,5 @@
+2026-12-27 [PR #867](https://github.com/uukuguy/capstone/pull/867) [研究恢复与交付](../reviews/2026-12-27-research-recovery.md) 从 `dev 00c33956a` 开发，实现 `981b5828d`。联调 Data Gateway [`067c9d6`](https://github.com/uukuguy/data-gateway/commit/067c9d6f77122db0b2cb70862ae413725f70ae07)，云端隔离环境使用公开合成样例和 DeepSeek Flash。未切换部署，未改发布基线。
+
 2026-12-27 [PR #866](https://github.com/uukuguy/capstone/pull/866) 从 `dev 624e1759f` 开发[默认轻量对话](../reviews/2026-12-27-conversation-entry.md)，实现 `290c69452`。本次无网关改动。部署前同步重建服务与前端，内网效果待验。
 
 2026-12-27 [PR #865](https://github.com/uukuguy/capstone/pull/865) [shared-agent P0](../reviews/2026-12-27-p0-verification.md) 从 `dev 5126a8e74` 联调。配套版本见[Data Gateway `4f71669` 的发布记录](https://github.com/uukuguy/data-gateway/blob/4f71669671090ad2ba98118c17b1f0dea221e653/docs/validation/2026-12-27-p0-release.md)。涉及前端、嵌入包、后台、执行器及专业包入口元数据。完整构建，先网关后应用，回读运行版本后再更新部署记录。本次没有部署。

@@ -36,8 +36,9 @@ class ProfileRegistry:
             raise ValueError('Invalid thin context profile overrides')
         self._thin_context_overrides = overrides
 
-    def thin_context_enabled(self, profile_id):
-        default = self.environment.get('CAPSTONE_THIN_INITIAL_CONTEXT') == '1'
+    def thin_context_enabled(self, profile_id, *, progressive_entry=False):
+        mode = self.environment.get('CAPSTONE_THIN_INITIAL_CONTEXT', 'auto')
+        default = mode == '1' or mode == 'auto' and progressive_entry
         return self._thin_context_overrides.get(profile_id, default)
 
     def _resolved(self, profile_id):

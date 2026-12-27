@@ -26,6 +26,37 @@ test('silent decisions offer direct replies and keep the user instruction last',
   }
 });
 
+test('a guessed worker tool rejects the whole planning batch before work selection',async()=>{
+  const agent={},operations=[];
+  const planner={enabled:true,brief:()=>'untrusted worker text',correction:()=>'plan independent work'};
+  installWorkLoop({agent},{
+    request:async op=>{
+      operations.push(op);
+      return {action:'model',view:{instruction,reason:'instruction',eligible_refs:[],index:{},observations:{},
+        capabilities:{worker_only:'not-for-planner'},decision_need:{pending:[],new:[]}}};
+    },
+    steering:{workPending:()=>false},planner,
+    prepare:()=>assert.fail('no preparation for rejected batches'),
+  });
+  const text=(await agent.transformContext([])).flatMap(m=>m.content.map(item=>item.text));
+  assert.equal(text.at(-1),instruction);
+  assert.equal(text.at(-2),planner.brief());
+  assert.doesNotMatch(text.join(' '),/not-for-planner/);
+  planner.offered=new Set(['agent_research_plan']);
+  const content=['agent_research_plan','agent_tool_load'].map(name=>({type:'toolCall',name,arguments:{}}));
+  const message={content};
+  const before=operations.slice();
+  for(const toolCall of content){
+    const response=await agent.beforeToolCall({assistantMessage:message,toolCall});
+    assert.equal(response.block,true);
+    assert.match(response.reason,/plan independent work/);
+    assert.doesNotMatch(response.reason,/untrusted worker text/);
+  }
+  assert.deepEqual(operations,before);
+  await agent.shouldStopAfterTurn({message,toolResults:[]});
+  assert.deepEqual(operations.slice(before.length),['invalid']);
+});
+
 test('session history keeps the current retrieval limits and the option to answer directly',async()=>{
   const text=await decision([],false,[{outcome:'complete'}]);
   assert.equal(text.at(-1),instruction);

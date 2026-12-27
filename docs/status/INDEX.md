@@ -18,6 +18,8 @@
 
 ## Active references
 
+- [研究恢复与正文交付](../reviews/2026-12-27-research-recovery.md)记录同题 Flash 对照、受限交付、状态机验证、合成提供方与内网验收。
+- [DeepSeek Flash 端到端验证](../reviews/2026-12-27-live-model-timing.md)覆盖普通问答、单点读取、同工作写诗、研究图恢复与交付，以及模型调用次数和等待时间。
 - [默认轻量对话](../reviews/2026-12-27-conversation-entry.md)记录首轮直答、工具授权、研究状态机启动条件和内网验证步骤。普通文本直接发送。
 - [P0 验收](../reviews/2026-12-27-p0-verification.md)包括普通问答、工具导航、表格复用、形式化检查和内网升级顺序。早期对照见[联合诊断](../reviews/2026-12-26-agent-gateway-diagnosis.md)。
 

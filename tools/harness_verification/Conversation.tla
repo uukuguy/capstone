@@ -6,12 +6,13 @@ CONSTANT Fault
 VARIABLES first, phase, asked, revoked, openings, returned, published
 vars == <<first, phase, asked, revoked, openings, returned, published>>
 Init ==
-  /\ first \in {"text", "call", "invalid"} /\ phase = "first"
+  /\ first \in {"text", "call", "parallel", "invalid", "mixed"} /\ phase = "first"
   /\ asked = FALSE /\ revoked = FALSE /\ openings = 0 /\ returned = FALSE /\ published = FALSE
 
 Respond ==
   /\ phase = "first"
-  /\ phase' = IF first = "call" \/ (Fault = "interpret_text" /\ first = "text")
+  /\ phase' = IF first \in {"call","parallel"} \/ (Fault = "interpret_text" /\ first = "text")
+              \/ (Fault = "foreign_member" /\ first = "mixed")
               THEN "tools" ELSE "closed"
   /\ UNCHANGED <<first, asked, revoked, openings, returned, published>>
 Request ==
@@ -43,7 +44,7 @@ Stop ==
 Next == Respond \/ Request \/ Revoke \/ Open \/ Start \/ Settle \/ Publish \/ Stop
         \/ (phase = "closed" /\ UNCHANGED vars)
 Spec == Init /\ [][Next]_vars /\ WF_vars(Next)
-DirectoryRequiresCall == first = "call" \/ phase \in {"first","closed"}
+DirectoryRequiresCall == first \in {"call","parallel"} \/ phase \in {"first","closed"}
 Requested == openings > 0 => asked
 OwnerLive == revoked => openings = 0
 Once == openings \in 0..1

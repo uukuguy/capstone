@@ -483,7 +483,8 @@ function progressFollowup(query: EventEnvelope, terminal?: EventEnvelope): Progr
       || !terminal.attemptId || terminal.attemptId !== query.payload.source_attempt_id
       || typeof query.payload.work_id !== 'string' || !query.payload.work_id
       || terminal.payload.work_id !== query.payload.work_id) return
-  const outcome = taskDelivery(terminal.payload.work, terminal.attemptId).taskOutcome
+  const outcome = terminal.payload.delivery_status === 'limited' ? 'limited'
+    : taskDelivery(terminal.payload.work, terminal.attemptId).taskOutcome
   const description = terminal.eventType === 'attempt_failed' ? '原任务随后执行失败。'
     : terminal.eventType === 'attempt_cancelled' ? '原任务随后已停止。'
     : terminal.eventType === 'attempt_interrupted' ? '原任务随后中断。'
@@ -622,9 +623,14 @@ export function projectAssistantMessages(events: readonly EventEnvelope[], instr
       const completed = recoveredDelivery || event.eventType === 'attempt_completed'
       const delivered = completed ||
         (event.eventType === 'attempt_failed' && typeof event.payload.outcome === 'object' && event.payload.outcome !== null)
-      const answer = delivered && typeof event.payload.answer === 'string'
-        ? readerMessage(event.payload.answer) || missingReaderMessage
-        : ''
+      // Legacy streams may seal public deltas without repeating a body. An
+      // explicit invalid field must never revive an earlier draft or brief.
+      const body = completed && !('answer' in event.payload) ? message?.content : event.payload.answer
+      const answer = delivered && typeof body === 'string'
+        ? readerMessage(body) || missingReaderMessage
+        : completed ? missingReaderMessage : ''
+      const unconfirmed = completed && (answer === missingReaderMessage ||
+        event.payload.limitation_code === 'reader_answer_unconfirmed')
       const terminalAnswer = delivered ? answer : terminalContent(event)
       const capacityNotice=event.eventType==='attempt_failed'?capacityFailureNotice(event.payload):undefined
       if (!message && key) message = ensureAssistant(key, key ? startedAtByAttempt.get(key) : undefined)
@@ -644,6 +650,10 @@ export function projectAssistantMessages(events: readonly EventEnvelope[], instr
         const custom = ((message.metadata as { custom?: Record<string, unknown> } | undefined)?.custom || {})
         const relatedTools = toolCounts.get(key) ?? 0
         const task = event.visibility === 'public' ? taskDelivery(event.payload.work, event.attemptId) : {}
+        if (unconfirmed || (completed && event.payload.delivery_status === 'limited')) {
+          task.taskOutcome = 'limited'
+          if (unconfirmed) task.taskIssues = undefined
+        }
         ;(message as unknown as { metadata?: unknown }).metadata = {
           custom: {
             ...custom,
@@ -651,10 +661,10 @@ export function projectAssistantMessages(events: readonly EventEnvelope[], instr
             resultRefs: stringRefs(event.payload.result_refs),
             evidenceRefs: stringRefs(event.payload.evidence_refs),
             admission: event.payload.admission,
-            coreReply: event.visibility === 'public' && completed && answer !== missingReaderMessage
+            coreReply: event.visibility === 'public' && completed && answer && !unconfirmed
               ? (typeof event.payload.answer_core_summary === 'string' ? readerMessage(event.payload.answer_core_summary.trim()) : '')
                 || (key ? recoveredSummaries.get(key) : undefined) : undefined,
-            answerView: event.visibility === 'public' && completed && answer && answer !== missingReaderMessage
+            answerView: event.visibility === 'public' && completed && answer && !unconfirmed
               ? parseAnswerView(event.payload.answer_view)
               : undefined,
             toolCount: relatedTools,

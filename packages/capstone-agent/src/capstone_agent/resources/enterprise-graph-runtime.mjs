@@ -16,7 +16,7 @@
 import {createHash} from 'node:crypto';
 import {EnterpriseCycleError,requireCycle} from './enterprise-cycle-contract.mjs';
 import {GRAPH_WORK_EDITION,graphOperationParameters,validateGraphOperation,graphLimits,graphCapacity} from './enterprise-graph-contract.mjs';
-import {reduceEnterpriseGraph,projectEnterpriseGraph,graphAction,resolveEnterpriseGraphResultForHost} from './enterprise-graph-state.mjs';
+import {reduceEnterpriseGraph,projectEnterpriseGraph,graphReadyForSuccess,graphAction,resolveEnterpriseGraphResultForHost} from './enterprise-graph-state.mjs';
 import {createTaskGoal,reviewTaskGoal,validateTaskGoalFinish,taskRequirementSchema,taskGoalReviewSchema} from './task-goal-state.mjs';
 import {runtimeLimits as resolveRuntimeLimits,checkCapacity,CapacityExceeded} from './runtime-limits.mjs';
 import {taskTurnGuidance} from './task-turn-guidance.mjs';
@@ -63,7 +63,7 @@ export const graphReferenceReadParameters={type:'object',additionalProperties:fa
   section:{const:'reference',type:'string'},action_id:ref,ref,mode:{type:'string',enum:['metadata','text']},
   offset_bytes:{type:'integer',minimum:0},length_bytes:{type:'integer',minimum:1}}};
 
-export function createEnterpriseGraphController({config,readResearch,commitResearch,inspectProducts,onProgress=()=>{},dispatchNode,resolveInputs,readReferenceContent,prepareSources}){
+export function createEnterpriseGraphController({config,readResearch,commitResearch,inspectProducts,onProgress=()=>{},dispatchNode,resolveInputs,readReferenceContent,prepareSources,reviewDelivery}){
   if(!opaque(config?.researchTaskId)||!opaque(config?.researchAttemptId)||!config?.researchOwner||
     ![readResearch,commitResearch,inspectProducts,onProgress,dispatchNode,resolveInputs].every(port=>typeof port==='function'))
     throw new TypeError('Graph runtime needs exact owner, Attempt, task and protected host ports');
@@ -72,6 +72,7 @@ export function createEnterpriseGraphController({config,readResearch,commitResea
   const lightweightTasks=isolatedTasks&&config.researchRuntime?.lightweightTaskNodes===true;
   const advisoryReviews=lightweightTasks&&config.researchRuntime?.nodeReviewMode==='advisory';
   const goalDriven=config.researchRuntime?.goalDrivenExecution===true;
+  const independentBatch=goalDriven&&lightweightTasks&&config.deferResearch===true;
   let turnStartedAt=Date.now();
   const turnGuidance=()=>taskTurnGuidance(config.researchRuntime?.turnGuidance,turnStartedAt);
   if(goalDriven&&!isolatedTasks)throw new TypeError('Whole-goal execution requires independent task contexts');
@@ -109,9 +110,17 @@ export function createEnterpriseGraphController({config,readResearch,commitResea
         schema.properties.depends_on.description='Additional task dependency IDs; omitted means []. Each typed inputs[].from producer also implies that dependency. Unknown producers, slots and cycles remain rejected.';
       }
     }
+    parameters.revise.properties.retry_action_ids={...parameters.retry.properties.retry_action_ids,
+      minItems:1,uniqueItems:true,description:'Only for confirmed failed dispatches listed in graph.blockers. Copy exact execute action IDs here with nodes:[], rerun:[] and reason. Reuses the original tasks and dependencies. Omit for new work.'};
     parameters.revise.properties.nodes.description='Submit only new tasks or changed unstarted tasks. Existing tasks omitted here are retained exactly by the host. Never reconstruct a started definition to append new work.';
     if(lightweightTasks){
       parameters.plan.required=parameters.plan.required.filter(key=>key!=='source_refs');
+      if(independentBatch){
+        const item=parameters.plan.properties.nodes.items;
+        item.required=item.required.filter(name=>!['mode','execution','outputs'].includes(name));
+        item.properties.outputs.description='Optional in text mode. Defaults to one observation named finding for this purpose. Declare explicit output slots for files.';
+        item.properties.source_refs.description='Only explicit file or retained observation grants. For a worker using a gateway pass [] here. Put data identifiers and scope in instruction.';
+      }
       parameters.plan.properties.source_refs.description='Optional legacy field, ignored for task grants. The host derives graph sources from the explicit source_refs of each task; do not duplicate the catalog here.';
     }
     parameters.start.properties.kind.enum=['assess'];parameters.start.required=['step_id','kind'];
@@ -209,8 +218,21 @@ export function createEnterpriseGraphController({config,readResearch,commitResea
   const goalError=error=>error?.code==='task_goal_invalid'?new EnterpriseCycleError(error.code,error.message):error;
   const organizationView=(value=organization,graph=publicState())=>value?{
     ...publicText(clone(value)),review_current:Boolean(value.review&&value.review.basis===goalContext(graph).basis)}:null;
+  let rejectedSummaryAt;
   const semanticProgress=()=>hash({graph_ref:snapshot?.graph_ref,nodes:snapshot?.node_states,results:snapshot?.results.map(item=>item.result_ref),
     native:[...nativeProgress].sort(),delivery,closing:closing?.payload??null});
+  function deliveryBlockers(graph){
+    if(!isolatedTasks||!graph)return;
+    const blocked=graph.nodes.filter(node=>node.phase!=='success'||node.applicability!=='current');
+    if(!blocked.length)return;
+    const retry=blocked.filter(node=>node.execution==='delegated'&&node.applicability==='current'&&
+        node.phase==='executed'&&node.settled_status==='failed'&&
+        !receipts.some(item=>item.action_id===node.execute_action_id&&item.status==='unknown'))
+      .map(node=>node.execute_action_id);
+    return {nodes:blocked.map(({id,phase,applicability,settled_status})=>({id,phase,applicability,settled_status})),
+      ...(retry.length?{retry_action_ids:retry,
+        recovery:'For needed failed tasks call agent_research_revise with reason, nodes:[], rerun:[] and retry_action_ids. A new task ID cannot replace a failure.'}:{})};
+  }
   function graphReferences(graph){
     if(!graph)return null;
     const lightweight=config.researchRuntime?.lightweightTaskNodes===true;
@@ -218,7 +240,9 @@ export function createEnterpriseGraphController({config,readResearch,commitResea
       .filter(([key])=>!['source_versions','method_ref'].includes(key)).map(([key,value])=>[key,clone(value)])));
     const compactAction=action=>Object.fromEntries(['id','kind','step_id','definition_ref','execution_revision','source_refs','input_bindings']
       .filter(key=>Object.hasOwn(action,key)).map(key=>[key,key==='input_bindings'?compactBindings(action[key]):clone(action[key])]));
+    const blockers=deliveryBlockers(graph);
     return {schema:graph.schema,graph_ref:graph.graph_ref,graph_revision:graph.graph_revision,
+      ...(blockers?{blockers}:{}),
       ...(goalDriven?{goal:graph.goal,output_mode:graph.output_mode}:{}),
       nodes:graph.nodes.map(node=>Object.fromEntries(['id','phase','applicability','execution_revision',
         'execute_action_id','assess_action_id','assessment_ref','settled_status','blocked_by','wait_reason','source_refs','selected_source_versions','input_bindings','output_bindings']
@@ -358,6 +382,14 @@ export function createEnterpriseGraphController({config,readResearch,commitResea
       ...(['selection_invalid','action_unavailable','owner_invalid','source_unavailable','capacity_exceeded'].includes(error.rejection_code)?{rejection_code:error.rejection_code}:{}),
       ...(error.capacity?{capacity:error.capacity}:{})}}};
     if(error.category||capacityRecovery)reply.content[0].text=message+' '+JSON.stringify(reply.details.error);
+    if(operation==='finish'&&rejected&&snapshot){
+      const blockers=deliveryBlockers(publicState());
+      if(blockers){
+        const extended={...reply,content:[{type:'text',text:message+' '+JSON.stringify({blockers})}],
+          details:{...reply.details,error:{...reply.details.error,blockers}}};
+        if(Buffer.byteLength(JSON.stringify(extended))<=limits.publicBytes)return extended;
+      }
+    }
     if(operation==='record'&&rejected&&error instanceof EnterpriseCycleError&&error.diagnostic?.operation==='record'&&
       ['duplicate_output_slot','missing_output_slots','undeclared_output_slot','unadmitted_reference','duplicate_reference','missing_kind_content'].includes(error.diagnostic.code)){
       // This is the pure reducer's rejected command context, not a fresh read
@@ -875,7 +907,14 @@ export function createEnterpriseGraphController({config,readResearch,commitResea
   async function executeSingle(operation,callId,payload,{signal}={}){
     try{
       signal=admissionSignal(signal);await waitFor(load(),signal);requireCycle(operations.includes(operation),'Only bound model graph operations are allowed');
-      if(config.researchRuntime?.adaptiveAgentLoop===true&&['plan','revise'].includes(operation)){
+      const retry=isolatedTasks&&operation==='revise'&&Object.hasOwn(payload??{},'retry_action_ids');
+      if(retry){
+        const {nodes=[],rerun=[],...selection}=payload;
+        requireCycle(Array.isArray(nodes)&&!nodes.length&&Array.isArray(rerun)&&!rerun.length,
+          'Retry exact failed actions separately with nodes:[] and rerun:[]');
+        payload=selection;
+      }
+      if(!retry&&config.researchRuntime?.adaptiveAgentLoop===true&&['plan','revise'].includes(operation)){
         const refs=[...new Set((payload?.nodes??[]).flatMap(node=>node.source_refs??[]))];
         const admitted=await prepareSources?.(refs,{signal});
         for(const source of admitted??[]){
@@ -890,6 +929,13 @@ export function createEnterpriseGraphController({config,readResearch,commitResea
       if(goalDriven&&operation==='plan'){
         proposedOrganization=createTaskGoal(payload?.requirements,limits);
         payload={...payload};delete payload.requirements;
+      }
+      if(independentBatch&&operation==='plan'&&Array.isArray(payload?.nodes)){
+        // Derive only structural defaults. Never infer scope, inputs, checks,
+        // dependencies, whole-goal coverage, or the user's delivery mode.
+        payload={...payload,nodes:payload.nodes.map(node=>node&&typeof node==='object'&&!Array.isArray(node)
+          ?{mode:'execute',execution:'delegated',...(payload.output_mode==='text'
+            ?{outputs:[{slot:'finding',kind:'observation',description:node.purpose}]}:{}),...node}:node)};
       }
       if(lightweightTasks&&['plan','revise'].includes(operation)&&Array.isArray(payload?.nodes)){
         payload={...payload,nodes:payload.nodes.map(node=>node&&typeof node==='object'&&!Array.isArray(node)
@@ -906,7 +952,7 @@ export function createEnterpriseGraphController({config,readResearch,commitResea
           'Task source_refs is required. Select exact refs from the granted source catalog for each task; top-level sources do not grant child access. Use [] only for a task needing no original source.');
         if(operation==='plan')payload.source_refs=[...new Set(payload.nodes.flatMap(node=>node.source_refs))];
       }
-      requireCycle(opaque(callId),'Tool command ID must be an opaque reference');payload=validateGraphOperation(operation,payload,limits,workEdition);
+      requireCycle(opaque(callId),'Tool command ID must be an opaque reference');payload=validateGraphOperation(retry?'retry':operation,payload,limits,workEdition);
       const identityPayload=goalDriven&&operation==='plan'?submitted:payload;
       if(isolatedTasks&&payload.nodes)requireCycle(payload.nodes.every(node=>node.execution==='delegated'),
         'Every executable node requires an independent task executor');
@@ -945,7 +991,12 @@ export function createEnterpriseGraphController({config,readResearch,commitResea
             expanded={...expanded,outcome:'limited'};
           }
         }
-        if(isolatedTasks&&operation==='revise'){
+        if(retry){
+          requireCycle(!pending&&!proposals.size&&payload.retry_action_ids.every(id=>!jobs.has(id)&&
+            dispatches.some(item=>item.action_id===id&&item.status==='failed')),
+            'Retry requires confirmed, drained failed dispatches');
+          requireCycle(!snapshot?.work_envelope||Date.now()<snapshot.work_envelope.finish_by_ms,'The shared child work window has ended');
+        }else if(isolatedTasks&&operation==='revise'){
           requireCycle(new Set(payload.nodes.map(node=>node.id)).size===payload.nodes.length,'Duplicate task IDs in incremental revision');
           const replacements=new Map(payload.nodes.map(node=>[node.id,node])),existing=snapshot?.nodes??[];
           expanded={...expanded,nodes:[...existing.map(node=>replacements.get(node.id)??clone(node)),
@@ -964,9 +1015,9 @@ export function createEnterpriseGraphController({config,readResearch,commitResea
           reduceEnterpriseGraph(preview,'record',command,context,limits);
           if(settlement)await settleParent(action,settlement,context,signal,callId);
         }
-        const transition=reduceEnterpriseGraph(snapshot,operation,command,context,limits),data=stateData();data.snapshot=transition.state;
+        const transition=reduceEnterpriseGraph(snapshot,retry?'retry':operation,command,context,limits),data=stateData();data.snapshot=transition.state;
         if(proposedOrganization)data.organization=proposedOrganization;
-        if(goalDriven&&lightweightTasks&&operation==='revise')
+        if(goalDriven&&lightweightTasks&&operation==='revise'&&!retry)
           data.organization=reviewTaskGoal(organization,{decision:'continue',requirements:[],summary:payload.reason},
             {...goalContext(transition.graph),review_ref:'goal-review:'+hash({taskId,callId,operation}).slice(0,48)});
         const actionId=payload.action_id??(operation==='start'?transition.state.node_states[payload.step_id][payload.kind==='assess'?'assess_action_id':'execute_action_id']:undefined);
@@ -1016,12 +1067,11 @@ export function createEnterpriseGraphController({config,readResearch,commitResea
     graphCapacity('graph_delivery_summary',payload.summary.length,limits.maxText);
     requireCycle(payload.outcome==='success'||payload.limitations.length>0,'Limited or failed delivery needs explicit limitations');
   }
-  function validateDelivery(payload){
+  function validateDelivery(payload,goal){
     requireCycle(snapshot,'A committed graph is required');
-    if(goalDriven)validateTaskGoalFinish(organization,payload,goalContext());
-    const current=snapshot.nodes.map(node=>snapshot.node_states[node.id]);
-    if(payload.outcome==='success')requireCycle(current.every(item=>item.phase==='success'&&item.applicability==='current')&&
-      snapshot.executions.every(item=>item.settled_status!=='unknown')&&!jobs.size&&!tokens.size,'Successful delivery requires accepted successful current nodes and known native outcomes');
+    if(goalDriven)validateTaskGoalFinish(goal,payload,goalContext());
+    if(payload.outcome==='success')requireCycle(graphReadyForSuccess(snapshot,jobs.size>0||tokens.size>0||proposals.size>0),
+      'Successful delivery requires accepted successful current nodes and known native outcomes');
     const selected=payload.delivery_result_refs.map(ref=>{
       const result=snapshot.results.find(item=>item.result_ref===ref),state=result&&snapshot.node_states[result.producer.step_id];
       requireCycle(result&&state.applicability==='current'&&settledPhases.has(state.phase)&&state.output_bindings.some(item=>item.result_ref===ref),
@@ -1040,7 +1090,7 @@ export function createEnterpriseGraphController({config,readResearch,commitResea
           product.roles.every(role=>['support','reproduction'].includes(role))),
           'A failed assessment may supply only explicitly marked diagnostic support or reproduction products');}
     }
-    const limitedTurn=lightweightTasks&&goalDriven&&organization.review?.decision==='limited'&&payload.outcome==='limited';
+    const limitedTurn=lightweightTasks&&goalDriven&&goal.review?.decision==='limited'&&payload.outcome==='limited';
     const actualArtifact=lightweightTasks&&selected.some(result=>result.kind==='artifact'&&result.artifact_refs.some(ref=>payload.delivery_product_refs.includes(ref))&&
       ['success','limited'].includes(snapshot.node_states[result.producer.step_id].phase));
     requireCycle(snapshot.output_mode!=='files'||payload.outcome==='failure'||limitedTurn||actualArtifact||selectedProducts.some(product=>product.roles?.includes('primary')),
@@ -1073,16 +1123,24 @@ export function createEnterpriseGraphController({config,readResearch,commitResea
   async function finish(callId,payload,{signal}={}){
     try{
       signal=admissionSignal(signal);await waitFor(load(),signal);requireCycle(opaque(callId),'Finish command ID must be opaque');
+      let combined,reviewed,reviewBase;
       if(goalDriven&&advisoryReviews&&Object.hasOwn(payload??{},'goal_review')){
         requireCycle(!Object.hasOwn(payload,'goal_review_ref'),'Choose goal_review or goal_review_ref, not both');
         const {goal_review,...deliveryPayload}=payload;
         finishPayload(deliveryPayload);
         requireCycle(['complete','limited','blocked'].includes(goal_review?.decision),'A combined delivery needs a terminal whole-goal decision');
-        const reviewed=await assessGoal('finish-review:'+hash(callId).slice(0,40),{goal_review},signal);
-        payload={...deliveryPayload,goal_review_ref:reviewed.details.result.organization.review.review_ref};
+        // Keep the prior deterministic review identity for exact command
+        // replay, but never persist a completed review ahead of its delivery.
+        combined=clone(goal_review);
+        checkBytes('graph_goal_review_bytes',{goal_review},limits.publicBytes);
+        const reviewId='finish-review:'+hash(callId).slice(0,40);
+        payload={...deliveryPayload,goal_review_ref:'goal-review:'+hash({taskId,callId:reviewId,payload:{goal_review}}).slice(0,48)};
       }
       const {goal_review_ref,...core}=payload??{};
       finishPayload(goalDriven?core:payload);
+      // Preserve the exact input for replay and persist the same reader text
+      // in the graph checkpoint, Work receipt and recovered answer.
+      let summary=payload.summary;
       if(goalDriven)requireCycle(opaque(goal_review_ref),'Finish requires an exact whole-goal review reference');
       let replay;
       await serial(async()=>{
@@ -1091,9 +1149,25 @@ export function createEnterpriseGraphController({config,readResearch,commitResea
         requireCycle(!closed&&!delivery&&!pending,'The graph is closed or unconfirmed');
         requireCycle(!tokens.size,'Finish requires all parent native tools to return before closure');
         requireCycle(!closing||closing.command_id===callId&&same(closing.payload,payload),'Recover the already selected graph closure command');
-        validateDelivery(payload);
+        requireCycle(snapshot,'A committed graph is required');
+        reviewBase=organization;
+        reviewed=combined&&!closing?reviewTaskGoal(organization,combined,{...goalContext(),review_ref:goal_review_ref}):organization;
+        validateDelivery(payload,reviewed);
+        if(independentBatch){
+          requireCycle(typeof reviewDelivery==='function','Graph delivery needs a reader check before commit');
+          const checked=await reviewDelivery(callId,publicText(summary),{signal});
+          signal?.throwIfAborted();
+          const valid=checked?.accepted===true&&typeof checked.summary==='string'&&checked.summary.trim()&&
+            publicText(checked.summary)===checked.summary;
+          if(!valid)rejectedSummaryAt=semanticProgress();
+          requireCycle(valid,
+            'Only correct summary in agent_research_finish. Use plain Markdown without Work records or answer tags. Keep current evidence and do not repeat any research.');
+          summary=checked.summary;
+          graphCapacity('graph_delivery_summary',summary.length,limits.maxText);
+        }
         if(payload.outcome!=='success'&&!closing){
           const data=stateData();data.closing={command_id:callId,payload:clone(payload)};
+          if(combined)data.organization=reviewed;
           await persist('closing-'+hash(callId).slice(0,32),data,[],undefined,signal,callId);
         }
       },signal);
@@ -1101,25 +1175,28 @@ export function createEnterpriseGraphController({config,readResearch,commitResea
       if(payload.outcome!=='success')await waitFor(drain('Model explicitly closed the graph'),signal);
       return await serial(async()=>{
         await reconcileLocked(signal);
-        requireCycle(!pending&&!closed&&!delivery,'Native settlement requires exact checkpoint recovery and one closure');validateDelivery(payload);
+        requireCycle(!pending&&!closed&&!delivery,'Native settlement requires exact checkpoint recovery and one closure');
+        if(combined&&payload.outcome==='success')requireCycle(same(reviewBase,organization),'Whole-goal review changed while preparing delivery');
+        validateDelivery(payload,combined?reviewed:organization);
         // Recheck current physical product versions immediately before delivery.
         const selectedProducts=deliveryGrants(payload);
         for(const actionId of new Set(selectedProducts.map(item=>item.action_id)))
           await inspectVersions(graphAction(snapshot,actionId),selectedProducts.filter(item=>item.action_id===actionId),signal);
         const inherited=snapshot.results.filter(result=>payload.delivery_result_refs.includes(result.result_ref)).flatMap(result=>result.input_limitations??[]);
-        const delivered={...clone(goalDriven?core:payload),limitations:[...new Set([...payload.limitations,...inherited.flatMap(item=>[
+        const delivered={...clone(goalDriven?core:payload),summary,limitations:[...new Set([...payload.limitations,...inherited.flatMap(item=>[
           item.assessment_summary,...item.record_limitations,...item.unmet_checks.map(check=>check.description+': '+check.status+' — '+check.explanation)])])]};
         graphCapacity('graph_delivery_items',delivered.limitations.length,limits.maxItems);
         checkBytes('graph_delivery_bytes',delivered,limits.publicBytes);
         const data=stateData();data.delivery=delivered;data.closing=null;
-        const output={graph:publicState(),delivery:publicText(clone(delivered))};
+        if(combined)data.organization=reviewed;
+        const output={graph:publicState(),delivery:publicText(clone(delivered)),organization:data.organization};
         // Public text uses the reducer's filter through a bounded result-free
         // graph field. Delivery metadata contains only admitted refs and text.
         const current=await view(),at={ref:prefix+hash('call:'+callId).slice(0,24),revision:current.research_revision+1};
         const reply=resultReply(output,at);data.commands.push({id:callId,operation:'finish',payload_hash:hash(payload),reply});
         await persist(callId,data,[{kind:'graph_delivery_committed',...publicText(clone(delivered))}],undefined,signal,callId);closed=true;return reply;
       },signal);
-    }catch(error){signal?.throwIfAborted();interruptDebug(error);return errorReply(goalError(error));}
+    }catch(error){signal?.throwIfAborted();interruptDebug(error);return errorReply(goalError(error),undefined,'finish');}
   }
   async function drain(reason){
     for(const job of jobs.values())job.abort.abort(new DOMException(reason,'AbortError'));
@@ -1185,6 +1262,34 @@ export function createEnterpriseGraphController({config,readResearch,commitResea
     }
   }
   const controller={execute,finish,inspect:inspectParent,recoverPending,readReference,waitForDecision,
+    // Only replace the read/resolve menu if we can supply the entire current
+    // text evidence in this turn. This projection never approves coverage.
+    get correctingSummary(){
+      return Boolean(rejectedSummaryAt&&!pending&&!delivery&&!closed&&!closing&&rejectedSummaryAt===semanticProgress());
+    },
+    get reviewPacket(){
+      if(!independentBatch||!advisoryReviews||!snapshot||!organization||pending||closing||delivery||
+          !graphReadyForSuccess(snapshot,jobs.size>0||tokens.size>0||proposals.size>0))return;
+      const graph=publicState();
+      if(graph.output_mode!=='text')return;
+      const {results}=goalContext(graph);
+      if(!results.length||results.some(r=>r.kind!=='observation'||r.artifact_refs.length))return;
+      // Supply only the public facts needed for review. Observation handles
+      // belong to the worker. They are not parent tool grants.
+      const review=publicText({requirements:organization.requirements,results:results.map(r=>({
+        result_ref:r.result_ref,step_id:r.producer.step_id,slot:r.slot,summary:r.summary,scope:r.scope,
+        input_limitations:r.input_limitations,source_versions:r.source_versions,
+      }))});
+      if(Buffer.byteLength(JSON.stringify(review))<=Math.min(12288,limits.publicBytes))return review;
+    },
+    // This is a prompt hint only. The writer rechecks ownership, dependencies,
+    // grants, settlement and budget after the planner chooses a revision.
+    get retryActionIds(){
+      if(!snapshot||!isolatedTasks||pending||closing||delivery||proposals.size||
+          (snapshot.work_envelope&&Date.now()>=snapshot.work_envelope.finish_by_ms))return [];
+      return (deliveryBlockers(publicState())?.retry_action_ids??[]).filter(id=>!jobs.has(id)&&
+        dispatches.some(item=>item.action_id===id&&item.status==='failed'));
+    },
     // Private model context only. Never place these handles in durable state or tool replies.
     async readParentInputs({signal}={}){
       signal=admissionSignal(signal);await recoverPending({signal});await waitFor(writer,signal);
@@ -1209,7 +1314,8 @@ export function createEnterpriseGraphController({config,readResearch,commitResea
     async readState({compact=false,signal}={}){await waitFor(load(),signal);await waitFor(writer,signal);const value={phase:delivery?(delivery.outcome==='success'?'done':delivery.outcome):closing?'closing':snapshot?'active':'idle',
       graph:publicState(),checkpoint:clone(checkpoint),...(goalDriven?{organization:organizationView()}:{}),...(workStatus()?{work_budget:workStatus()}:{}),
       ...(turnGuidance()?{turn_guidance:turnGuidance()}:{}),update_pending:Boolean(pending),settlement_pending:[...proposals.keys()],
-      pending_proposals:dispatches.filter(item=>nativeStatuses.has(item.status)&&!settledPhases.has(snapshot.node_states[item.step_id].phase)).map(item=>({action_id:item.action_id,step_id:item.step_id,status:item.status,
+      pending_proposals:dispatches.filter(item=>nativeStatuses.has(item.status)&&
+        snapshot.node_states[item.step_id].execute_action_id===item.action_id&&!settledPhases.has(snapshot.node_states[item.step_id].phase)).map(item=>({action_id:item.action_id,step_id:item.step_id,status:item.status,
         ...(item.proposal?{proposal:publicText(clone(item.proposal))}:{}),
         ...(item.persistence?{persistence:publicText(clone(item.persistence))}:{}),
         receipt_refs:clone(item.receipt_refs??[]),product_refs:clone(item.product_refs??[]),
@@ -1240,7 +1346,7 @@ export function createEnterpriseGraphController({config,readResearch,commitResea
       for(const operation of operations)pi.registerTool({name:names[operation],label:'Research '+operation,
         parameters:clone(parameters[operation]),description:(advisoryReviews?{
           plan:'Declare immutable whole-goal requirements as {id,description,kind:finding|artifact} and submit only the next justified task or batch. Tasks have independent contexts. Validated child returns are registered and settled automatically. Do not record or assess them again. Use record only to retain supported findings from an unresolved return with explicit limitations. Append justified tasks with revise, without a separate node review or continue review call. Review the whole goal when deciding actual delivery.',
-          revise:'Submit the next justified independent tasks with reason and rerun:[] for new work. This operation itself records the decision to continue; a separate whole-goal continue review is not required. Existing unresolved requirements remain open. Do not retransmit existing tasks just to append new ones.',
+          revise:'For failed tasks copy graph.blockers.retry_action_ids with reason, nodes:[] and rerun:[]. Never append a replacement ID. For new work submit the next justified independent tasks with reason and rerun:[] and omit retry_action_ids. This operation itself records the decision to continue; a separate whole-goal continue review is not required. Existing unresolved requirements remain open. Do not retransmit existing tasks just to append new ones.',
           record:'Recovery only: validated child returns are already registered automatically. Never repeat record for settled nodes. For an unresolved return, register supported findings as {action_id:EXACT_EXECUTE_ACTION_ID,outcome:completed|limited|failed,proposal_ref:EXACT_RETURNED_PROPOSAL_REF,limitations:[]}. Choose exactly one proposal_ref or explicit outputs; omit outputs when using proposal_ref. If no validated proposal exists, supply actual outputs and omit proposal_ref. The host automatically settles the node and continues ready work. No separate node assessment or verification pass is required. Missing checks and partial results remain limitations, without a rejection or rerun gate.',
           assess:'Review the whole goal when deciding delivery using only {goal_review:{decision:continue|complete|limited|blocked,requirements:[{id,status:satisfied|open|blocked,result_refs:[],explanation}],summary}}. Omit all node-assessment fields from this form. Cite exact current result refs for satisfied coverage; artifact coverage needs an actual saved artifact. Send changed coverage; the host retains prior current support and leaves other requirements open. Use limited for useful delivery with unmet requirements disclosed. Copy the returned organization.review.review_ref into finish.goal_review_ref. Node-level review, if supplied separately, is only a diagnostic note: it cannot reject a node, undo its return or demand rework. Use record to register actual findings; the host handles node settlement.'
         }[operation]:undefined)??(goalDriven?{
@@ -1256,6 +1362,8 @@ export function createEnterpriseGraphController({config,readResearch,commitResea
         description:'Ask the host to freeze and inspect selected parent output files. Supply safe relative paths and presentation roles. Only a committed host grant supplies artifact refs for record; inspection is not execution or quality evidence.',
         execute:(callId,payload,signal)=>inspectParent(callId,payload,{signal})});
       const finishParameters=clone(graphFinishToolParameters);
+      if(config.deferResearch)finishParameters.properties.summary.description='Use plain Markdown without answer tags. '+
+        'This is the entire user-visible answer. Address every requested item in the user’s language. Include actual sources, units, time scope, coverage, method, uncertainty and any missing evidence. Distinguish hypotheses from established causes. Do not substitute a completion notice or internal references.';
       if(goalDriven){
         finishParameters.properties.goal_review_ref=clone(ref);
         if(advisoryReviews){

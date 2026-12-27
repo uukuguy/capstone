@@ -93,6 +93,18 @@ def compare_conversation(counterexamples):
             frame = _Completion(lambda _: None)
             frame.feed({"choices": [{"message": {"content": '{"name":"agent_open_tools"}'}, "finish_reason": "stop"}]})
             assert frame.finish(None).search is None
+        elif fault == "foreign_member":
+            assert pre["first"] == "mixed" and post["phase"] == "tools"
+            frame = _Completion(lambda _: None)
+            calls = [{"index": i, "id": f"call{i}", "type": "function",
+                      "function": {"name": name, "arguments": '{"query":"inspect"}'}}
+                     for i, name in enumerate(("agent_open_tools", "execute"))]
+            try:
+                frame.feed({"choices": [{"delta": {"tool_calls": calls}, "finish_reason": "tool_calls"}]})
+                frame.finish(None)
+            except ValueError:
+                continue
+            raise AssertionError("Mixed catalog batch opened a workspace")
         elif fault in {"unsolicited", "expired", "duplicate"}:
             assert post["openings"] == pre["openings"] + 1
             mirror = SimpleNamespace(ready=Event(), requested=Event())

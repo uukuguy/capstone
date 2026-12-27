@@ -24,6 +24,7 @@ FAULTS = {
 
 
 DELIVERY_FAULTS = {
+    "skip_review": "ReviewedBeforeCommit", "discard": "ValidBody",
     "leak": "ValidBody", "summary": "ValidCore", "gap": "NoFalseCompletion",
     "owner": "OriginalOwner", "early": "SavedFirst", "loss": "SavedFirst",
     "duplicate": "AtMostOnce", "drift": "SameVersion", "stuck": "Visible",
@@ -87,7 +88,14 @@ OSCILLATION_DELIVERY_FAULTS = {
 }
 
 
+RESEARCH_RETRY_FAULTS = {
+    "unconfirmed": "OnlyFailed", "lose_sibling": "RetainSibling", "late": "CurrentOnly",
+    "replay": "SingleStart", "skip_failed": "NoFalseSuccess", "premature": "AtomicReview", "stuck": "Drains",
+}
+
+
 CONVERSATION_FAULTS = {
+    "foreign_member": "DirectoryRequiresCall",
     "interpret_text": "DirectoryRequiresCall",
     "unsolicited": "Requested",
     "expired": "OwnerLive",
@@ -160,7 +168,7 @@ def check(jar, directory, fault, expected, *, model="Harness"):
         return
     # TLC reports action properties with code 13 as well (EC 2112).
     # An action violation must never stand in for the expected liveness failure.
-    if (model, expected) == ("Harness", "WakeDiscipline"):
+    if (model, expected) in {("Harness", "WakeDiscipline"), ("ResearchRetry", "RetainSibling")}:
         code, signature = 13, f"Action property {expected} is violated."
     elif fault in {"strand", "stuck"}:
         code, signature = 13, f"Temporal property {expected} was violated."
@@ -191,6 +199,9 @@ def main():
         raise ValueError("Expected the pinned tla2tools.jar release")
     from turn_replay import compare_conversation, compare_turn
     compare_conversation(suite(jar, 'Conversation', CONVERSATION_FAULTS))
+    retries = suite(jar, 'ResearchRetry', RESEARCH_RETRY_FAULTS)
+    subprocess.run(["node", HERE / "research_replay.mjs"], input=json.dumps({"traces": retries}),
+                   check=True, text=True, timeout=30)
     compare_turn(suite(jar, 'Turn', TURN_FAULTS))
     from event_replay import compare_events
     compare_events(suite(jar, 'EventBuffer', EVENT_FAULTS))

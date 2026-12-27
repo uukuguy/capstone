@@ -96,6 +96,26 @@ def test_work_progress_during_reservation_preserves_queue_and_survives_restart(q
     assert update and update["state"] == "admitted"
 
 
+@pytest.mark.parametrize("gap_count", [0, 2])
+def test_completed_attempt_exposes_limited_work_even_without_counted_gaps(queue_store, gap_count):
+    store, thread_id = queue_store
+    request = command(store, thread_id, "send_message", "first", payload={"text": "Check two sources"})
+    assert store.submit_command(request).status == "accepted"
+    claim = store.claim_attempt("worker", 30)
+    before = store.snapshot(thread_id).last_event_seq
+    status = {"outcome": "limited", "gap_count": gap_count}
+    payload = {"answer": "Only one source confirmed.", "work_fulfillment": status}
+    if gap_count:
+        payload["limitation_code"] = "missing_required_primary_table"
+    store.finish_attempt(claim, phase="completed", payload=payload)
+    terminal = store.read_events(thread_id, before).events[-1]
+    assert terminal.payload["delivery_status"] == "limited"
+    assert terminal.payload["limitation_code"] == payload.get("limitation_code", "native_work_limited")
+    assert terminal.payload["work"]["task_state"]["fulfillment"] == status
+    assert terminal.payload["answer"] == payload["answer"]
+    assert "delivery_status" not in payload
+
+
 def test_an_answer_without_a_scoped_contract_is_not_reported_as_accepted(queue_store):
     store, thread_id = queue_store
     request = command(store, thread_id, "send_message", "first", payload={"text": "Inspect and advise"})

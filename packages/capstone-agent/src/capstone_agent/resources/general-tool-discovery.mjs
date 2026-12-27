@@ -237,11 +237,17 @@ export function createToolDiscovery({tools,publications,contractHashes={},admitt
     if(!missing.length)return;
     if(!resolveContracts)throw Error('Exact selected contracts are unavailable');
     const resolved=await resolveContracts(missing,{signal});check(signal);
-    for(const name of missing){
-      const entry=entries.get(name),publication=resolved[name];
-      if(!publication||!Object.hasOwn(publication,'inputSchema')||publication.name!==entry.publication.name||
+    // Validate the entire batch before publishing any SDK definition.
+    const loaded=missing.map(name=>{
+      const entry=entries.get(name),publication=resolved?.[name];
+      if(!publication||!Object.hasOwn(resolved,name)||!publication.inputSchema||typeof publication.inputSchema!=='object'||
+          Array.isArray(publication.inputSchema)||publication.name!==entry.publication.name||
+          publication.progressive?.tool_key!==entry.publication.progressive?.tool_key||
           publication.progressive?.tool_contract_revision!==entry.publication.progressive?.tool_contract_revision)
         throw Error('Selected exact contract identity changed');
+      return {entry,publication};
+    });
+    for(const {entry,publication} of loaded){
       entry.publication=publication;entry.tool.parameters=publication.inputSchema;
     }
   }
@@ -251,9 +257,39 @@ export function createToolDiscovery({tools,publications,contractHashes={},admitt
   function initialToolNames(existingNames){
     return [...new Set([...existingNames.filter(name=>!allNames.has(name)),...discoveryToolNames,...initial])];
   }
+  // This runs before SDK registration, once per task. Preload schemas only,
+  // never invoke a candidate. The ordinary dispatcher still checks every grant.
+  async function prepareReads(candidates,signal){
+    check(signal);
+    if(extensionApi||installedSession||pending)throw Error('Directory is already installed');
+    const eligible=name=>{
+      const publication=entries.get(name)?.publication;
+      return publication?.annotations?.readOnlyHint===true&&publication.annotations.destructiveHint!==true;
+    };
+    const selected=[...new Set(candidates)].filter(name=>!active.has(name)&&eligible(name))
+      .slice(0,Math.min(4,maxActiveTools-active.size));
+    if(!selected.length)return;
+    await resolveSelected(selected,signal);
+    check(signal);
+    // Keep unusually large or unavailable schemas on demand. Resolve before
+    // sizing and register each resolved definition only once.
+    let remaining=Math.min(8192,maxActiveSchemaChars);
+    for(const name of selected){
+      const {publication,tool}=entries.get(name);
+      if(!publication.inputSchema)continue;
+      deferredRegistration.delete(name);
+      const size=JSON.stringify([tool.description,publication.inputSchema]).length;
+      if(!eligible(name)||size>remaining)continue;
+      try{checkedContracts([...active,name]);}catch{continue;}
+      remaining-=size;
+      active.add(name);
+      learned.add(name);
+    }
+  }
+  const groupIds=[...groups.keys()];
   const search={name:'agent_tool_search',label:'Search admitted tools',
     description:'Search the task-granted published tool index only when the required tool is not already known. Results report activation and published toolset membership; optionally filter by a returned toolset ID. Exact registered or published names, including complete query terms, take priority over description references. Otherwise, if no tool matches all keywords, return the bounded best partial matches, marked partial_terms; these are candidates, not a semantic selection. Already active tools need no load. For composition, select known granted names and inspect tools.describe(name) without loading them into the direct-call menu. Follow current service selection and provider rules.',
-    parameters:{type:'object',properties:{query:{type:'string',maxLength:256},toolset:{type:'string',minLength:1,maxLength:128},offset:{type:'integer',minimum:0},
+    parameters:{type:'object',properties:{query:{type:'string',maxLength:256},toolset:{type:'string',minLength:1,maxLength:128,...(groupIds.length&&groupIds.length<=24?{enum:groupIds}:{})},offset:{type:'integer',minimum:0},
       exact_contract:{type:'boolean',description:'Inspect an exact contract without activating the tool. For a tool you intend to execute, agent_tool_load already obtains its exact schema.'},
       contract_pointers:{type:'array',minItems:1,maxItems:8,uniqueItems:true,description:'With exact_contract:true, return only the exact JSON pointers needed, such as /inputSchema/required or /usage.',
         items:{type:'string',maxLength:256,pattern:'^/'}}},required:['query'],additionalProperties:false},
@@ -262,6 +298,8 @@ export function createToolDiscovery({tools,publications,contractHashes={},admitt
       if(typeof args.query!=='string'||args.query.length>256||!Number.isSafeInteger(args.offset??0)||(args.offset??0)<0)
         throw new Error('Invalid tool search arguments');
       if(args.toolset!==undefined&&(typeof args.toolset!=='string'||!args.toolset.length||args.toolset.length>128))throw new Error('Invalid toolset filter');
+      if(args.toolset!==undefined&&!groups.has(args.toolset))return {...reply({code:'unknown_toolset',executed:false,
+        toolsets:groupIds.slice(0,24),recovery:'Omit toolset or copy a published group ID. Group names cannot be loaded as tools.'}),isError:true};
       const pointers=args.contract_pointers;
       if(pointers!==undefined&&(args.exact_contract!==true||!Array.isArray(pointers)||pointers.length<1||
         pointers.length>8||pointers.some(pointer=>typeof pointer!=='string'||pointer.length>256||!pointer.startsWith('/'))))
@@ -497,7 +535,7 @@ export function createToolDiscovery({tools,publications,contractHashes={},admitt
     }
     return tool.execute(...args);
   }};}
-  return {tools:[search,load],initialToolNames,installSession,close,
+  return {tools:[search,load],initialToolNames,installSession,close,prepareReads,
     activeToolNames:()=>[...active].sort(),
     ownsTool:name=>{
       if(entries.has(name)||allNames.has(name))return true;
@@ -505,7 +543,7 @@ export function createToolDiscovery({tools,publications,contractHashes={},admitt
     },
     setLoadedWrapper:fn=>{wrapLoaded=fn;},
     admittedTools:[...entries.values()].map(({tool})=>tool),
-    guardedTools:[...entries].filter(([,entry])=>!entry.publication.progressive||Object.hasOwn(entry.publication,'inputSchema')).map(([name,{tool}])=>({...tool,async execute(...args){
+    get guardedTools(){return [...entries].filter(([,entry])=>!entry.publication.progressive||Object.hasOwn(entry.publication,'inputSchema')).map(([name,{tool}])=>({...tool,async execute(...args){
       check(args[2]);
       if(!active.has(name)){
         if(!learned.has(name))throw new Error(JSON.stringify({code:'tool_not_active',tool:name,
@@ -521,7 +559,7 @@ export function createToolDiscovery({tools,publications,contractHashes={},admitt
         active=new Set(restored);publishActivation?.();
       }
       return tool.execute(...args);
-    }})),
+    }}));},
     configure(pi){
       extensionApi=pi;
       publishActivation=()=>pi.setActiveTools([...new Set([...initialToolNames(pi.getActiveTools()),...active])]);

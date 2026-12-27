@@ -1,25 +1,34 @@
 ---------------------------- MODULE Delivery -------------------------------
 EXTENDS Naturals
 CONSTANT Fault
-VARIABLES input, core, requiredOpen, candidate, saved, seen, count, online, restarted
-vars == <<input, core, requiredOpen, candidate, saved, seen, count, online, restarted>>
+VARIABLES input, core, requiredOpen, candidate, saved, seen, count, online, restarted, reviewed
+vars == <<input, core, requiredOpen, candidate, saved, seen, count, online, restarted, reviewed>>
 inputs == <<input, core, requiredOpen>>
 Empty == [body |-> "none", brief |-> "none", complete |-> FALSE, owner |-> 0]
-Bad == input \in {"broken", "blank"}
+Bad == input \in {"broken", "blank", "mixed"}
+NeedsCorrection == input = "correctable" /\ ~reviewed
 Body == IF Bad THEN "notice" ELSE IF input = "data" THEN "data" ELSE "text"
 Brief == IF ~Bad /\ (core = "clean" \/ input \in {"view", "envelope"}) THEN "clean" ELSE "none"
 Expected == [body |-> Body, brief |-> Brief, complete |-> ~Bad /\ ~requiredOpen, owner |-> 1]
 
-Init == /\ input \in {"prose", "envelope", "view", "broken", "blank", "data"}
+Init == /\ input \in {"prose", "envelope", "view", "broken", "blank", "data", "wrapped", "mixed", "correctable"}
         /\ core \in {"clean", "broken", "none"} /\ requiredOpen \in BOOLEAN
         /\ candidate = Empty /\ saved = Empty /\ seen = Empty /\ count = 0
-        /\ online = TRUE /\ restarted = FALSE
+        /\ online = TRUE /\ restarted = FALSE /\ reviewed = FALSE
+
+\* Correcting a rejected summary reuses the existing attempt and evidence.
+\* Model one available revision. The sealed failure path is "mixed".
+Correct == /\ NeedsCorrection /\ saved = Empty /\ candidate = Empty
+           /\ reviewed' = TRUE
+           /\ UNCHANGED <<inputs, candidate, saved, seen, count, online, restarted>>
 
 \* Only an admitted immutable body can enter storage. A missing required
 \* result and an unreadable body independently prohibit a full delivery.
 Prepare == /\ saved = Empty /\ candidate = Empty
+           /\ (~NeedsCorrection \/ Fault = "skip_review")
            /\ candidate' = [
-                body |-> IF Fault = "leak" /\ Bad THEN "protocol" ELSE Body,
+                body |-> IF Fault = "leak" /\ Bad THEN "protocol"
+                         ELSE IF Fault = "discard" /\ input = "wrapped" THEN "notice" ELSE Body,
                 brief |-> IF Fault = "summary" /\ core = "broken" THEN core ELSE Brief,
                 complete |-> ~Bad /\ (~requiredOpen \/ Fault = "gap"),
                 owner |-> IF Fault = "owner" THEN 2 ELSE 1]
@@ -45,9 +54,10 @@ Recover == /\ ~online /\ (Fault # "stuck" \/ saved = Empty)
            /\ online' = TRUE
            /\ UNCHANGED <<inputs, candidate, saved, seen, count, restarted>>
 
-Advance == (online /\ (Prepare \/ Seal \/ Publish)) \/ Recover
-Next == Advance \/ Crash \/ (count = 1 /\ UNCHANGED vars) \/ (~online /\ UNCHANGED vars)
+Advance == (online /\ Correct) \/ (((online /\ (Prepare \/ Seal \/ Publish)) \/ Recover) /\ UNCHANGED reviewed)
+Next == Advance \/ (Crash /\ UNCHANGED reviewed) \/ (count = 1 /\ UNCHANGED vars) \/ (~online /\ UNCHANGED vars)
 Spec == Init /\ [][Next]_vars /\ WF_vars(Advance)
+ReviewedBeforeCommit == saved = Empty \/ ~NeedsCorrection
 ValidBody == saved = Empty \/ saved.body = Expected.body
 ValidCore == saved = Empty \/ saved.brief = Expected.brief
 NoFalseCompletion == saved = Empty \/ saved.complete = Expected.complete

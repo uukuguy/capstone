@@ -867,7 +867,7 @@ def test_native_recovery_observes_bound_result_without_settling_attempt(postgres
 
 @pytest.mark.parametrize('confirmation', ['worker_exit', 'native_receipt'])
 @pytest.mark.parametrize('delivery_format, damaged', [
-    ('plain', False), ('plain', True), ('formal-and-core/1', True)])
+    ('plain', False), ('plain', True), ('formal-and-core/1', True), ('formal-and-core/1', False)])
 def test_recover_native_delivery_after_confirmed_worker_exit(postgres_thread_service, confirmation, delivery_format, damaged):
     from hashlib import sha256
     from types import SimpleNamespace
@@ -898,6 +898,8 @@ def test_recover_native_delivery_after_confirmed_worker_exit(postgres_thread_ser
                 'kind': 'workspace_file', 'metadata': {'path': 'report.md', 'sha256': digest, 'size_bytes': 6}}
     sibling = {**artifact, 'artifact_id': sibling_id, 'metadata': {**artifact['metadata'], 'path': 'appendix.md'}}
     raw = '{"summary":"unfinished","answer":' if damaged else 'Recovered delivery'
+    if not damaged and delivery_format == 'formal-and-core/1':
+        raw = '<capstone-answer>Recovered delivery</capstone-answer>'
     result = PiTaskResult(task_id, attempt_id, identity, 'completed', raw, (), (artifact, sibling), {})
     def read_file(task, artifact_id, *, expected_sha256, expected_size):
         assert artifact_id in {file_id, sibling_id}
@@ -1007,6 +1009,15 @@ def test_native_delivery_scan_prioritizes_unchecked_attempts(postgres_thread_ser
 @pytest.mark.parametrize('phase', ['interrupted', 'failed'])
 @pytest.mark.parametrize('terminal', ['completed', 'failed', 'cancelled'])
 def test_recovered_native_delivery_restores_only_the_exact_workflow(postgres_thread_service, workflow, phase, terminal):
+    _recover_native_workflow(postgres_thread_service, workflow, phase, terminal)
+
+
+@pytest.mark.parametrize("phase", ["interrupted", "failed"])
+def test_unconfirmed_native_recovery_keeps_applied_instructions_and_open_work(postgres_thread_service, phase):
+    _recover_native_workflow(postgres_thread_service, "conversation", phase, "completed", malformed=True)
+
+
+def _recover_native_workflow(postgres_thread_service, workflow, phase, terminal, *, malformed=False):
     from dataclasses import replace
     from hashlib import sha256
     from types import SimpleNamespace
@@ -1079,15 +1090,18 @@ def test_recovered_native_delivery_restores_only_the_exact_workflow(postgres_thr
         assert receipt.status == 'accepted'
     failure = {'code': 'runtime_failed', 'phase': 'execution'} if terminal == 'failed' else None
     work_receipt = None
+    body = '{"answer":"UNPUBLISHED"' if malformed else 'Source checked'
     if workflow in {'conversation', 'changed_conversation'} and terminal == 'completed':
         work_receipt = dict(schema='work-receipt/1', owner=owner,
-                       revision=1, through=127, answer=digest('Source checked'), outcome='limited',
+                       revision=1, through=127, answer=digest(body), outcome='limited',
                        limits=digest(['a', 'b', 'c']), gaps={'question': 3})
+        if malformed:
+            work_receipt.update(outcome='complete', limits=digest([]), gaps={})
         if phase == 'interrupted':
             work_receipt.update(schema='work-receipt/2',
                                 applied=[dict(id=task_id, revision=1, through=1, content=content)])
     result = PiTaskResult(task_id, attempt_id, identity, terminal,
-                          'Source checked' if terminal == 'completed' else '', (), (), {}, failure=failure,
+                          body if terminal == 'completed' else '', (), (), {}, failure=failure,
                           work_receipt=work_receipt)
     executor = SimpleNamespace(observe_terminal_task=lambda *_: result)
     assert recover_exited_native_deliveries(service, executor) == 1
@@ -1101,7 +1115,11 @@ def test_recovered_native_delivery_restores_only_the_exact_workflow(postgres_thr
             if phase == 'interrupted':
                 assert state['instruction_application']['through'] == 127
             assert 'work_application' not in recovered.payload and content not in str(recovered.payload)
-            assert state['fulfillment'] == {'outcome': 'limited', 'gap_count': 3}
+            if malformed:
+                assert 'UNPUBLISHED' not in str(recovered.payload)
+                assert recovered.payload['delivery_status'] == 'limited'
+                assert recovered.payload['limitation_code'] == 'reader_answer_unconfirmed'
+            assert state['fulfillment'] == {'outcome': 'limited', 'gap_count': 1 if malformed else 3}
             assert state['open_items'] == [{'kind': 'work_incomplete', 'reason': 'limited'}]
             assert state['execution']['phase'] == 'completed' and state['acceptance'] == 'undecided'
         else:

@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 from unittest.mock import patch
 
+from capstone_agent.answer_layout import decide_reader
 from capstone_agent.answer_presentation import UNCONFIRMED
 from capstone_agent.thread_management import history_page, reader_event
 from capstone_agent.thread_protocol import ThreadProtocolError
@@ -16,6 +17,9 @@ from session_replay import THREAD, command, session
 # Expected strings are deliberately independent of the production renderer.
 BODIES = {
     "prose": ("Saved", "Saved", None),
+    "wrapped": ("<capstone-answer>Saved</capstone-answer>", "Saved", None),
+    "mixed": ("<capstone-answer>Private</capstone-answer>tail", UNCONFIRMED, None),
+    "correctable": ('{"answer":', "Saved", None),
     "envelope": ('{"answer":"Saved","summary":"Saved"}', "Saved", "Saved"),
     "view": ('{"schema":"capstone-answer-view/1","verdict":"Saved"}', "**Saved**", "**Saved**"),
     "broken": ('{"answer":"lost","summary":', UNCONFIRMED, None),
@@ -32,6 +36,12 @@ def exercise(kind, core, gap, fault=None, *, sample=None):
     assert claim is not None
     before = service.snapshot(THREAD)
     raw, body, derived = BODIES[kind] if sample is None else (sample, UNCONFIRMED, None)
+    if kind == "correctable":
+        # The live gate may request a new field. A sealed receipt may never do this.
+        assert decide_reader(raw, core=True, sealed=False, correctable=True).action == "correct"
+        assert decide_reader(raw, core=True, sealed=True, correctable=True).action == "limited"
+        assert service.snapshot(THREAD) == before
+        raw = "<capstone-answer>Saved</capstone-answer>"
     summary = derived or ("Brief" if core == "clean" and body != UNCONFIRMED else None)
     payload = {"answer": raw, "admission": {"mode": "offline_information", "assurance": "general_knowledge"},
                "work_fulfillment": {"outcome": "limited" if gap else "complete", "gap_count": int(gap)}}
@@ -57,6 +67,8 @@ def exercise(kind, core, gap, fault=None, *, sample=None):
     assert candidate.works[0]["task_state"]["fulfillment"]["outcome"] == expected
     if body == UNCONFIRMED:
         assert prepared["admission"]["mode"] == "limited"
+        assert prepared["delivery_status"] == "limited"
+        assert prepared["limitation_code"] == "reader_answer_unconfirmed"
     service.finish_attempt(claim, phase="completed", payload=payload)
     sealed = service.snapshot(THREAD)
     if fault in ("duplicate", "loss", "stuck"):
@@ -82,7 +94,7 @@ def exercise(kind, core, gap, fault=None, *, sample=None):
 def compare_delivery(traces):
     for kind, core, gap in product(BODIES, BRIEFS, (False, True)):
         exercise(kind, core, gap)
-    print("Delivery 36 publication combinations checked before commit, after commit and on both reads")
+    print(f"Delivery {len(BODIES)*len(BRIEFS)*2} publication combinations checked before commit, after commit and on both reads")
     cases = json.loads(Path(__file__).with_name("reader_cases.json").read_text())
     rejected = cases["internal"] + cases["invalid"]
     for raw in rejected:

@@ -19,8 +19,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createToolCompositionTool,compositionPolicy} from '../../src/capstone_agent/resources/tool-composition.mjs';
 import {rpcEvent} from '../../src/capstone_agent/resources/general-sdk.mjs';
-import {boundToolResult} from '../../src/capstone_agent/resources/tool-result-context.mjs';
-import {createGatewayUseLedger} from '../../src/capstone_agent/resources/gateway-tool-use.mjs';
+import {boundToolResult,savedToolObservation} from '../../src/capstone_agent/resources/tool-result-context.mjs';
+import {compositionSelection,createGatewayUseLedger,gatewayUseLedger} from '../../src/capstone_agent/resources/gateway-tool-use.mjs';
 import {createHash} from 'node:crypto';
 
 const catalog={revision:'catalog',tools:{data_gateway_read:{name:'read',inputSchema:{type:'object'},description:'Read selected data'}},tool_hashes:{data_gateway_read:'a'.repeat(64)}};
@@ -1085,6 +1085,35 @@ test('a corrected work revision must re-admit a program observation before reuse
  assert.equal(calls,2);
  receipts.add('leaf-1');
  assert.equal(body(await t.execute('checked',read)),1);
+}));
+
+test('a delegated program reads its own direct observation, never a parent, sibling or abandoned attempt',()=>fixture(async cwd=>{
+ const parent={workRuntime:{},workRevision:7,workReceipts:new Set(['parent'])};
+ const first={...parent},sibling={...parent},retry={...parent};
+ const saved=await boundToolResult({content:[{type:'text',text:JSON.stringify({data:{n:42}})}]},
+   {cwd,toolName:'data_gateway_read',callId:'direct',retain:true});
+ const observation=savedToolObservation(saved);
+ const selection=compositionSelection(first,{execution_revision:1});
+ const reader=(cfg,revision)=>tool(cwd,async()=>assert.fail('no additional source request'),{
+   useLedger:gatewayUseLedger(cfg),workSelection:cfg===first?selection:compositionSelection(cfg,{execution_revision:revision})});
+ const local=reader(first,1);
+ gatewayUseLedger(first).record('data_gateway_read','direct',observation);
+ gatewayUseLedger(first).record('data_gateway_read','without-payload');
+ for(const handle of ['direct',observation.reference]){
+   const program={tools:[],program:"return tools.read("+JSON.stringify(handle)+",'/data/n');"};
+   const ok=await local.execute('own-read',program);
+   assert.equal(ok.isError,false,ok.content[0].text);
+   assert.equal(JSON.parse(ok.content[0].text).result,42);
+   for(const t of [reader(sibling,1),reader(retry,2)]){
+     const denied=await t.execute('foreign',program);
+     assert.equal(denied.isError,true);
+     assert.match(denied.content[0].text,/current work revision/);
+   }
+ }
+ assert.equal(selection().revision,1);
+ assert.equal(selection().receipts.has('parent'),false);
+ assert.equal(selection().receipts.has('without-payload'),false);
+ assert.equal(compositionSelection(parent)().receipts.has('direct'),false);
 }));
 
 test('a full result handle and a ledger id must have a current work receipt',()=>fixture(async cwd=>{

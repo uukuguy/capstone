@@ -127,3 +127,83 @@ def test_recovered_tables_keep_their_basis_and_never_display_embedded_protocol_f
         invalid = dict(source, items={"entries": [field]})
         rejected = checked_reader_payload({"answer": json.dumps(invalid)}, terminal=True)
         assert "answer_view" not in rejected and "UNPUBLISHED" not in str(rejected)
+
+
+@pytest.mark.parametrize('raw,body', [
+    ('<capstone-answer>96 points, 119 MW</capstone-answer>', '96 points, 119 MW'),
+    ('<capstone-answer> {"answer":"Current result","summary":"Brief"} </capstone-answer>', 'Current result'),
+    ('<capstone-answer>{"schema":"capstone-answer-view/1","verdict":"Saved"}</capstone-answer>', '**Saved**'),
+    ('<capstone-answer>["A","B"]</capstone-answer>', '["A","B"]'),
+    ('  plain Markdown **report**  ', 'plain Markdown **report**'),
+])
+def test_live_and_recovered_reader_use_the_identical_portable_decoder(monkeypatch, raw, body):
+    import sys
+    from capstone_agent.answer_layout import decide_reader
+    from capstone_agent.native_work import _presentation_admitted
+
+    monkeypatch.setitem(sys.modules, 'capability_agent.application', None)
+    monkeypatch.setitem(sys.modules, 'capability_agent.application.answer_format', None)
+    submitted = {'answer': raw, 'work_fulfillment': {'outcome': 'reported', 'gap_count': 0}}
+    live = decide_reader(raw, core=True, sealed=False, correctable=True)
+    restored = decide_reader(raw, core=True, sealed=True)
+    assert live == restored and restored.action == 'publish'
+    assert restored.bundle.answer == body and reader_text(body)
+    assert _presentation_admitted(body, 'formal-and-core/1')
+    sealed = checked_reader_payload(submitted, terminal=True)
+    assert sealed['answer'].strip() == body
+    assert checked_reader_payload(sealed, terminal=True) == sealed
+    assert 'delivery_status' not in sealed
+
+
+@pytest.mark.parametrize('raw', [
+    '<capstone-answer>Private', 'Private</capstone-answer>', '<capstone-answer> </capstone-answer>',
+    '<capstone-answer>Private</capstone-answer><capstone-answer>Other</capstone-answer>',
+    '<capstone-answer><capstone-answer>Private</capstone-answer></capstone-answer>',
+    'preamble <capstone-answer>Private</capstone-answer>',
+    '<capstone-answer>Private</capstone-answer>tail',
+    '<capstone-answer>Private<capstone-work>{}</capstone-work></capstone-answer>',
+    '<capstone-answer>{"answer":"Private","answer":"Other"}</capstone-answer>',
+    '<capstone-answer>{"answer":"Private","summary":</capstone-answer>',
+    '<capstone-answer>{"answer":"Private","extra":42}</capstone-answer>',
+    '<capstone-answer>{"answer":"Private"}{"answer":"Other"}</capstone-answer>',
+])
+def test_only_unsealed_invalid_drafts_can_be_corrected(raw):
+    from capstone_agent.answer_layout import decide_reader
+
+    for sealed in (False, True):
+        for budget in (False, True):
+            for saved in (False, True):
+                d = decide_reader(raw, core=True, sealed=sealed, correctable=budget, saved=saved)
+                assert d.action == ('correct' if budget and not sealed else 'saved' if saved else 'limited')
+                assert d.bundle is None
+    public = checked_reader_payload({'answer': raw, 'answer_core_summary': 'old', 'result_refs': ['saved'],
+                                     'work_fulfillment': {'outcome': 'complete', 'gap_count': 0}}, terminal=True)
+    assert public['answer'] == UNCONFIRMED and public['result_refs'] == ['saved']
+    assert public['delivery_status'] == public['work_fulfillment']['outcome'] == 'limited'
+    assert public['limitation_code'] == 'reader_answer_unconfirmed'
+    assert 'answer_core_summary' not in public and 'Private' not in str(public)
+    assert checked_reader_payload(public, terminal=True) == public
+
+
+@pytest.mark.parametrize("outcome,gaps,expected", [
+    ("complete", 0, 1), ("reported", 0, 1), ("limited", 3, 3),
+])
+def test_verified_file_notice_preserves_instruction_receipt_without_certifying_answer(outcome, gaps, expected):
+    from types import SimpleNamespace
+    from capstone_agent.answer_layout import verify_reader_payload
+    from capstone_agent.harness import _terminal_projection
+
+    notice = "已保存过程文件。"
+    application = {"revision": 2}
+    runtime = SimpleNamespace(_presentation_blocked=True, work_application=application,
+                              work_fulfillment=(notice, {"outcome": outcome, "gap_count": gaps}))
+    public, body, admission = _terminal_projection(runtime, None, notice, notice, notice, False,
+                                                   ("saved",), (), ())
+    assert admission == {"mode": "limited", "assurance": "limited"}
+    assert body == public["answer"] == notice and public["result_refs"] == ["saved"]
+    assert public["work_application"] == application
+    assert public["work_fulfillment"] == {"outcome": "limited", "gap_count": expected}
+    assert public["limitation_code"] == "reader_answer_unconfirmed"
+    assert checked_reader_payload(dict(public, answer_core_summary="draft"), terminal=True) == public
+    with pytest.raises(ValueError):
+        verify_reader_payload(dict(public, delivery_status="completed"), terminal=True)

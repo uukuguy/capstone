@@ -94,6 +94,60 @@ def checked_gateway_call_trace(value: object) -> dict[str, Any]:
     return result
 
 
+def recent_gateway_reads(events, attempt_id, binding):
+    """Index observed calls, never infer that the answer used or verified their values.
+
+    Both stores supply newest-first public gateway events under the attempt
+    lease. The full traces stay in the event ledger, including their arguments.
+    """
+    if not binding or not all(binding.get(k) for k in ('connection_id', 'instance_id')):
+        return None
+    reads = []
+    seen = set()
+    for event in events:
+        p = event['payload']
+        if (event['attempt_id'] != attempt_id or event['event_type'] != 'runtime_event'
+                or event['visibility'] != 'public' or p.get('gateway_event_provenance') != HOST_VERIFIED_GATEWAY_EVENT
+                or p.get('native_type') not in ('tool_execution_end', 'enterprise_graph_child_tool')
+                or not isinstance(p.get('task_id'), str) or not 0 < len(p['task_id']) <= 256):
+            continue
+        traces = [p['gateway_call_trace']] if 'gateway_call_trace' in p else []
+        if isinstance(p.get('gateway_call_traces'), list):
+            traces.extend(p['gateway_call_traces'][:64])
+        for index in reversed(range(len(traces))):
+            try:
+                trace = checked_gateway_call_trace(traces[index])
+            except (ValueError, TypeError, RecursionError):
+                continue
+            # The relay's status describes the RPC. An HTTP 200 with no
+            # source data must never be indexed as a successful observation.
+            schema = trace.get('response_schema_summary')
+            source_status = schema.get('status') if isinstance(schema, dict) else None
+            if (trace['status'] != 'ok' or source_status not in ('ok', 'partial') or not trace['read_only_verified']
+                    or any(trace.get(k) != binding[k] for k in ('connection_id', 'instance_id'))):
+                continue
+            if 'gateway_call_trace' in p and index == 0 and (
+                    p.get('tool_call_id') != trace['tool_call_id']
+                    or p.get('tool_name') != trace['registered_tool_name'] or p.get('is_error')):
+                continue
+            key = (p['task_id'], trace['tool_call_id'])
+            if key in seen:
+                continue
+            seen.add(key)
+            reads.append({'event_seq': event['event_seq'], 'trace_index': index, 'task_id': p['task_id'],
+                          'source_status': source_status,
+                          **{k: trace[k] for k in ('tool_call_id', 'registered_tool_name', 'catalog_revision',
+                             'tool_contract_revision', 'output_sha256', 'observed_at', 'reused')}})
+            if len(reads) == 8:
+                break
+        if len(reads) == 8:
+            break
+    if reads:
+        return {'scope': 'recent_attempt_reads', 'attempt_id': attempt_id, 'connection_id': binding['connection_id'],
+                'instance_id': binding['instance_id'], 'reads': reads[::-1]}
+    return None
+
+
 def extract_thread_gateway_calls(
     service,
     thread_id: str,

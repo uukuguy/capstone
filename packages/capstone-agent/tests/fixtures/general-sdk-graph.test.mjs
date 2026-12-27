@@ -92,6 +92,14 @@ for(const admission of ['available','partial','unconfirmed'])test('task completi
     const returned=await tool.execute('submit',{summary,outputs:[{slot:'file',files:[{path:'report.txt',role:'primary'}]}],limitations:['Review not performed']});
     const saved=JSON.parse(await readFile(join(dir,'.capstone-products.json'),'utf8')),normalized=adapter.normalize(saved);
     assert.equal(returned.details.task_return_saved,true);
+    const savedResult={toolName:'agent_task_return',details:returned.details};
+    const stop=results=>child.session.agent.shouldStopAfterTurn({toolResults:results});
+    assert.equal(await stop([savedResult]),true);
+    assert.equal(await stop([{...savedResult,isError:true}]),false);
+    assert.equal(await stop([{...savedResult,toolName:'read'}]),false);
+    assert.equal(await stop([{toolName:'agent_task_return',details:{}}]),false);
+    assert.equal(await stop([savedResult,savedResult]),false);
+    assert.equal(await stop([]),false);
     assert.equal(returned.isError,undefined);
     if(admission==='unconfirmed')assert.equal(returned.details.product_admission.status,'unconfirmed');
     if(admission!=='available')assert.ok(returned.details.unavailable_products.length);

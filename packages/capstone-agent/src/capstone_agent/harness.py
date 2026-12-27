@@ -163,7 +163,7 @@ def _apply_product_gate(gate, terminal_payload, admission):
             code = str(gate.get('limitation_code') or 'missing_required_primary_table')
             message = gate.get('limitation_message')
             terminal_payload['delivery_status'] = 'limited'
-            terminal_payload['limitation_code'] = code
+            terminal_payload.setdefault('limitation_code', code)
             limitations = list(terminal_payload.get('delivery_limitations') or [])
             entry = message if isinstance(message, str) and message else code
             if entry not in limitations:
@@ -210,7 +210,7 @@ def _apply_product_gate(gate, terminal_payload, admission):
 def _terminal_projection(runtime, candidate, answer, admitted_answer, presented_answer, recovery_attempted,
                          result_refs, evidence_refs, result_projections):
     """Bind presentation, verified references and delivery before committing the terminal event."""
-    from .answer_layout import reader_text
+    from .answer_layout import checked_reader_payload
     admission: dict[str, object] | None = None if candidate is None else {
         "mode": candidate.mode, "assurance": candidate.assurance,
     }
@@ -237,16 +237,17 @@ def _terminal_projection(runtime, candidate, answer, admitted_answer, presented_
         application = getattr(runtime, 'work_application', None)
         if application is not None:
             terminal_payload['work_application'] = application
-    admitted_answer = presented_answer
-    # Check the actual value about to be persisted, including adapters
-    # that do not run through the native executor.
-    if not reader_text(admitted_answer):
-        from .answer_presentation import UNCONFIRMED
-        admitted_answer = UNCONFIRMED
-        admission = {'mode': 'limited', 'assurance': 'limited'}
-        for field in ('answer_core_summary', 'task_state_report', 'work_fulfillment', 'work_application'):
-            terminal_payload.pop(field, None)
-    terminal_payload["answer"] = admitted_answer
+    # The native executor, non-native adapters, persisted history and recovery
+    # share a decoder. Never replace an intact sealed envelope with a notice
+    # before the reader has had a chance to validate its explicit body.
+    terminal_payload["answer"] = presented_answer
+    if getattr(runtime, '_presentation_blocked', False):
+        terminal_payload["limitation_code"] = "reader_answer_unconfirmed"
+    if admission is not None:
+        terminal_payload["admission"] = admission
+    terminal_payload = checked_reader_payload(terminal_payload, terminal=True)
+    admission = terminal_payload.get("admission")
+    admitted_answer = terminal_payload["answer"]
     gate = getattr(runtime, 'product_delivery_gate', None)
     admission = _apply_product_gate(gate, terminal_payload, admission)
     if admission is not None:

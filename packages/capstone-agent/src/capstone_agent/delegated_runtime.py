@@ -829,8 +829,11 @@ class DelegatedRuntime:
             return result.status, final_text
 
         if result.status == 'completed':
-            from .answer_layout import resolve_answer_layout
-            layout = resolve_answer_layout(result.answer, summary_max_chars=480)
+            from .answer_layout import decide_reader
+            from .answer_presentation import has_saved_files
+            decision = decide_reader(result.answer, core=core_reply, sealed=True, saved=has_saved_files(saved_files))
+            bundle = decision.bundle
+            layout = bundle.layout if bundle else None
             if layout is not None:
                 if layout.repairs:
                     self._emit(on_event, {
@@ -855,18 +858,15 @@ class DelegatedRuntime:
                 self.answer_view_bundle = (layout.formal_markdown, layout.view)
                 return delivered(layout.formal_markdown)
         if recoverable and result.status == 'completed':
-            from .answer_layout import admit_native_answer
             from .answer_presentation import UNCONFIRMED, saved_file_reply
-            bundle = admit_native_answer(result.answer, core=core_reply)
             if bundle is None:
                 self._presentation_blocked = True
                 self._emit(on_event, {'native_type': 'answer_presentation_invalid'})
-                has_saved = any(
-                    item.get('source_status') == 'completed'
-                    and item.get('download_url') and item.get('size_bytes', 0) > 0
-                    for item in saved_files
-                )
-                return 'blocked', (saved_file_reply(saved_files) if has_saved else UNCONFIRMED)
+                notice = saved_file_reply(saved_files) if decision.action == 'saved' else UNCONFIRMED
+                if result.work_receipt is not None:
+                    self.work_fulfillment = (notice, result.fulfillment())
+                    self.work_application = result.applied_instructions()
+                return 'blocked', notice
             if track_business_state:
                 from .thread_work import checked_business_report
                 try:
@@ -1589,6 +1589,7 @@ class DelegatedRuntime:
         self.answer_core_bundle = None
         self.work_fulfillment = None
         self.work_application = None
+        self._presentation_blocked = False
         self._published_terminal_artifacts = []
         self._verified_table_ids = set()
         self.product_delivery_gate = None

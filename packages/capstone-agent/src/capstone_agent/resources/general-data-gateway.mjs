@@ -120,16 +120,21 @@ export async function resolveGatewayContracts(config,names,{signal,fetchImpl=glo
       body:JSON.stringify({operation:'resolve_contracts',names:missing}),
       signal:signal?AbortSignal.any([signal,deadline]):deadline});
     const result=await response.json();
-    if(!response.ok||result.catalog_revision!==gateway.catalog.revision||result.executed!==false)
-      throw Error('Selected contract load failed: '+(publicErrors.has(result.error)?result.error:'gateway_contract_invalid'));
+    signal?.throwIfAborted();
+    deadline.throwIfAborted();
+    if(!response.ok||result?.catalog_revision!==gateway.catalog.revision||result?.executed!==false)
+      throw Error('Selected contract load failed: '+(publicErrors.has(result?.error)?result.error:'gateway_contract_invalid'));
     for(const name of missing){
       const original=gateway.catalog.tools[name],exact=result.tools?.[name];
-      if(!exact||!Object.hasOwn(exact,'inputSchema')||exact.name!==original.name||
+      if(!exact||!Object.hasOwn(result.tools,name)||!exact.inputSchema||typeof exact.inputSchema!=='object'||
+          Array.isArray(exact.inputSchema)||exact.name!==original.name||
           exact.progressive?.tool_key!==original.progressive.tool_key||
           exact.progressive?.tool_contract_revision!==original.progressive.tool_contract_revision||
-          result.tool_hashes?.[name]!==gateway.catalog.tool_hashes[name])throw Error('Selected contract identity changed');
+          !gateway.catalog.tool_hashes?.[name]||result.tool_hashes?.[name]!==gateway.catalog.tool_hashes[name])
+        throw Error('Selected contract identity changed');
     }
-    Object.assign(gateway.catalog.tools,result.tools);
+    // A schema response may not extend the grant or replace a sibling.
+    for(const name of missing)gateway.catalog.tools[name]=result.tools[name];
   }
   return Object.fromEntries(names.map(name=>[name,gateway.catalog.tools[name]]));
 }
@@ -281,6 +286,14 @@ function decisionContext(config,name,args,source,ref){
   const gateway=config.dataGateway;
   const context={};
   const data=source?.data;
+  const summary=source?.calculation?.sample_summary;
+  if(source?.status==='ok'&&summary?.basis==='returned_source_samples'&&
+      data?.data_ref&&data.data_ref===args.data_ref&&summary.unit===data.unit&&
+      Array.isArray(data.points)&&data.points.length>0&&summary.valid_points===data.points.length&&
+      JSON.stringify(summary).length<=2048){
+    context.sample_window={data_ref:data.data_ref,summary,
+      note:'These are samples in this window. Distinguish sums of interval energy from power-based estimates. Cite this data_ref and coverage. Report ties from points if maximum_times_complete is false. A difference alone does not establish its cause.'};
+  }
   if(data?.partition_summary||Array.isArray(data?.metrics)&&data.metrics.some(m=>m?.query_options?.length)){
     context.coverage_policy='Use observed mapping IDs, object references and revisions. Check partition availability once per common mapping and year. Confirm a missing physical partition before stopping. Empty results, incomplete scans and parameter errors do not prove absence. Verify missing definitions separately. Check exact schemas before batching.';
   }
@@ -421,10 +434,16 @@ export function createDataGatewayTools(config,{fetchImpl=globalThis.fetch,cwd=co
         ok:value.is_error!==true&&!['error','failed','denied'].includes(source?.status)};
       ledger.record(name,callId,observation);
       if(typeof config.researchTaskId==='string')ledger.record(name,'native-observation:'+config.researchTaskId+':'+createHash('sha256').update(callId).digest('hex'),observation);
+      const allowed=config.applicationPolicy?.allowed_tools??[];
+      const reader=allowed.includes('agent_observation_read')?
+        'Use agent_observation_read with this observation_ref if needed. Load the reader first if inactive.':
+        config.toolComposition&&['agent_tools_execute','bash','write'].every(tool=>allowed.includes(tool))?
+        'If needed call agent_tools_execute with tools:[] and a program using await tools.read(ref, pointer), where ref is this observation_ref.':
+        'Only use a reader exposed for this task.';
       if(saved)result.content=[...result.content,{type:'text',text:JSON.stringify({observation_ref:callId,
         ...(receipt.reused_from?{reused:true,original_observation_ref:receipt.reused_from,observed_at:receipt.observed_at}:{}),
         ...decision,
-        base_pointer:'',instruction:'Task-issued observation reference. Pass observation_ref to agent_observation_read, or use composition tools.read/tools.inspect at the root. Reuse this result; no source call is needed.'})}];
+        base_pointer:'',instruction:'Task-issued observation reference. Reuse this result without another source call. '+reader})}];
       return result;
     }
   }));
