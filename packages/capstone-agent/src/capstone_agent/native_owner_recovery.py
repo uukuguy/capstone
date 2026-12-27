@@ -3,7 +3,7 @@ from hashlib import sha256
 import logging
 from types import SimpleNamespace
 
-from .answer_presentation import saved_file_reply
+from .answer_presentation import has_saved_files, saved_file_reply
 from .native_failure_origin import native_failure_origin
 
 
@@ -73,16 +73,23 @@ def recover_exited_native_deliveries(service, executor) -> int:
                                 artifact = {**artifact, 'verified_prefix': prefix}
                             artifacts.append(artifact)
                     if len(artifacts) == len(projected):
-                        from .answer_layout import admit_native_answer
-                        bundle = admit_native_answer(result.answer, core=binding['delivery_recovery_format'] == 'formal-and-core/1')
+                        from .answer_layout import decide_reader
+                        decision = decide_reader(result.answer, sealed=True, saved=has_saved_files(artifacts),
+                                                 core=binding['delivery_recovery_format'] == 'formal-and-core/1')
+                        bundle = decision.bundle
                         answer, summary = (bundle.answer, bundle.summary) if bundle else (saved_file_reply(artifacts), None)
                         payload = terminal_payload_for_admission(
                             AdmittedAttemptAnswer(answer, 'limited', 'limited')
                             if bundle is None
                             else AdmittedAttemptAnswer(answer, 'offline_information', 'general_knowledge'))
+                        if bundle is None:
+                            payload['delivery_status'] = 'limited'
+                            payload['limitation_code'] = 'reader_answer_unconfirmed'
                         if summary:
                             payload['answer_core_summary'] = summary
-                        if result.work_receipt is not None and bundle is not None:
+                        if result.work_receipt is not None:
+                            # The receipt was checked against this task and original
+                            # answer. Reader admission can limit, never erase, it.
                             payload['work_fulfillment'] = result.fulfillment()
                             if (application := result.applied_instructions()) is not None:
                                 payload['work_application'] = application

@@ -113,6 +113,15 @@ def live_entry(tmp_path, monkeypatch):
                 response = response(body)
             self.send_response(200)
             self.send_header('Content-Type', 'text/event-stream')
+            if response is None:
+                # A successful HTTP status and a first SSE event, followed
+                # by a broken stream before any tool was issued.
+                self.send_header('Content-Length', '2048')
+                self.end_headers()
+                self.wfile.write(b'data: {"choices":[{"index":0,"delta":{"role":"assistant"}}]}\n\n')
+                self.wfile.flush()
+                self.close_connection = True
+                return
             self.end_headers()
             stop = 'tool_calls' if 'tool_calls' in response else 'stop'
             for delta, reason in [({'role': 'assistant'}, None), (response, None), ({}, stop)]:
@@ -273,13 +282,13 @@ def test_first_tool_call_really_searches_granted_gateway_without_reading_data(tm
     cfg['applicationPolicy']['allowed_tools'] += ['agent_runtime_tools', 'agent_tool_load', 'agent_tool_search']
     cfg.update(thinInitialContext=True, entrySearch='Retrieve a public identifier', deferResearch=True)
     requests, _, state = work.run_sdk(tmp_path, cfg, [
-        work.select('agent_tool_load', {'names': [work.READ]}, 'load'),
         work.select(work.READ, {'key': 'public'}, 'get'), work.DONE], gateway)
-    assert len(requests) == 3
+    assert len(requests) == 2
     directory = work.work_view(requests[0])['tool_directory']
     assert [item['name'] for item in directory['tools']] == [work.READ]
     assert 'tool_directory' not in work.work_view(requests[1])
-    assert work.READ not in {t['function']['name'] for t in requests[0]['tools']}
+    assert directory['tools'][0]['active'] is True
+    assert work.READ in {t['function']['name'] for t in requests[0]['tools']}
     assert work.READ in {t['function']['name'] for t in requests[1]['tools']}
     assert calls == [(work.READ, 'public')]
 
@@ -361,8 +370,12 @@ def test_rejected_provider_call_is_terminal_and_never_replayed_as_work(live_entr
     assert not (case.runner.root / 'tasks' / task['request'].task_id).exists()
 
 
-@pytest.mark.parametrize('thin,early_answer', [(False, True), (True, False)])
-def test_committed_graph_owns_child_dispatch_and_delivery(live_entry, monkeypatch, thin, early_answer):
+@pytest.mark.parametrize('thin,early_answer,interrupted,independent', [
+    (False, True, False, True), (True, False, False, True), (True, False, True, True),
+    (True, False, True, False),
+])
+def test_committed_graph_owns_child_dispatch_and_delivery(
+        live_entry, monkeypatch, thin, early_answer, interrupted, independent):
     """A real, delegated graph. The model can only select the returned, host-assigned result."""
     import re
     from capstone_agent.native_product_roles import graph_delivery_presentation
@@ -370,7 +383,7 @@ def test_committed_graph_owns_child_dispatch_and_delivery(live_entry, monkeypatc
 
     case = live_entry
     prepare_workspace(case, monkeypatch)
-    monkeypatch.setattr(case.runner.llm_profiles, 'thin_context_enabled', lambda _: thin)
+    monkeypatch.setattr(case.runner.llm_profiles, 'thin_context_enabled', lambda _, **kw: thin)
     summary = 'The larger value is 8.'
     plan = {
         'goal': 'Compare the supplied readings', 'output_mode': 'text',
@@ -381,43 +394,81 @@ def test_committed_graph_owns_child_dispatch_and_delivery(live_entry, monkeypatc
                                                    'description': 'The larger reading'}]}],
     }
 
-    def finish(body):
+    if thin:
+        for field in ('mode', 'execution', 'outputs'):
+            del plan['nodes'][0][field]
+
+    # An invalid reader envelope is corrected in place. It cannot commit a
+    # goal review, redispatch workers or disclose the rejected draft.
+    repair = interrupted and not independent
+    def finish(body, invalid=False):
+        names = {t['function']['name'] for t in body['tools']}
+        assert ('agent_research_revise' in names) == (invalid or not repair)
+        assert not {'agent_research_read', 'agent_research_resolve'} & names
+        assert 'The larger reading is 8.' in str(body['messages'])
         refs = set(re.findall(r'"result_ref":"(result:[a-f0-9]{64})"', str(body['messages'])))
         ref, = refs
         return select('agent_research_finish', {
             'outcome': 'success', 'delivery_result_refs': [ref], 'delivery_product_refs': [],
-            'limitations': [], 'summary': summary, 'goal_review': {
+            'limitations': [], 'summary': ('<capstone-answer>NO</capstone-answer>mixed' if invalid else
+                                           f'<capstone-answer>{summary}</capstone-answer>' if interrupted else summary),
+            'goal_review': {
                 'decision': 'complete', 'summary': 'Compared both numbers.',
                 'requirements': [{'id': 'finding', 'status': 'satisfied', 'result_refs': [ref],
-                                  'explanation': 'The child compared both inputs.'}]}}, 'finish')
+                                  'explanation': 'The child compared both inputs.'}]}}, 'rejected' if invalid else 'finish')
+
+    def retry(body):
+        parameters = next(t['function']['parameters'] for t in body['tools']
+                          if t['function']['name'] == 'agent_research_revise')
+        action, = parameters['properties']['retry_action_ids']['items']['enum']
+        assert action in str(body['messages'])
+        return select('agent_research_revise', {
+            'reason': 'Recover the interrupted comparison', 'nodes': [], 'rerun': [],
+            'retry_action_ids': [action]}, 'retry_failed')
 
     case.replies.extend([
-        select('agent_open_tools', {'query': 'Compare readings'}, 'directory'),
+        select('agent_open_tools', {'query': 'Compare readings', 'independent_tasks': independent}, 'directory'),
         select('agent_research_read', {'section': 'overview'}, 'read_state'),
         select('agent_research_plan', plan, 'plan'),
+        *([None, retry] if interrupted else []),
         select('agent_task_return', {'summary': '8 is greater than 5.',
-            'outputs': [{'slot': 'value', 'summary': 'The larger reading is 8.'}]}, 'return_reading'),
-        {'content': 'The independently compared result is 8.'},
+            'outputs': [{'slot': 'finding' if thin else 'value', 'summary': 'The larger reading is 8.'}]}, 'return_reading'),
         *([{'content': '<capstone-answer>Premature delivery.</capstone-answer>'}] if early_answer else []),
+        *([lambda body: finish(body, invalid=True)] if repair else []),
         finish,
     ])
     result = send(case.store, case.tid, case.executor, case.root, 'Compare 5 and 8 through independent subtasks.')
     assert result.status == 'completed' and summary in result.answer and 'Premature delivery.' not in result.answer
     task, = case.host._tasks.values()
     requests = case.received
-    assert len(requests) == 6 + early_answer and not case.replies
+    assert len(requests) == 5 + early_answer + 2 * interrupted + repair and not case.replies
     menus = [{t['function']['name'] for t in req['tools']} for req in requests]
-    assert ['agent_task_return' in names for names in menus] == [False] * 3 + [True] * 2 + [False] * (1 + early_answer)
+    assert ['agent_task_return' in names for names in menus] == (
+        [False] * 3 + [True, False] * interrupted + [True] + [False] * (1 + early_answer + repair))
     assert 'agent_research_finish' in menus[-1] and 'bash' not in menus[-1]
     assert 'agent_research_plan' not in menus[1] and 'agent_research_plan' in menus[2]
+    if thin:
+        parameters = next(t['function']['parameters'] for t in requests[2]['tools']
+                          if t['function']['name'] == 'agent_research_plan')
+        entry = parameters['properties']['nodes']['items']
+        assert 'source_refs' in entry['required'] and 'execution' not in entry['properties']
+        assert 'outputs' not in entry['required'] and 'mode' not in entry['properties']
+    assert ('bash' in menus[1]) is not independent
+    if independent:
+        assert 'agent_tool_load' not in menus[1]
+    assert not {'bash', 'agent_tool_load', 'agent_tools_execute'} & menus[2]
+    assert 'agent_research_plan' not in menus[-1]
     bindings = task['model_request_pool_bindings']
     assert bindings['request-4']['kind'] == 'analysis' and bindings['request-4']['depends_on'] == []
-    assert bindings['request-5']['depends_on'] == ['request-4']
-    assert bindings['request-6']['depends_on'] == ['request-3']
-    assert all(row['status'] == 'completed' for row in bindings.values())
+    assert bindings['request-5']['depends_on'] == ['request-3']
+    assert {key for key, row in bindings.items() if row['status'] != 'completed'} == (
+        {'request-4'} if interrupted else set())
+    if interrupted:
+        assert bindings['request-4']['status'] == 'failed'
+        assert bindings['request-6']['kind'] == 'analysis'
     saved = case.host.recover(task['request'])
     assert saved['usage']['total_model_responses'] == len(requests)
-    assert saved['usage']['child_model_responses'] == 2
+    assert saved['usage']['child_model_responses'] == 1 + interrupted
     assert saved['work_receipt']['outcome'] == 'complete'
     assert saved['answer'] == summary
     with pytest.raises(ValueError, match='differs from its committed checkpoint'):

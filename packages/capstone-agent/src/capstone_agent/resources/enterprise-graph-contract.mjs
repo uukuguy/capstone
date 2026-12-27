@@ -33,6 +33,8 @@ export const graphRecomputeReasonSchema=object({kind:choice('source_changed','me
 export const graphOperationToolParameters={
   plan:object({goal:text,output_mode:choice('text','files'),nodes:array(graphNodeSchema),source_refs:refs}),
   revise:object({nodes:array(graphNodeSchema),reason:text,rerun:array(object({step_id:id,reason:graphRecomputeReasonSchema,supersedes:refs}))}),
+  // Bound to the retry form of revise. It cannot edit, add or remove nodes.
+  retry:object({reason:text,retry_action_ids:refs}),
   start:object({step_id:id,kind:choice('execute','assess')},['kind']),
   execution_settled:object({action_id:ref,status:choice('completed','failed','cancelled','unknown')}),
   record:object({action_id:ref,outcome:choice('completed','limited','failed'),proposal_ref:ref,outputs:array(object({slot:id,

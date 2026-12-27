@@ -130,45 +130,17 @@ def _is_simulated_tool_transcript(answer: str) -> bool:
 
 
 def _presentation_admitted(answer: str, answer_format: str | None) -> bool:
-    """Match the exact downstream delivery presentation gate before commit.
-
-    Runs inside both the host worker and the isolated general-pi container, so
-    it must not require ``capability_agent.application`` to be installed.
-    """
-    from .answer_layout import resolve_answer_layout
-    from .answer_presentation import unique_fields
-    from .reader_admission import allows_projection, candidate, reader_text
+    """Use the same decoder as execution, recovery and the public ledger."""
+    from .answer_layout import decide_reader
+    from .reader_admission import reader_text
 
     if _is_simulated_tool_transcript(answer):
         return False
-    if reader_text(answer):
-        return True
     if answer_format != "formal-and-core/1":
-        return False
-    cand = candidate(answer)
-    if cand.startswith("{"):
-        try:
-            fields, end = json.JSONDecoder(strict=False, object_pairs_hook=unique_fields).raw_decode(cand)
-        except (ValueError, RecursionError):
-            fields, end = None, 0
-        else:
-            if cand[end:].strip() and isinstance(fields, dict) and (
-                "answer" in fields or cand[end:].lstrip().startswith(("{", "["))
-            ):
-                return False
-        layout = resolve_answer_layout(cand)
-        if layout is not None and allows_projection(answer):
-            return True
-        if (isinstance(fields, dict) and not cand[end:].strip()
-                and "answer" in fields and not (fields.keys() - {"answer", "summary", "task_state_report"})
-                and isinstance(fields.get("answer"), str) and fields["answer"].strip()
-                and isinstance(fields.get("task_state_report", {}), dict)):
-            summary = fields.get("summary")
-            if summary is not None and not isinstance(summary, str):
-                return False
-            return (allows_projection(answer) and reader_text(fields["answer"])
-                    and (not summary or reader_text(summary)))
-    return False
+        return reader_text(answer)
+    decision = decide_reader(answer, core=True, sealed=False, correctable=True)
+    return (decision.action == "publish" and decision.bundle is not None
+            and not _is_simulated_tool_transcript(decision.bundle.answer))
 
 
 def _presentation_rejection_diagnostic(answer: str, answer_format: str | None) -> str:
@@ -2230,6 +2202,19 @@ class NativeWork:
             activate, self.activate_research = self.activate_research, None
             activate()
             result = {"ready": True}
+        elif operation == "review_graph_answer":
+            from .answer_layout import decide_reader
+            require(set(payload) == {"id", "summary"} and isinstance(payload["id"], str)
+                    and self.activate_research is None and self.verify_graph_delivery is not None
+                    and self.calls.get(payload["id"], {}).get("tool") == "agent_research_finish"
+                    and not self.terminal, "No active graph finish to review")
+            # No ledger mutation, observation or capability grant. A bad draft
+            # must leave the graph open for an answer-only correction.
+            decision = decide_reader(payload["summary"], core=False, sealed=False, correctable=True)
+            if decision.bundle is None or _is_simulated_tool_transcript(decision.bundle.answer):
+                result = {"accepted": False}
+            else:
+                result = {"accepted": True, "summary": decision.bundle.answer}
         elif operation == "next" and not payload:
             result = self._next()
         elif operation == "continue_reads":
@@ -2618,6 +2603,9 @@ class NativeWork:
                 or self.timeout_dispatch or self.terminal):
             raise InvalidPlan("Graph delivery is not admitted")
         self.verify_graph_delivery(delivery)
+        from .reader_admission import reader_text
+        require(reader_text(delivery["summary"]) and not _is_simulated_tool_transcript(delivery["summary"]),
+                "Graph summary differs from its approved reader projection")
         state = self.work.journal.load()
         finish = [key for key, row in state["nodes"].items() if row.get("tool") == "agent_research_finish"
                   and row["status"] == "ok" and row["revision"] == state["revision"]

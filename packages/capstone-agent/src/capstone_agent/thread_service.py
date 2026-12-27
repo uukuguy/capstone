@@ -650,6 +650,14 @@ def _prepare_terminal_transition(
     business_report = payload.get('task_state_report')
     public_payload = {key: value for key, value in payload.items()
                       if key not in {'task_state_report', 'work_fulfillment', 'work_application'}}
+    # A saved answer can still leave an open Work obligation (including a
+    # no-progress stop with zero counted gaps). Surface the committed verdict
+    # on the terminal event as well as in the nested task state. Keep the
+    # provenance and references of any admitted partial results untouched.
+    fulfillment = payload.get('work_fulfillment')
+    if phase == 'completed' and isinstance(fulfillment, Mapping) and fulfillment.get('outcome') == 'limited':
+        public_payload['delivery_status'] = 'limited'
+        public_payload.setdefault('limitation_code', 'native_work_limited')
     event_payload, projection_parts = _terminal_result_delivery(public_payload, result_projections)
     from .thread_work import settle_task_state, work_event_payload
     updated, work_payload = work_event_payload(
@@ -1918,6 +1926,23 @@ def _binding_from_submission(submission: Mapping[str, Any] | None) -> dict | Non
     if isinstance(publication, Mapping) and (publication.get('connection_id') or (publication.get('identity') or {}).get('instance_id')):
         return publication_binding(publication, locked=True)
     return None
+
+
+def _bind_gateway_reads(payload, claim, phase, recent_events):
+    # Reconstruct from this lease's ledger, never from assistant text, caller
+    # fields, a previous turn or the workspace's current connection selection.
+    payload.pop('gateway_observations', None)
+    if phase not in ('completed', 'failed'):
+        return
+    binding = _binding_from_submission(claim.submission)
+    if not binding:
+        return
+    from .thread_gateway_calls import recent_gateway_reads
+    index = recent_gateway_reads(recent_events(), claim.attempt.attempt_id, binding)
+    if index:
+        projected = {**payload, 'gateway_observations': index}
+        if len(_canonical(projected).encode('utf-8')) <= min(limits.event_bytes, limits.control_document_bytes):
+            payload['gateway_observations'] = index
 
 
 class NativeExecutionOwner(ThreadGatewayOwner):
@@ -3477,6 +3502,14 @@ class InMemoryThreadService(NativeExecutionOwner):
                 if e.attempt_id == claim.attempt.attempt_id and e.event_type == 'runtime_event'
                 and e.visibility == 'public' and e.payload.get('native_type') == 'tool_execution_end'
                 and e.payload.get('tool_name') == 'agent_align_checkpoint'), None))
+            def recent_events():
+                from itertools import islice
+                return islice(({'event_seq': e.event_seq, 'attempt_id': e.attempt_id, 'event_type': e.event_type,
+                                'visibility': e.visibility, 'payload': e.payload} for e in reversed(self._events)
+                    if e.attempt_id == claim.attempt.attempt_id and e.event_type == 'runtime_event'
+                    and e.visibility == 'public' and e.payload.get('gateway_event_provenance') == HOST_VERIFIED_GATEWAY_EVENT
+                    and ('gateway_call_trace' in e.payload or 'gateway_call_traces' in e.payload)), 16)
+            _bind_gateway_reads(event_payload, claim, phase, recent_events)
             from .instruction_queue import replacement_item
             if phase == 'cancelled' and replacement_item(before, claim.attempt.attempt_id):
                 event_payload = {**event_payload, 'reason': 'superseded_by_instruction'}
@@ -6783,6 +6816,15 @@ class PostgresThreadService(NativeExecutionOwner):
                 return record and record['payload']
 
             bind_checkpoint(event_payload, claim, phase, last_alignment_call)
+            def recent_events():
+                return connection.execute("""SELECT event_seq,attempt_id,event_type,visibility,payload
+                    FROM capstone_thread_events
+                    WHERE thread_id=%s AND attempt_id=%s AND event_type='runtime_event' AND visibility='public'
+                      AND payload->>'gateway_event_provenance'=%s
+                      AND (payload ? 'gateway_call_trace' OR payload ? 'gateway_call_traces')
+                    ORDER BY event_seq DESC LIMIT 16""",
+                    (claim.thread_id, claim.attempt.attempt_id, HOST_VERIFIED_GATEWAY_EVENT)).fetchall()
+            _bind_gateway_reads(event_payload, claim, phase, recent_events)
             from .instruction_queue import replacement_item
             if phase == 'cancelled' and replacement_item(before, claim.attempt.attempt_id):
                 event_payload = {**event_payload, 'reason': 'superseded_by_instruction'}

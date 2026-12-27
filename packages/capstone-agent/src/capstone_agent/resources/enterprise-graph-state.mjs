@@ -282,6 +282,64 @@ function activeAction(state,id,kind){
     current[kind==='execute'?'execute_action_id':'assess_action_id']===id,'Action is not the current node execution');
   return {action,current,node:nodeFor(state,action.step_id),execution:executionFor(state,action.step_id,action.execution_revision)};
 }
+// A failed dispatch may have no record or assessment. Its exact lease, not a
+// new node name, authorizes selection of the next execution of this definition.
+// Unknown outcomes, cancellations and completed or recorded work never use
+// this shortcut. Settled changes of method/source use ordinary recomputation.
+function retryTarget(state,actionId,context){
+  const {action,node,current,execution}=activeAction(state,actionId,'execute');
+  requireCycle(node.execution==='delegated'&&current.phase==='executed'&&current.applicability==='current'&&
+    execution?.phase==='executed'&&execution.settled_status==='failed'&&execution.execute_action_id===action.id&&
+    !execution.record&&same(current.input_bindings,action.input_bindings)&&
+    !current.output_bindings.length&&same(action.owner,state.owner)&&action.attempt_id===state.attempt_id&&
+    same(node,execution.definition),'Retry needs a confirmed failed, unrecorded, current delegated execution');
+  const {receipts}=admittedForAction(context,action);
+  requireCycle(receipts.every(item=>item.status!=='unknown'),'Reconcile unknown native operations before retry');
+  const fresh=emptyNode(state,node,current.execution_revision+1,null,context.sources);
+  requireCycle(node.source_refs.every(ref=>context.sources.some(source=>source.ref===ref))&&
+    same(fresh.selected_source_versions,action.source_versions)&&fresh.definition_ref===action.definition_ref,
+    'Retry requires the original source grants, versions and definition');
+  requireCycle(current.dependency_targets.every(target=>{
+    const producer=state.node_states[target.step_id];
+    return producer.execution_revision===target.execution_revision&&producer.applicability==='current';
+  })&&!waiting(state,node,current).length,'Retry requires the same current dependency versions');
+  return {action,node,fresh};
+}
+function retryFailed(state,command,context,limits){
+  const ids=command.retry_action_ids;
+  requireCycle(ids.length&&unique(ids),'Retry needs unique failed action IDs');
+  const targets=ids.map(id=>retryTarget(state,id,context));
+  graphCapacity('graph_executions',state.executions.length+ids.length,limits.maxExecutions);
+  state.graph_revision++;
+  for(const {action,node,fresh} of targets){
+    fresh.recompute_reason={kind:'missing_result',refs:[],diagnostic:command.reason};
+    fresh.retry_of=action.id;
+    state.node_states[node.id]=fresh;
+  }
+  // Retarget only dependencies that have not started. Never rewrite an
+  // execution, result manifest, successful sibling, or frozen consumer.
+  const revisions=new Map(targets.map(({node,fresh})=>[node.id,fresh.execution_revision]));
+  for(const node of state.nodes){
+    const current=state.node_states[node.id];
+    if(current.execute_action_id)continue;
+    if(revisions.has(node.id))selectTargets(state,node.id);
+    else for(const target of [...current.dependency_targets,...current.input_targets])
+      if(revisions.has(target.step_id))target.execution_revision=revisions.get(target.step_id);
+  }
+  return graphCommit(state,command.reason);
+}
+// The graph guard is necessary, never sufficient: goal coverage, selected
+// versions, products and current physical grants are checked by the writer.
+export function graphReadyForSuccess(state,busy){
+  return !busy&&state.nodes.length>0&&state.executions.every(item=>['completed','failed','cancelled'].includes(item.settled_status))&&
+    state.nodes.every(node=>{
+      const current=state.node_states[node.id];
+      const execution=executionFor(state,node.id,current.execution_revision);
+      return current.phase==='success'&&current.applicability==='current'&&execution?.phase==='success'&&
+        execution.settled_status==='completed'&&execution.execute_action_id===current.execute_action_id&&
+        execution.attempt_id===state.attempt_id&&execution.definition_ref===current.definition_ref;
+    });
+}
 function graphCommit(state,reason){
   const entry={graph_revision:state.graph_revision,previous_graph_ref:state.graph_ref??null,nodes:clone(state.nodes),reason,
     selections:state.nodes.map(node=>({step_id:node.id,definition_ref:state.node_states[node.id].definition_ref,
@@ -423,7 +481,13 @@ export function reduceEnterpriseGraph(previous,operation,payload,host,limits){
     events.push(graphCommit(state,null));
   }else{
     requireCycle(state,'Plan must be committed before graph operations');admitResults(state,context,limits);
-    if(operation==='revise'){
+    if(operation==='retry'){
+      events.push(retryFailed(state,command,context,limits));
+    }else if(operation==='revise'){
+      // A committed retry can be restored before the scheduler has acquired
+      // its lease. It is already bound to one definition and input selection.
+      requireCycle(!Object.values(state.node_states).some(node=>node.retry_of&&!node.execute_action_id),
+        'Await dispatch of the committed retry before revising the graph');
       if(context.incremental_source_selection===true){
         // The host owns available grants. A task selects its own inputs; the
         // first batch does not freeze the source catalog for later batches.
@@ -476,6 +540,7 @@ export function reduceEnterpriseGraph(previous,operation,payload,host,limits){
         current.execute_action_id=action.id;current.phase='executing';current.wait_reason=null;
         state.executions.push({step_id:node.id,execution_revision:current.execution_revision,definition_ref:current.definition_ref,
           definition:clone(node),graph_ref:state.graph_ref,graph_revision:state.graph_revision,attempt_id:state.attempt_id,
+          ...(current.retry_of?{retry_of:current.retry_of}:{}),
           execute_action_id:action.id,assess_action_id:null,input_bindings:clone(current.input_bindings),output_bindings:[],phase:'executing',
           settled_status:null,record:null,assessment:null,recompute_reason:clone(current.recompute_reason),supersedes:clone(current.supersedes)});
         events.push({kind:'node_started',step_id:node.id,action_id:action.id,execution_revision:current.execution_revision,

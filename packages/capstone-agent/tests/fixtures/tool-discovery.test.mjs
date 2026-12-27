@@ -6,6 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createServer} from 'node:http';
 import * as host from '../../src/capstone_agent/resources/general-sdk.mjs';
+import {resolveGatewayContracts} from '../../src/capstone_agent/resources/general-data-gateway.mjs';
 import {compositionPolicy} from '../../src/capstone_agent/resources/tool-composition.mjs';
 
 function fixture(options={}) {
@@ -953,7 +954,7 @@ test('deferred research requires a live overview read and opens once before grap
   const gate=host.deferredResearch({registerTool:t=>tools.set(t.name,t),on:(event,fn)=>events.set(event,fn)},
     ()=>{activate++;return new Promise(resolve=>{confirm=resolve});});
   for(const name of ['agent_research_read','agent_research_plan','agent_task_progress'])
-    gate.pi.registerTool({name,execute:async id=>{calls.push(id);return id}});
+    gate.pi.registerTool({name,execute:async id=>{calls.push(id);return {id,details:{ok:true}}}});
   gate.pi.on('context',()=>calls.push('context'));
   const read=tools.get('agent_research_read'),plan=tools.get('agent_research_plan');
   events.get('context')();
@@ -968,12 +969,34 @@ test('deferred research requires a live overview read and opens once before grap
   assert.equal(activate,1);
   assert.deepEqual(calls,['status']);
   confirm({ready:true});
-  assert.deepEqual(await Promise.all([one,two]),['first','second']);
+  assert.deepEqual((await Promise.all([one,two])).map(r=>r.id),['first','second']);
   assert.equal(gate.active(),true);
   events.get('context')();
   await plan.execute('admitted',{});
   assert.equal(activate,1);
   assert.deepEqual(calls,['status','first','second','context','admitted']);
+});
+
+test('a leased controller cannot mutate until an overview read returns successfully',async()=>{
+  let leases=0,respond;
+  const tools={};
+  const gate=host.deferredResearch({registerTool:t=>{tools[t.name]=t}},async()=>{leases++;return {ready:true}});
+  gate.pi.registerTool({name:'agent_research_read',execute:async id=>{
+    if(id==='pending')return new Promise(resolve=>{respond=resolve});
+    return {details:{ok:id==='success'}};
+  }});
+  gate.pi.registerTool({name:'agent_research_plan',execute:async()=>true});
+  const pending=tools.agent_research_read.execute('pending',{});
+  await new Promise(resolve=>setImmediate(resolve));
+  await assert.rejects(tools.agent_research_plan.execute('racing',{}),/overview/);
+  respond({isError:true,details:{ok:true}});
+  await pending;
+  await tools.agent_research_read.execute('failed',{});
+  assert.equal(gate.active(),false);
+  await assert.rejects(tools.agent_research_plan.execute('early',{}),/overview/);
+  await tools.agent_research_read.execute('success',{});
+  assert.equal(await tools.agent_research_plan.execute('admitted',{}),true);
+  assert.equal(leases,1);
 });
 
 test('a failed research activation never replays the request or admits a mutation',async()=>{
@@ -987,4 +1010,130 @@ test('a failed research activation never replays the request or admits a mutatio
   await assert.rejects(tools.agent_research_plan.execute('early',{}),/overview/);
   assert.equal(gate.active(),false);
   assert.equal(attempts,1);
+});
+
+test('parallel directory pages share a bounded authorized menu and never invoke tools',async()=>{
+  const {controller,calls}=fixture({pageSize:4});
+  const page=await host.openToolDirectory(['source_7','source_3','source_7','published'],controller);
+  assert.equal(page.tools.length,4);
+  assert.deepEqual(page.tools.slice(0,2).map(t=>t.name),['source_7','source_3']);
+  assert.equal(new Set(page.tools.map(t=>t.name)).size,4);
+  assert.ok(!page.tools.some(t=>t.name==='source_19'));
+  const delegated=await host.openToolDirectory('source_7',controller,{independent:true});
+  assert.ok(delegated.matched_candidates>0);
+  assert.equal(delegated.tools,undefined);
+  assert.match(delegated.independent_tasks,/agent_research_plan/);
+  assert.deepEqual(controller.activeToolNames(),[]);
+  for(const invalid of [[],['work',' '],['work',null],Array(5).fill('work')])
+    await assert.rejects(host.openToolDirectory(invalid,controller),/directory request/);
+  assert.equal(calls(),0);
+  controller.close();
+});
+
+test('a rejected group cannot look like a valid empty lookup',async()=>{
+  const publications={source:{description:'Actual source',_meta:{'data-gateway/toolset':'visible'},inputSchema:{type:'object'}},
+    hidden:{description:'Not granted',_meta:{'data-gateway/toolset':'private'},inputSchema:{type:'object'}}};
+  const c=createToolDiscovery({publications,tools:[{name:'source'},{name:'hidden'}],admittedNames:['source']});
+  const [search]=c.tools;
+  assert.deepEqual(search.parameters.properties.toolset.enum,['visible']);
+  const wrong=await search.execute('unknown',{query:'test',toolset:'private'});
+  assert.equal(wrong.isError,true);
+  assert.equal(JSON.parse(wrong.content[0].text).code,'unknown_toolset');
+  assert.ok(!JSON.stringify(wrong).includes('private'));
+  const none=await search.execute('empty',{query:'absent',toolset:'visible'});
+  assert.deepEqual(JSON.parse(none.content[0].text).tools,[]);
+});
+
+test('first menu resolves only admitted read schemas with room, keeping mutations inactive',async()=>{
+  const publications=Object.fromEntries(['read1','read2','write3','secret'].map(name=>[name,{name,
+    description:'Read published object',annotations:{readOnlyHint:name!=='write3',destructiveHint:name==='write3'},
+    progressive:{tool_contract_revision:'version1'}}]));
+  let calls=0,resolved=[];
+  const tools=Object.keys(publications).map(name=>({name,execute:async()=>{calls++;}}));
+  const c=createToolDiscovery({tools,publications,admittedNames:['read1','read2','write3'],maxActiveTools:2,
+    resolveContracts:async names=>{
+      resolved=names;
+      return Object.fromEntries(names.map(name=>[name,{...publications[name],inputSchema:{type:'object',
+        description:name==='read2'?'x'.repeat(9000):'exact'}}]));
+    }});
+  const result=await host.openToolDirectory(['read1','read2','write3'],c,{gateway:publications});
+  assert.equal(calls,0);
+  assert.deepEqual(resolved,['read1','read2']);
+  assert.deepEqual(c.activeToolNames(),['read1']);
+  assert.deepEqual(result.tools.map(t=>t.active),[true,false,false]);
+  assert.equal(c.guardedTools.find(t=>t.name==='read1').parameters.description,'exact');
+  await assert.rejects(c.guardedTools.find(t=>t.name==='read2').execute('unavailable',{}),/tool_not_active/);
+  assert.equal(calls,0);
+  c.close();
+});
+
+test('a stale, cancelled or closed batch never partially registers an exact definition',async()=>{
+  for(const mode of ['stale','abort','closed','changed_access']){
+    const controller=new AbortController(),names=['read1','read2'];
+    const publications=Object.fromEntries(names.map(name=>[name,{name,description:name,
+      annotations:{readOnlyHint:true},progressive:{tool_key:name,tool_contract_revision:'v1'}}]));
+    const c=createToolDiscovery({publications,tools:names.map(name=>({name})),admittedNames:names,
+      resolveContracts:async requested=>{
+        const exact=Object.fromEntries(requested.map(name=>[name,{...publications[name],inputSchema:{type:'object'}}]));
+        if(mode==='abort')controller.abort();
+        if(mode==='closed')c.close();
+        if(mode==='stale')exact.read2.progressive={...exact.read2.progressive,tool_key:'other'};
+        if(mode==='changed_access')exact.read2.annotations={readOnlyHint:true,destructiveHint:true};
+        return exact;
+      }});
+    const pending=c.prepareReads(names,controller.signal);
+    if(mode==='changed_access'){
+      await pending;
+      assert.deepEqual(c.activeToolNames(),['read1']);
+    }else{
+      await assert.rejects(pending,/identity changed|aborted|closed/i);
+      assert.deepEqual(c.activeToolNames(),[]);
+      assert.deepEqual(c.guardedTools,[]);
+    }
+    c.close();
+  }
+});
+
+test('gateway exact resolution commits only the requested, validated subset',async()=>{
+  const original=name=>({name,progressive:{tool_key:name,tool_contract_revision:'v1'}});
+  const exact=name=>({...original(name),inputSchema:{type:'object'}});
+  const tools={a:original('a'),b:original('b')};
+  const config={deadlineAt:Date.now()+10000,dataGateway:{catalog:{tools,revision:'cat',tool_hashes:{a:'one',b:'two'}}}};
+  const result={catalog_revision:'cat',executed:false,tool_hashes:{a:'one',b:'stale'},
+    tools:{a:exact('a'),b:exact('b'),unauthorized:exact('unauthorized')}};
+  const fetchImpl=async()=>({ok:true,json:async()=>structuredClone(result)});
+  await assert.rejects(resolveGatewayContracts(config,['a','b'],{fetchImpl}),/identity changed/);
+  assert.deepEqual(tools,{a:original('a'),b:original('b')});
+  await resolveGatewayContracts(config,['a'],{fetchImpl});
+  assert.deepEqual(tools,{a:exact('a'),b:original('b')});
+});
+
+test('independent selection projects only currently admitted planning stages without activation',()=>{
+  const names=['bash','agent_research_read','agent_research_plan','agent_research_revise','agent_research_finish'];
+  const project=(options,initial=names)=>host.projectResearchMenu({tools:initial.map(name=>({name}))},options).tools;
+  const displayed=options=>project(options).map(t=>t.name);
+  assert.deepEqual(displayed({opened:false}),['bash','agent_research_read']);
+  const opening=project({opened:false,independent:true});
+  assert.deepEqual(opening.map(t=>t.name),['agent_research_read']);
+  assert.deepEqual(opening[0].parameters.properties.section.enum,['overview']);
+  assert.deepEqual(displayed({opened:true,independent:true,phase:'idle'}),['agent_research_plan']);
+  assert.deepEqual(displayed({opened:true,independent:false,isolated:true,phase:'idle'}),['agent_research_plan']);
+  assert.deepEqual(displayed({opened:false,independent:false,isolated:true,phase:'idle'}),['bash','agent_research_read']);
+  assert.deepEqual(displayed({opened:true,independent:true,phase:'active'}),names.filter(n=>n!=='agent_research_plan'));
+  assert.deepEqual(displayed({opened:true,independent:true,isolated:true,phase:'active'}),
+    ['agent_research_read','agent_research_revise','agent_research_finish']);
+  assert.match(host.researchDecisionHint(),/agent_research_read/);
+  assert.match(host.researchDecisionHint({status:{phase:'idle'}}),/agent_research_plan/);
+  const recovery=host.researchDecisionHint({status:{phase:'active'},retryActionIds:['failed-1','failed-2']});
+  assert.match(recovery,/agent_research_revise/);
+  assert.ok(recovery.includes('"retry_action_ids":["failed-1","failed-2"]'));
+  const ready={opened:true,phase:'active',isolated:true,review:true};
+  assert.deepEqual(displayed(ready),['agent_research_revise','agent_research_finish']);
+  assert.deepEqual(displayed({...ready,correcting:true}),['agent_research_finish']);
+  assert.ok(displayed({...ready,retryActionIds:['failed']}).includes('agent_research_read'));
+  assert.ok(displayed({...ready,review:false}).includes('agent_research_read'));
+  assert.match(host.researchDecisionHint({status:{phase:'active'}},{results:[{summary:'from worker'}]}),
+    /agent_research_finish.*\n.*from worker/);
+  assert.deepEqual(displayed({opened:true,phase:'active'}),names.filter(n=>n!=='agent_research_plan'));
+  assert.deepEqual(project({opened:false,independent:true},['bash']),[{name:'bash'}]);
 });

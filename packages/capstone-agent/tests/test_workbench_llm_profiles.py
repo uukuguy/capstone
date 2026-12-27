@@ -379,3 +379,16 @@ def test_intranet_qwen4_35b_a3b_8016_resolves_and_injects_request_options(tmp_pa
         for item in (server, upstream):
             item.shutdown()
             item.server_close()
+
+
+@pytest.mark.parametrize('mode,ordinary,entry', [(None, False, True), ('auto', False, True),
+                                                ('0', False, False), ('1', True, True)])
+def test_thin_defaults_only_after_successful_directory_entry(mode, ordinary, entry):
+    profile = 'commercial-deepseek-flash'
+    env = {} if mode is None else {'CAPSTONE_THIN_INITIAL_CONTEXT': mode}
+    registry = ProfileRegistry(environment=env)
+    assert registry.thin_context_enabled(profile) is ordinary
+    assert registry.thin_context_enabled(profile, progressive_entry=True) is entry
+    override = ProfileRegistry(environment={**env, 'CAPSTONE_THIN_CONTEXT_PROFILES':
+        '{"commercial-deepseek-flash":false}'})
+    assert override.thin_context_enabled(profile, progressive_entry=True) is False

@@ -36,6 +36,10 @@ for(const padding of [0,10000])test(`direct task observation references support 
   };
   const options=applicationToolOptions(c,[]),source=options.customTools.find(t=>t.name==='data_gateway_discover_data_capabilities');
   const direct=await source.execute('direct-1',{});
+  const hint=JSON.parse(direct.content.at(-1).text);
+  assert.equal(hint.observation_ref,'direct-1');
+  assert.match(hint.instruction,/tools\.read/);
+  assert.doesNotMatch(hint.instruction,/agent_observation_read/);
   const ref='native-observation:task-1:'+createHash('sha256').update('direct-1').digest('hex');
   const composed=options.customTools.find(t=>t.name==='agent_tools_execute');
   const program=`const ref=${JSON.stringify(ref)};const n=await tools.read(ref,'/data/n');const legacy=await tools.read(ref,'/structuredContent/data/n');const root=await tools.read(ref,'');const index=await tools.inspect(ref,'/data');const saved=await saveContext('direct',{bindings:{n:{call:ref,pointer:'/data/n'}},datasets:[{name:'rows',call:ref,pointer:'/structuredContent/data/rows'}]});return {n,legacy,status:root.status,index,loaded:await loadContext(saved.path)};`;

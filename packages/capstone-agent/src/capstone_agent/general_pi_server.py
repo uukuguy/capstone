@@ -1899,7 +1899,7 @@ class GeneralPiHost:
                     'research branch terminal changed', 'research branch result is invalid',
                     'research branch error is invalid', 'research branch tool activity is invalid'}:
                 failure['reason_code'] = 'research_branch_invalid'
-            elif str(error) in {'model_context_limit', 'model_output_limit', 'model_rate_limit', 'model_authentication',
+            elif str(error) in {'model_context_limit', 'model_output_limit', 'model_rate_limit', 'model_authentication', 'model_request_timeout',
                                 'model_transport', 'model_stream_aborted', 'model_output_invalid', 'model_output_rejected',
                                 'invalid_research_runtime','invalid_phase','research_checkpoint_rejected',
                                 'research_update_not_confirmed','research_deadline','continuation_no_progress','task_goal_blocked'}:
@@ -2570,8 +2570,12 @@ class NativeTaskRunner:
     def _configure_guides(self, sdk_config, profile, external_access):
         """Publish supported guides separately from application and work admission."""
         research_runtime = sdk_config.get('researchRuntime', {})
-        thin_context_enabled = (self.llm_profiles.thin_context_enabled(profile['id'])
-            if profile is not None and self.llm_profiles is not None else os.environ.get('CAPSTONE_THIN_INITIAL_CONTEXT') == '1')
+        progressive = sdk_config.get('deferResearch') is True and 'entrySearch' in sdk_config
+        if profile is not None and self.llm_profiles is not None:
+            thin_context_enabled = self.llm_profiles.thin_context_enabled(profile['id'], progressive_entry=progressive)
+        else:
+            mode = os.environ.get('CAPSTONE_THIN_INITIAL_CONTEXT', 'auto')
+            thin_context_enabled = mode == '1' or mode == 'auto' and progressive
         thin_initial_context = (thin_context_enabled
                 and bool(sdk_config.get('applicationPolicy'))
                 and research_runtime.get('deepResearch') is False
@@ -3011,6 +3015,8 @@ class NativeTaskRunner:
                 sdk_config['deferResearch'] = True
                 if entry is not None:
                     sdk_config['entrySearch'] = entry.search
+                    if entry.independent_tasks:
+                        sdk_config['entryIndependentTasks'] = True
             if not answer_only and self.resources is not None:
                 accepted = document.get('resource_profile', {
                     'profile_id': role, 'revision': self.resources.profiles[role].revision})

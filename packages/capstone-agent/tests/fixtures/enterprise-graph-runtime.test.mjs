@@ -469,6 +469,27 @@ test('lightweight tasks do not require a model-created check inventory or duplic
     assert.deepEqual(f.calls[0].node.expected_outputs,task.outputs.map(output=>output.description));
   }finally{await f.controller.close({reason:'Done'});}
 });
+test('after a deferred overview, compact text defaults never supply missing authority or file contracts',async()=>{
+  const f=fixture({config:{deferResearch:true,entryIndependentTasks:false,
+    researchRuntime:{graphLimits:limits,delegation:{concurrency:1},isolatedTaskExecution:true,
+      lightweightTaskNodes:true,nodeReviewMode:'advisory',goalDrivenExecution:true}}});
+  const task={id:'A',purpose:'Inspect A',instruction:'Return the value for A.'};
+  const withSources={...task,source_refs:[]};
+  const submit=(id,n,output_mode='text')=>f.controller.execute('plan',id,{...plan([n]),output_mode,
+    requirements:[{id:'finding',kind:'finding',description:'Measure A'}]});
+  try{
+    assert.equal((await submit('missing-sources',task)).details.ok,false);
+    assert.equal((await submit('unknown-file',{...task,source_refs:['unknown']})).details.ok,false);
+    assert.equal((await submit('missing-output',withSources,'files')).details.ok,false);
+    assert.equal((await submit('unknown-prerequisite',{...withSources,depends_on:['missing']})).details.ok,false);
+    assert.equal(f.calls.length,0);
+    assert.equal((await submit('valid',withSources)).details.ok,true);
+    const [{node:issued}]=f.calls;
+    assert.equal(issued.mode,'execute');
+    assert.equal(issued.execution,'delegated');
+    assert.deepEqual(issued.outputs,[{slot:'finding',kind:'observation',description:task.purpose}]);
+  }finally{await f.controller.close({reason:'Done'});}
+});
 test('standalone synthesis accepts explicitly selected historical products',async()=>{
   const f=fixture({config:{researchSources:[{ref:'prior',revision:'v1'}],deliveryReviewSources:[{source_ref:'prior',origin:'previous_product'}],
     researchRuntime:{graphLimits:limits,delegation:{concurrency:1},isolatedTaskExecution:true,lightweightTaskNodes:true}}});
@@ -1723,4 +1744,101 @@ test('selected failed artifact cannot inherit primary through another selected s
   assert.equal((await f.controller.finish('bad-finish',{outcome:'limited',delivery_result_refs:state.graph.results.map(item=>item.result_ref),...common})).details.ok,false);
   assert.equal((await f.controller.finish('failure-finish',{outcome:'failure',delivery_result_refs:[state.graph.results[0].result_ref],...common})).details.ok,true,
     'An unrelated historical primary grant must not override the selected diagnostic grant');await f.controller.close({reason:'Done'});
+});
+
+for(const lost of [false,true])test(`a confirmed failed child can be replaced in place and delivered after a parallel sibling succeeds (lost retry acknowledgement=${lost})`,async()=>{
+  const reviews=[];
+  const f=fixture({ports:{reviewDelivery:async(id,body)=>{
+    reviews.push(id);
+    return body==='<capstone-answer>Both measurements are complete</capstone-answer>'
+      ?{accepted:true,summary:'Both measurements are complete'}:{accepted:false};
+  }},config:{deferResearch:true,researchRuntime:{graphLimits:limits,delegation:{concurrency:2},isolatedTaskExecution:true,
+    lightweightTaskNodes:true,nodeReviewMode:'advisory',goalDrivenExecution:true}}});
+  const accepted=async id=>{
+    const action=f.calls.filter(call=>call.node.id===id).at(-1).action;
+    await f.settle(id,'completed','Actual finding',[],{schema:'capstone-node-proposal/1',
+      binding:{action_id:action.id,definition_ref:action.definition_ref,execution_revision:action.execution_revision,
+        consumed_results:[],source_versions:[]},outputs:[{slot:'value',artifact_refs:[],observation_refs:['obs-'+id],
+        summary:'Measured '+id,scope:'Synthetic observations'}],checks:[],limitations:[]});
+  };
+  try{
+    const requirements=['A','B'].map(id=>({id,kind:'finding',description:'Measure '+id}));
+    await f.controller.execute('plan','plan',{...plan(requirements.map(r=>node(r.id,{checks:[]}))),requirements});
+    await accepted('B');
+    await f.settle('A','failed','Stream interrupted after headers');
+    const old=f.calls.find(c=>c.node.id==='A').action;
+    const state=await f.controller.readState({compact:true});
+    const sibling=state.graph.current_results[0];
+    assert.equal(sibling.step_id,'B');
+    const retry={reason:'Recover interrupted stream',nodes:[],rerun:[],retry_action_ids:[old.id]};
+    const premature=await f.controller.finish('early',{outcome:'success',delivery_result_refs:[sibling.result_ref],
+      delivery_product_refs:[],limitations:[],summary:'Premature',
+      goal_review:{decision:'complete',requirements:requirements.map(r=>({id:r.id,status:'satisfied',
+        result_refs:[sibling.result_ref],explanation:'Wrong scope'})),summary:'Premature'}});
+    assert.equal(premature.details.ok,false);
+    assert.deepEqual(premature.details.error.blockers.retry_action_ids,[old.id]);
+    assert.deepEqual(state.graph.blockers.retry_action_ids,[old.id]);
+    assert.deepEqual(f.controller.retryActionIds,[old.id]);
+    assert.equal(f.controller.reviewPacket,undefined);
+    assert.ok(registered(f.controller).agent_research_revise.parameters.properties.retry_action_ids);
+    for(const bad of [{...retry,nodes:[node('replacement')]},{...retry,retry_action_ids:[old.id,old.id]},
+        {...retry,retry_action_ids:[old.id,sibling.action_id]},{...retry,retry_action_ids:[]}]){
+      assert.equal((await f.controller.execute('revise','bad',bad)).details.ok,false);
+    }
+    assert.equal(f.calls.length,2);
+    if(lost)f.lose();
+    const first=await f.controller.execute('revise','replace',retry);
+    assert.equal(first.details.ok,!lost,JSON.stringify(first.details.error));
+    if(lost)await f.controller.recoverPending();
+    const confirmed=await f.controller.execute('revise','replace',retry);
+    assert.equal(confirmed.details.ok,true);
+    if(!lost)assert.deepEqual(first,confirmed);
+    await tick();
+    assert.equal(f.calls.length,3);
+    const next=f.calls[2].action;
+    assert.equal(next.step_id,'A');
+    assert.equal(next.execution_revision,old.execution_revision+1);
+    assert.notEqual(next.id,old.id);
+    assert.equal(next.definition_ref,old.definition_ref);
+    assert.equal(f.controller.reviewPacket,undefined);
+    assert.deepEqual(f.controller.retryActionIds,[]);
+    assert.deepEqual((await f.controller.readState()).pending_proposals,[]);
+    assert.equal((await f.controller.execute('revise','stale',retry)).details.ok,false);
+    assert.equal((await f.controller.execute('record','old',record(old.id))).details.ok,false);
+    await accepted('A');
+    const done=await f.controller.readState({compact:true});
+    assert.equal(done.graph.current_results.length,2);
+    assert.deepEqual(done.graph.current_results.find(item=>item.step_id==='B'),sibling);
+    const refs=done.graph.current_results.map(r=>r.result_ref);
+    const review=f.controller.reviewPacket;
+    assert.deepEqual(review.requirements,requirements);
+    assert.deepEqual(review.results.map(r=>r.result_ref),refs);
+    assert.deepEqual(review.results.map(r=>r.summary).sort(),['Measured A','Measured B']);
+    assert.ok(!JSON.stringify(review).includes(old.id));
+    const complete={outcome:'success',delivery_result_refs:refs,delivery_product_refs:[],limitations:[],
+      summary:'Both measurements are complete',goal_review:{decision:'complete',summary:'Both verified',
+        requirements:requirements.map(r=>({id:r.id,status:'satisfied',explanation:'Observed',
+          result_refs:[done.graph.current_results.find(row=>row.step_id===r.id).result_ref]}))}};
+    const wrapped='<capstone-answer>'+complete.summary+'</capstone-answer>';
+    const rejected=await f.controller.finish('ambiguous',{...complete,summary:'not admitted'});
+    assert.equal(rejected.details.ok,false);
+    assert.match(JSON.stringify(rejected.details.error),/Only correct summary/);
+    assert.equal((await f.controller.readState()).delivery,null);
+    assert.deepEqual(f.controller.reviewPacket,review);
+    assert.equal(f.controller.correctingSummary,true);
+    const raw={...complete,summary:wrapped};
+    const delivered=await f.controller.finish('deliver',raw);
+    assert.equal(delivered.details.ok,true,JSON.stringify(delivered.details.error));
+    assert.equal(delivered.details.result.delivery.summary,complete.summary);
+    assert.equal((await f.controller.readState()).delivery.summary,complete.summary);
+    assert.deepEqual(await f.controller.finish('deliver',raw),delivered);
+    assert.equal(reviews.filter(id=>id==='deliver').length,1);
+    assert.equal(f.controller.correctingSummary,false);
+    assert.equal((await f.controller.finish('deliver',complete)).details.ok,false);
+    assert.equal(f.controller.reviewPacket,undefined);
+    const snapshot=JSON.parse(f.view.state.notes.at(-1).text).snapshot;
+    assert.deepEqual(snapshot.executions.filter(row=>row.step_id==='A').map(row=>row.settled_status),['failed','completed']);
+    assert.equal(snapshot.node_states.A.execute_action_id,next.id);
+    assert.equal(f.calls.length,3);
+  }finally{await f.controller.close({reason:'Done'});}
 });

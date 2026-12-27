@@ -12,11 +12,21 @@ export function createGatewayUseLedger(){
       observations.set(ref,{tool,observation:old?.observation??(observation?structuredClone(observation):undefined)});
     },
     has(tool,ref){return observations.get(ref)?.tool===tool;},
+    issued(ref){return Boolean(observations.get(ref)?.observation);},
     resolve(ref){return structuredClone(observations.get(ref)?.observation);}};
 }
 export function gatewayUseLedger(config){
   if(!ledgers.has(config))ledgers.set(config,createGatewayUseLedger());
   return ledgers.get(config);
+}
+
+export function compositionSelection(config,action){
+  if(!config.workRuntime)return;
+  if(!action)return ()=>({revision:config.workRevision,receipts:config.workReceipts});
+  // A graph child has a fresh config, ledger and working directory for each
+  // execution. Its direct reads never appear in the parent's Work selection.
+  const ledger=gatewayUseLedger(config),revision=action.execution_revision;
+  return ()=>({revision,receipts:{has:ref=>ledger.issued(ref)}});
 }
 export function gatewayToolGroup(publication){
   const group=publication?._meta?.['data-gateway/toolset'];

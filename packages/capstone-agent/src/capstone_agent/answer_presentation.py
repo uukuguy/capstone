@@ -14,6 +14,11 @@ _FORMAT_NOTICE = '> 回答格式异常。已保留可确认的正式回答。'
 UNCONFIRMED = '答复格式异常，无法确认正式正文。如有已保存的制品，可继续查看和下载。可以在本会话继续下达指令。'
 
 
+def has_saved_files(artifacts):
+    return any(item.get('source_status') == 'completed' and item.get('download_url')
+               and item.get('size_bytes', 0) > 0 for item in artifacts)
+
+
 def saved_file_reply(artifacts):
     """Report storage only. The attempt stays limited and owns its file cards."""
     saved = [item for item in artifacts if item.get('source_status') == 'completed'

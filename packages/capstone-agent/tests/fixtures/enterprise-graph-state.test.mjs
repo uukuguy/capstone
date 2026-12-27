@@ -422,3 +422,56 @@ test('external result resolution has an independent public budget and explicit p
     error=>error.code==='research_capacity_exceeded'&&error.capacity.dimension==='graph_public_result_bytes');
   assert.throws(()=>apply(state,'resolve',{result_ref:manifest.result_ref},{},{...limits,resultBytes:0}));
 });
+
+test('failed action retry advances only its slot and retargets waiting consumers',()=>{
+  let s=apply(null,'plan',plan(graph())).state;
+  s=finish(start(s,'B'),'B');
+  s=start(s,'A');
+  const old=action(s,'A'), sibling=structuredClone(s.node_states.B);
+  s=apply(s,'execution_settled',{action_id:old,status:'failed'}).state;
+  const failed=structuredClone(s);
+  const retry={retry_action_ids:[old],reason:'Confirmed failure, same inputs'};
+  const r=apply(s,'retry',retry);
+  assert.deepEqual(failed,s);
+  assert.equal(r.state.node_states.A.retry_of,old);
+  assert.equal(r.state.node_states.A.execution_revision,2);
+  assert.deepEqual(r.state.node_states.B,sibling);
+  assert.equal(r.state.node_states.C.input_targets[0].execution_revision,2);
+  assert.equal(r.state.node_states.C.phase,'pending');
+  assert.equal(r.state.executions.length,s.executions.length);
+  assert.throws(()=>apply(r.state,'revise',{reason:'Race',rerun:[],
+    nodes:r.state.nodes.map(n=>n.id==='A'?{...n,instruction:'Other task'}:n)}),/committed retry/);
+  const running=start(r.state,'A');
+  for(const status of ['completed','failed','unknown','cancelled']){
+    assert.throws(()=>apply(running,'execution_settled',{action_id:old,status}),/current node execution/);
+  }
+  const passed=finish(running,'A');
+  assert.throws(()=>apply(passed,'retry',retry));
+  assert.equal(passed.node_states.A.phase,'success');
+  assert.equal(passed.node_states.D.phase,'ready');
+  const consuming=start(passed,'C');
+  assert.equal(consuming.node_states.C.input_bindings[0].result_ref,passed.node_states.A.output_bindings[0].result_ref);
+  assert.deepEqual(consuming.executions.slice(0,2),failed.executions);
+});
+
+test('retry is bounded and cannot widen a source, change owners, or repeat an uncertain outcome',()=>{
+  const task=node('A',{source_refs:['raw']});
+  const sources=[{ref:'raw',revision:'v1'}],grants={sources};
+  let s=apply(null,'plan',{...plan([task]),source_refs:['raw']},grants).state;
+  s=apply(s,'start',{step_id:'A'},grants).state;
+  const id=action(s,'A'),retry={retry_action_ids:[id],reason:'Confirmed child failure'};
+  assert.throws(()=>apply(s,'retry',retry,grants));
+  for(const status of ['completed','unknown','cancelled']){
+    const settled=apply(s,'execution_settled',{action_id:id,status},grants).state;
+    assert.throws(()=>apply(settled,'retry',retry,grants),/confirmed failed/);
+  }
+  const failed=apply(s,'execution_settled',{action_id:id,status:'failed'},grants).state;
+  for(const overrides of [{sources:[]},{sources:[{ref:'raw',revision:'v2'}]},
+      {attempt_id:'different'},{owner:{...owner,goal_revision:2}},
+      {receipts:[receipt(failed,'A',{status:'unknown'})]}]){
+    assert.throws(()=>apply(failed,'retry',retry,{...grants,...overrides}));
+  }
+  assert.throws(()=>apply(failed,'retry',retry,grants,{...limits,maxExecutions:1}),/graph_executions/);
+  assert.equal(apply(failed,'retry',retry,grants).state.node_states.A.phase,'ready');
+  assert.equal(failed.node_states.A.execution_revision,1);
+});

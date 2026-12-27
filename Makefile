@@ -262,6 +262,8 @@ check-gateway-handoff:
 .PHONY: check-harness check-harness-lean check-harness-handoff check-harness-formal
 TLA2TOOLS_JAR ?= runs/verification/tla2tools.jar
 check-harness-lean:
+	uv run --project packages/capstone-agent python tools/harness_verification/reader_delivery_check.py
+	uv run --project packages/capstone-agent python tools/harness_verification/research_check.py
 	uv run --project packages/capstone-agent python tools/harness_verification/turn_check.py
 	uv run --project packages/capstone-agent python tools/harness_verification/lean_check.py
 	uv run --project packages/capstone-agent python tools/harness_verification/version_check.py
@@ -301,6 +303,11 @@ check-harness: check-harness-formal
 		packages/capstone-agent/tests/test_instance_access.py \
 		packages/capstone-agent/tests/test_gateway_connections.py \
 		packages/capstone-agent/tests/test_native_work.py \
+		packages/capstone-agent/tests/test_directory_batch.py \
+		packages/capstone-agent/tests/test_progressive_conversation.py \
+		packages/capstone-agent/tests/test_gateway_trace_pages.py \
+		packages/capstone-agent/tests/test_formal_entry_and_delivery_gate.py \
+		packages/capstone-agent/tests/test_workbench_llm_profiles.py \
 		packages/capstone-agent/tests/test_work_selection.py \
 		packages/capstone-agent/tests/test_work_progress.py \
 		packages/capstone-agent/tests/test_reader_update.py \
@@ -318,10 +325,17 @@ check-harness: check-harness-formal
 		packages/capstone-agent/tests/test_answer_*.py
 	node --test packages/capstone-agent/tests/fixtures/resource-reference-tools.test.mjs \
 		packages/capstone-agent/tests/fixtures/tool-discovery.test.mjs \
+		packages/capstone-agent/tests/fixtures/tool-composition.test.mjs \
+		packages/capstone-agent/tests/fixtures/data-gateway-research.test.mjs \
+		packages/capstone-agent/tests/fixtures/enterprise-graph-state.test.mjs \
+		packages/capstone-agent/tests/fixtures/enterprise-graph-runtime.test.mjs \
+		packages/capstone-agent/tests/fixtures/general-sdk-graph.test.mjs \
+		packages/capstone-agent/tests/native-work-context.test.mjs \
 		packages/capstone-agent/tests/general-sdk-capacity.test.mjs \
 		packages/capstone-agent/tests/resource-range-sdk.test.mjs
 	npm test --prefix packages/capstone-app -- src/CapstoneAssistantThread.test.tsx src/MarkdownContent.test.tsx src/csvMarkdown.test.tsx \
-		src/threadWorkProtocol.test.ts src/ThreadWorkExecution.test.tsx src/readerAdmission.test.ts src/InstructionMarkers.test.ts
+		src/threadWorkProtocol.test.ts src/ThreadWorkExecution.test.tsx src/readerAdmission.test.ts src/InstructionMarkers.test.ts \
+		src/AnswerResultView.test.tsx
 
 # Local edits require explicit affected checks, not a release aggregate.
 .PHONY: check-iteration check-pr test-registered-workers test-pandapower-application

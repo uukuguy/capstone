@@ -1,10 +1,34 @@
 import {afterEach, expect, it, vi} from 'vitest'
 import {cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react'
 import AnswerResultView, {parseAnswerView} from './AnswerResultView'
-import CapstoneAssistantThread from './CapstoneAssistantThread'
+import CapstoneAssistantThread, {projectAssistantMessages} from './CapstoneAssistantThread'
 import type {EventEnvelope} from './threadProtocol'
 
 afterEach(() => {cleanup(); localStorage.clear(); sessionStorage.clear()})
+
+it.each(['attempt_completed', 'attempt_delivery_recovered'] as const)(
+  'keeps unreadable %s resumable even with a stale complete task and summary', eventType => {
+    for (const invalid of [
+      {}, {answer: null}, {answer: ''},
+      {answer: '{"answer":"PRIVATE"'},
+      {answer: '请核对已保存的文件。', delivery_status: 'limited', limitation_code: 'reader_answer_unconfirmed'},
+    ]) {
+      const [message] = projectAssistantMessages([{
+        eventId: 'e1', eventSeq: 1, eventType, threadId: 'thr', attemptId: 'run1',
+        eventVersion: 1, runId: 'r', occurredAt: '2026-12-27T00:00:00Z', visibility: 'public',
+        payload: {...invalid, answer_core_summary: 'OLD', result_refs: ['saved'], work: {task_state: {
+          schema: 'capstone-task-state/1', revision_ref: 'run1', fulfillment: {outcome: 'complete', gap_count: 0},
+        }}},
+      }])
+      const custom = (message.metadata as {custom: Record<string, unknown>}).custom
+      expect(custom.taskOutcome).toBe('limited')
+      expect(custom.resultRefs).toEqual(['saved'])
+      expect(custom.coreReply).toBeUndefined()
+      expect(custom.answerView).toBeUndefined()
+      expect(JSON.stringify(message.content)).not.toMatch(/PRIVATE|OLD/)
+    }
+  },
+)
 
 it('renders the submitted alarm labels in the expanded structured list and table', () => {
   const labels = ['接入层', '检测算法·在线', '告警分级', '态势展示方式', '处置建议自动生成', '闭环验证']
