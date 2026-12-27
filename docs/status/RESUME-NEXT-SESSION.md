@@ -1,6 +1,6 @@
 # Next-Session Handoff
 
-> Updated: 2026-12-27 +08:00 · shared-agent，基于 dev `00c33956a`（[PR #866](https://github.com/uukuguy/capstone/pull/866)）。本轮实现 `981b5828d`，配套 Data Gateway main `067c9d6`。用 `git log -1 -- docs/status/RESUME-NEXT-SESSION.md` 核对交接。已做云端合成回归，未部署内网。
+> Updated: 2026-12-27 +08:00 · shared-agent，基于 dev `00c33956a`（[PR #866](https://github.com/uukuguy/capstone/pull/866)）。[PR #867](https://github.com/uukuguy/capstone/pull/867) 实现 `981b5828d`，联调 Data Gateway `067c9d6`，其后 main [`146c76e`](https://github.com/uukuguy/data-gateway/commit/146c76e5e296ba22321b883437dd66e8b73b33e8) 只补充交接。用 `git log -1 -- docs/status/RESUME-NEXT-SESSION.md` 核对交接。已做云端合成回归，未部署内网。
 
 ## TL;DR
 
