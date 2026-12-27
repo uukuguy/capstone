@@ -1,4 +1,4 @@
-2026-12-27 [PR #867](https://github.com/uukuguy/capstone/pull/867) [研究恢复与交付](../reviews/2026-12-27-research-recovery.md) 从 `dev 00c33956a` 开发，实现 `981b5828d`。联调 Data Gateway [`067c9d6`](https://github.com/uukuguy/data-gateway/commit/067c9d6f77122db0b2cb70862ae413725f70ae07)，云端隔离环境使用公开合成样例和 DeepSeek Flash。未切换部署，未改发布基线。
+2026-12-27 [PR #867](https://github.com/uukuguy/capstone/pull/867) 已合入 `dev 1ea864bfa`。[研究恢复与交付](../reviews/2026-12-27-research-recovery.md) 实现 `981b5828d`，联调 Data Gateway `067c9d6`。与合入后的 `dev` 及网关 [`main 146c76e`](https://github.com/uukuguy/data-gateway/commit/146c76e5e296ba22321b883437dd66e8b73b33e8) 分别比较，差异均仅限文档。云端验证使用公开合成样例和 DeepSeek Flash。未切换部署，未改 Capstone 发布基线。
 
 2026-12-27 [PR #866](https://github.com/uukuguy/capstone/pull/866) 从 `dev 624e1759f` 开发[默认轻量对话](../reviews/2026-12-27-conversation-entry.md)，实现 `290c69452`。本次无网关改动。部署前同步重建服务与前端，内网效果待验。
 
@@ -1527,6 +1527,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 功能包 | 开发项 | 当前状态 | 已有实现或依据 | 剩余工作与依赖 | 验收要求 |
 | --- | --- | --- | --- | --- | --- |
+| shared-agent | 轻量对话与网关研究 | #865–#867 已合入 dev，内网待验 | 按需发现工具、研究入口与失败恢复、正文校验和会话回读 | 先核对网关实际提供方及授权目录，再同版重建应用和执行器 | 分开核对模型次数、业务调用、耗时与交付质量。断流后仅补跑已确认失败的节点。[验收步骤](../reviews/2026-12-27-research-recovery.md) |
 | shared-agent | 通用工具8路排队与执行控制记录 | 已实现并在local-dev验证，未合入dev | 应用混合叶调用、relay、正式/托管源调用共享各自预算；进程起止与持久回执；旧记录未知 | 批准一次定向macOS CI后经PR集成；不追加全量发布门禁 | 真实16项同批/峰值8、零错误、下载哈希和刷新恢复；断连不伪造源停止。[回执](../reports/2026-11-08-tool-execution-lifecycle.md) |
 | dev-trial | 无源码Compose与镜像交付 | PR #22合入7832134，公开包安装验收通过 | 受限Provider；同源静态App；四类镜像；每实例0600私有状态；精确Git和资产；实际平台/同镜像/App源码/就绪检查；安装结束运维提示 | 用户自己的LLM Key、业务样例及Windows/WSL2仍待实际验证；停止保留数据 | 一条命令安装并启动至~/capstone；App默认19173，可改.env；API/App无Provider Key；三backend同镜像；停止保留数据；全部镜像来源一致 |
 | dev-trial | AMD64离线安装与OpenAI兼容内网配置 | e2更新包已交付；旧7c已撤回、不可交付 | e2归档检查、单次新安装及ready通过；runtime同28020复用限定handoff/dispatch实测，不重跑全量测试或Provider | 公开投影及AC第3时段一致性两项开放；PR #28已正常合入f300且双CI通过；local-dev规范重建与真实身份核验通过 | Apple ARM宿主AMD64模拟；原7c只保留撤回证据，唯一当前交付为e2；四部署及19173未变 |
@@ -2526,6 +2527,12 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 编号 | 工作包 | 来源 | 目标 | 状态 | 交付范围 |
 | --- | --- | --- | --- | --- | --- |
+| 867 | 按需研究、重试和正文交付 | feat/research-recovery-and-discovery | dev | MERGED | `1ea864bfa` 与网关实现 `272dfa7` 完成[合成回归](../reviews/2026-12-27-research-recovery.md)。复杂研究耗时与重复取数仍待内网复验。 |
+| 866 | 默认轻量对话 | feat/lightweight-conversation | dev | MERGED | `00c33956a` 移除手动“仅回答”选项，按需启用工具与研究，见[入口验证](../reviews/2026-12-27-conversation-entry.md)。 |
+| 865 | 智能体与网关 P0 | feat/p0-work-intent-guards | dev | MERGED | `624e1759f` 核对网关来源、状态与交付证据，见[两仓验证](../reviews/2026-12-27-p0-verification.md)。 |
+| 864 | 振荡离线演示交接 | docs/oscillation-handoff-1226 | dev | MERGED | `5126a8e74` 记录演示进度与异地省网验证计划。 |
+| 863 | 多客户端会话交接 | docs/agent-handoff-20261226 | dev | MERGED | `f9e4fd32d` 统一仓库指引和[交接入口](INDEX.md)。 |
+| 862 | 地理导航与振荡演示 | docs/geography-control-861 | dev | MERGED | `b678587ba` 分开演示入口并登记地理底图交付。 |
 | 861 | 电网地理底图 P0-G | feat/grid-geography-p0g | dev | MERGED | `4936239b0` [全国分块与八区域导航](../superpowers/specs/2026-12-25-grid-geography.md)离线工具通过 12 项测试及双层裁剪校验。跨区域业务模型与产品入口待 P1。 |
 | 858 | 电网振荡传播推演 P0 离线基准（Lean 4 + TLA+ + 线性化摇摆求解 + 静态站名布局 + UTF-8 HTML/ZIP 打包回读） | feat/grid-oscillation-p0-offline-1224 | dev | MERGED | `63a8f01c1` 按 [设计](../superpowers/specs/2026-12-24-grid-oscillation-report.md) 落地 P0 离线基准（Kernel 零改动，零省份/样本硬编码）：新增 Lean 4 `OscillationPolicy.lean` + `oscillation_policy_check.py`（14 定理/0 公理/14 故障变异拒绝/569 决策，接入 `Makefile` `check-harness-lean` 达 10 项 Lean 门禁）与 TLA+ `OscillationDelivery.tla`（`OD1`–`OD6` 6/6 反例与 Python 策略回放接入 `check.py`，全部 8 个 TLA+ 模型 + `WorkTrace` 零错通过）；新增 `tools/grid_oscillation/`（`model_bundle.py` / `swing_solver.py` / `static_layout.py` / `delivery_packager.py`）实现并列双回与独立邻站区分、显式源消歧、RK4 线性化摇摆方程与半步收敛/衰减核查、非连通站禁补零（`unknown_uncomputed`）、固定视角时间无关站名布局与零外联独立 HTML + UTF-8 ZIP 打包回读；脱敏合成单测与 `test_image_layer_order.py` 13/13 通过，Chrome 1380×850 离线独立 HTML 实测 201 帧布局改变 0 次、0 报错；部署版本未变。 |
 | 857 | local-dev 离线全角色重建 b56b4cd19 控制台账 | docs/local-dev-b56b4cd19-control-1224 | dev | MERGED | `585b772c7` 记录 `local-dev` 全角色重建至 `b56b4cd19`（共享后端 `d8155007e68d`、`general-pi` `5862238f3f36`，8/8 健康）并同步总览图。 |

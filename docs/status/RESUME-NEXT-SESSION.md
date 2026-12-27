@@ -1,12 +1,12 @@
 # Next-Session Handoff
 
-> Updated: 2026-12-27 +08:00 · shared-agent，基于 dev `00c33956a`（[PR #866](https://github.com/uukuguy/capstone/pull/866)）。[PR #867](https://github.com/uukuguy/capstone/pull/867) 实现 `981b5828d`，联调 Data Gateway `067c9d6`，其后 main [`146c76e`](https://github.com/uukuguy/data-gateway/commit/146c76e5e296ba22321b883437dd66e8b73b33e8) 只补充交接。用 `git log -1 -- docs/status/RESUME-NEXT-SESSION.md` 核对交接。已做云端合成回归，未部署内网。
+> 更新于 2026-12-27 +08:00。[PR #867](https://github.com/uukuguy/capstone/pull/867) 已合入 `dev 1ea864bfa`。配套 Data Gateway `main 146c76e`，见[网关交接](https://github.com/uukuguy/data-gateway/blob/098def83bcd3d432ed7e7a5b67212c3e6f799ac7/docs/status/RESUME-NEXT-SESSION.md)。这组代码已通过云端合成回归，内网尚未部署本轮版本。
 
 ## TL;DR
 
 - 先读[研究重试、正文交付与 Flash 对照](../reviews/2026-12-27-research-recovery.md)。[原始诊断](../reviews/2026-12-27-live-model-timing.md)中的并行目录失败、补跑后仍被旧失败阻塞、完整正式正文被误拒都已有回归。普通问答与同工作写诗各 1 次模型请求。单点从 7 次降到 4 次。原题两轮分别 24、18 次，改问 13 次。断流只补跑失败的负荷节点，14 次交付，成功兄弟没有重复派发。
-- 重点验收对接网关的电网运行数据分析。云端提供方为 `synthetic-example`，量测后端关闭。下一步在内网核对实际提供方、发布修订、配置口径、首个业务调用和生产实例的请求数分布。分别测试正常返回、断流和恢复，读终态正文、来源、限制和 Work 缺口。保留对[默认轻量对话](../reviews/2026-12-27-conversation-entry.md)的回归。
-- 先升级[Data Gateway](https://github.com/uukuguy/data-gateway/blob/067c9d6f77122db0b2cb70862ae413725f70ae07/docs/validation/2026-12-27-sample-window.md)，核对实例、授权工具、目录修订、`gateway-navigation/1`、回源协同和时序摘要适用范围。再同版重建 API、Worker、general-pi、前端和嵌入方 Copilot 包。保留实例配置、在途工作及回滚点。首次联调也需核对[此前 P0 验收项](../reviews/2026-12-27-p0-verification.md)。
+- 下一步在内网验收电网运行数据分析。云端回归只用 `synthetic-example`，量测后端关闭。记录目标实例的实际提供方、目录修订、计量口径和首个业务调用。对照[默认轻量对话](../reviews/2026-12-27-conversation-entry.md)、取数后写诗、单点与复杂研究。只在隔离实例模拟断流。重开会话核对正文、来源、限制与 Work 缺口，确认已成功节点没有重派，修复正文没有重复取数。
+- 先升级[Data Gateway](https://github.com/uukuguy/data-gateway/blob/146c76e5e296ba22321b883437dd66e8b73b33e8/docs/validation/2026-12-27-sample-window.md)，核对实例、授权工具、目录修订、`gateway-navigation/1`、回源协同和时序摘要适用范围。再同版重建 API、Worker、general-pi、前端和嵌入方 Copilot 包。保留实例配置、在途工作及回滚点。首次联调也需核对[此前 P0 验收项](../reviews/2026-12-27-p0-verification.md)。
 - `CAPSTONE_THIN_INITIAL_CONTEXT` 默认 `auto`。对符合条件的渐进工具入口缩减初始上下文，保留按配置档覆盖和 `0` 回退。观察多次查找相同指标、子任务重复读数与长输出，原题业务调用分别为 6、8 次，改问为 12 次。比较模型耗时并集，分开统计成功、受限和失败。
 - 启动前确认 API、Worker、general-pi 与前端同版，执行器发布 `capstone-conversation-entry/1`。常规直答在一次主请求中完成，不启动执行工作区或研究存储。工具目录按需打开，研究概览获准后才启动研究通道。旧客户端与旧草稿显式禁用工具时保留约束。
 - 静默 Work 在需要时才加载限域先验。实例级并发保护在 `instance_access.py`，合并本地未推送工作时核对同类实现。状态判定、表格复用与分页验证见[形式化验证说明](../../tools/harness_verification/README.md)。跨进程共享额度仍需网关侧单独安排，未统一前不要多副本并发回源。
