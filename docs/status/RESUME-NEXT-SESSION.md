@@ -1,11 +1,13 @@
 # Next-Session Handoff
 
-> Updated: 2026-12-27 +08:00 · `shared-agent` [PR #866](https://github.com/uukuguy/capstone/pull/866)，基于 `dev 624e1759f`（#865），实现 `290c69452`。用 `git log -1 -- docs/status/RESUME-NEXT-SESSION.md` 定位交接。未切换部署。
+> Updated: 2026-12-27 +08:00 · shared-agent，基于 dev `00c33956a`（[PR #866](https://github.com/uukuguy/capstone/pull/866)）。本轮实现 `981b5828d`，配套 Data Gateway main `067c9d6`。用 `git log -1 -- docs/status/RESUME-NEXT-SESSION.md` 核对交接。已做云端合成回归，未部署内网。
 
 ## TL;DR
 
-- 先读[默认轻量对话与内网复验](../reviews/2026-12-27-conversation-entry.md)。工作会话和 Copilot 直接发送普通文本。先用新会话和取数后的会话各测一次写诗、改写、解释，再核对目录、授权读取、复杂任务和取消。实际模型选择与端到端提速须在内网确认。
-- 本次只改 Capstone。若尚未部署上一轮，核对[P0 联调结果和内网复验清单](../reviews/2026-12-27-p0-verification.md)和[Data Gateway `4f71669` 的发布记录](https://github.com/uukuguy/data-gateway/blob/4f71669671090ad2ba98118c17b1f0dea221e653/docs/validation/2026-12-27-p0-release.md)。网关先升级，核对实例、授权工具、目录修订、`gateway-navigation/1` 与回源协同资源，再完整重建应用、Worker、general-pi 及前端。嵌入方同步 Copilot 包。保留两个实例的原配置、在途作业、结果和回滚点。
+- 先读[研究重试、正文交付与 Flash 对照](../reviews/2026-12-27-research-recovery.md)。[原始诊断](../reviews/2026-12-27-live-model-timing.md)中的并行目录失败、补跑后仍被旧失败阻塞、完整正式正文被误拒都已有回归。普通问答与同工作写诗各 1 次模型请求。单点从 7 次降到 4 次。原题两轮分别 24、18 次，改问 13 次。断流只补跑失败的负荷节点，14 次交付，成功兄弟没有重复派发。
+- 重点验收对接网关的电网运行数据分析。云端提供方为 `synthetic-example`，量测后端关闭。下一步在内网核对实际提供方、发布修订、配置口径、首个业务调用和生产实例的请求数分布。分别测试正常返回、断流和恢复，读终态正文、来源、限制和 Work 缺口。保留对[默认轻量对话](../reviews/2026-12-27-conversation-entry.md)的回归。
+- 先升级[Data Gateway](https://github.com/uukuguy/data-gateway/blob/067c9d6f77122db0b2cb70862ae413725f70ae07/docs/validation/2026-12-27-sample-window.md)，核对实例、授权工具、目录修订、`gateway-navigation/1`、回源协同和时序摘要适用范围。再同版重建 API、Worker、general-pi、前端和嵌入方 Copilot 包。保留实例配置、在途工作及回滚点。首次联调也需核对[此前 P0 验收项](../reviews/2026-12-27-p0-verification.md)。
+- `CAPSTONE_THIN_INITIAL_CONTEXT` 默认 `auto`。对符合条件的渐进工具入口缩减初始上下文，保留按配置档覆盖和 `0` 回退。观察多次查找相同指标、子任务重复读数与长输出，原题业务调用分别为 6、8 次，改问为 12 次。比较模型耗时并集，分开统计成功、受限和失败。
 - 启动前确认 API、Worker、general-pi 与前端同版，执行器发布 `capstone-conversation-entry/1`。常规直答在一次主请求中完成，不启动执行工作区或研究存储。工具目录按需打开，研究概览获准后才启动研究通道。旧客户端与旧草稿显式禁用工具时保留约束。
 - 静默 Work 在需要时才加载限域先验。实例级并发保护在 `instance_access.py`，合并本地未推送工作时核对同类实现。状态判定、表格复用与分页验证见[形式化验证说明](../../tools/harness_verification/README.md)。跨进程共享额度仍需网关侧单独安排，未统一前不要多副本并发回源。
 - 发布前检查后台、Worker 与通用 Pi 能通过已配置的内部服务地址直连，不依赖环境代理或跳转。检查主机内核能安装完整的 `nft` 规则，确认通用 Pi 的低权限任务只访问获准目标。核对双 Worker 领取、转交和中断后的终态与证据。旧租约不得再次完成。向 `main` 发布前另行复核已存在的模拟器保护清单差异。

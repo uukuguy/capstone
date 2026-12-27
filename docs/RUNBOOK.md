@@ -179,6 +179,10 @@ HTTP 服务只监听 loopback，首次启动在忽略的 `.capstone-agent/` 状�
 
 按[分层验收清单](reviews/2026-12-27-conversation-entry.md)核对首轮主请求、工具回执和研究启动时机。单看页面最终答复无法判断实际链路。
 
+通用执行器默认 `CAPSTONE_THIN_INITIAL_CONTEXT=auto`。渐进对话已经打开授权目录、具备应用策略并使用自适应执行时，按需加载指南和工具定义。深度研究、Mission 和调试工具保留原有上下文。可在 general-pi 上设 `0` 关闭默认精简，或用 `CAPSTONE_THIN_CONTEXT_PROFILES` 为已注册的模型档设置布尔覆盖值。配置档覆盖优先。重建执行器后用新任务检查实际生效的上下文和目录。
+
+接入网关先核对真实提供方、发布修订和小窗读数。按[同题对照与断流恢复清单](reviews/2026-12-27-research-recovery.md)检查同一执行修订是否重复派发，确认结果已保存、终态正文可读并且未决项仍可见。若 `limitation_code=reader_answer_unconfirmed`，保留当前会话、文件与已执行指令回执，先核对原任务的恢复状态。不要直接重跑含写操作的任务。
+
 ### Agent session goals
 
 On a build that includes Agent goal mode, enter `/goal <objective>` in the existing
