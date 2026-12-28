@@ -1137,3 +1137,97 @@ test('independent selection projects only currently admitted planning stages wit
   assert.deepEqual(displayed({opened:true,phase:'active'}),names.filter(n=>n!=='agent_research_plan'));
   assert.deepEqual(project({opened:false,independent:true},['bash']),[{name:'bash'}]);
 });
+
+test('running job receipt compacts noisy recent_attempts while preserving restoreToolResult bytes',async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'capstone-poll-compact-'));
+  try{
+    const {boundToolResult,restoreToolResult,projectObservationHistory}=await import('../../src/capstone_agent/resources/tool-result-context.mjs');
+    const attempts=Array.from({length:20},(_,i)=>({id:'att-'+i,shard:i,state:'committed',created:1700000000+i,updated:1700000001+i}));
+    const mkPayload=(completed,state='running',status='partial')=>JSON.stringify({
+      structuredContent:{status,data:{job_id:'job-compact-1',state,completed_shards:completed,total_shards:120,
+        point_count:completed*360,recent_attempts:attempts}},
+    });
+    const raw1=mkPayload(20);
+    const bounded1=await boundToolResult(
+      {content:[{type:'text',text:raw1}],isError:false},
+      {cwd:dir,toolName:'data_gateway_get_national_measurement_query',callId:'poll-1',retain:true,maxChars:24000,projectStructured:true},
+    );
+    const envelope1=JSON.parse(bounded1.content[0].text);
+    assert.equal(envelope1.preview_truncated,true);
+    assert.equal(envelope1.preview.data.completed_shards,20);
+    assert.deepEqual(envelope1.preview.data.recent_attempts,{preview_type:'array',total_items:20});
+    assert.equal(restoreToolResult(bounded1).content[0].text,raw1);
+
+    const raw2=mkPayload(60);
+    const bounded2=await boundToolResult(
+      {content:[{type:'text',text:raw2}],isError:false},
+      {cwd:dir,toolName:'data_gateway_get_national_measurement_query',callId:'poll-2',retain:true,maxChars:24000,projectStructured:true},
+    );
+    const history=[
+      {role:'toolResult',toolName:'data_gateway_get_national_measurement_query',toolCallId:'poll-1',isError:false,content:bounded1.content},
+      {role:'toolResult',toolName:'data_gateway_get_national_measurement_query',toolCallId:'poll-2',isError:false,content:bounded2.content},
+    ];
+    const projected=projectObservationHistory(history,{recentPreviews:6});
+    const older=JSON.parse(projected[0].content[0].text);
+    const newer=JSON.parse(projected[1].content[0].text);
+    assert.equal(older.superseded_by_newer_poll,true);
+    assert.equal(older.job_id,'job-compact-1');
+    assert.equal(older.completed_shards,20);
+    assert.equal(newer.superseded_by_newer_poll,undefined);
+    assert.equal(newer.preview.data.completed_shards,60);
+  }finally{
+    await rm(dir,{recursive:true,force:true});
+  }
+});
+
+test('gateway decisionContext emits job_progress ETA and empty_directory_hint',async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'capstone-gw-hints-'));
+  try{
+    const {createDataGatewayTools}=await import('../../src/capstone_agent/resources/general-data-gateway.mjs');
+    const makeCfg=(toolName,resultObj)=>({
+      toolResultCwd:dir,deadlineAt:Date.now()+60000,
+      applicationPolicy:{allowed_tools:[toolName,'agent_observation_read']},
+      dataGateway:{
+        url:'http://gateway.test/call',grant:'g-1',taskId:'t-1',
+        catalog:{revision:'rev-1',tool_hashes:{[toolName]:'h-1'},tools:{[toolName]:{name:toolName,inputSchema:{type:'object'},annotations:{readOnlyHint:true}}}},
+      },
+    });
+    const fetchMock=resultObj=>async()=>({ok:true,json:async()=>({
+      result_json:JSON.stringify({structuredContent:resultObj}),is_error:false,
+      observation:{kind:'external_gateway_observation',task_id:'t-1',tool_call_id:'c-1',tool:Object.keys(cfgRef.dataGateway.catalog.tools)[0],catalog_revision:'rev-1',tool_schema_sha256:'h-1'},
+    })});
+    let cfgRef=makeCfg('data_gateway_get_national_measurement_query');
+    const [pollTool]=createDataGatewayTools(cfgRef,{fetchImpl:fetchMock({status:'partial',data:{
+      job_id:'job-eta',state:'running',completed_shards:60,total_shards:120,
+      recent_attempts:[{shard:58,updated:100},{shard:59,updated:102},{shard:60,updated:104}],
+    }}),cwd:dir});
+    const pollRes=await pollTool.execute('c-1',{job_id:'job-eta'});
+    const pollHints=JSON.parse(pollRes.content[1].text);
+    assert.equal(pollHints.job_progress.completed_shards,60);
+    assert.equal(pollHints.job_progress.remaining_shards,60);
+    assert.equal(pollHints.job_progress.percent,50);
+    assert.equal(pollHints.job_progress.observed_shards_per_second,0.5);
+    assert.equal(pollHints.job_progress.estimated_remaining_seconds,120);
+
+    cfgRef=makeCfg('data_gateway_search_national_directory');
+    const [dirTool]=createDataGatewayTools(cfgRef,{fetchImpl:fetchMock({status:'ok',data:{rows:[],query_hits:[{query:'x',returned:0}]}}),cwd:dir});
+    const dirRes=await dirTool.execute('c-1',{kind:'tables',queries:['x']});
+    const dirHints=JSON.parse(dirRes.content[1].text);
+    assert.match(dirHints.empty_directory_hint,/0 rows matched in table directory/);
+  }finally{
+    await rm(dir,{recursive:true,force:true});
+  }
+});
+
+test('silentDiscovery first search returns published_names and keeps follow tool available with historical observations',async()=>{
+  const {controller:c}=fixture({appendLoads:true,offerNamesOnFirstSearch:true,initialNames:[]});
+  const search=c.tools[0];
+  const first=JSON.parse((await search.execute('s-1',{query:'source_0'})).content[0].text);
+  assert.ok(Array.isArray(first.published_names)&&first.published_names.length>0);
+
+  const cfg={thinInitialContext:true,selectedGatewayObservations:[{tool:'r',tool_call_id:'c1',path:'/tmp/x',sha256:'0'.repeat(64)}],
+    applicationPolicy:{allowed_tools:['agent_gateway_follow','agent_tool_search','agent_tool_load','registered_read']},
+    dataGateway:{silentDiscovery:true,catalog:{tools:{registered_read:{name:'published_read',inputSchema:{type:'object'}}}}}};
+  const {customTools}=host.applicationToolOptions(cfg,[]);
+  assert.ok(customTools.some(t=>t.name==='agent_gateway_follow'));
+});

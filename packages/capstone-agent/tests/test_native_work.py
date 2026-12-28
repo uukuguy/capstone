@@ -6272,3 +6272,45 @@ def test_pinned_answer_only_answer_and_hostile_call_have_no_execution(tmp_path, 
         pass  # Rejection after the first provider reply is allowed.
     assert len(sent) == 1 and not sent[0].get("tools")
     assert not marker.exists()
+
+
+def test_denoise_gateway_value_strips_recent_attempts_and_keeps_count():
+    from capstone_agent.native_work import _denoise_gateway_value
+
+    raw = {
+        "status": "partial",
+        "data": {
+            "job_id": "j1",
+            "state": "running",
+            "completed_shards": 79,
+            "total_shards": 120,
+            "recent_attempts": [{"id": f"a{i}", "shard": i} for i in range(20)],
+            "attempts_truncated": True,
+        },
+        "provenance": {"request_id": "req-1", "service_bus_calls": {"attempt_count": 20}},
+    }
+    cleaned = _denoise_gateway_value(raw)
+    assert "recent_attempts" not in cleaned["data"]
+    assert "attempts_truncated" not in cleaned["data"]
+    assert cleaned["data"]["recent_attempts_count"] == 20
+    assert cleaned["data"]["completed_shards"] == 79
+    assert "service_bus_calls" not in cleaned["provenance"]
+
+
+def test_selected_gateway_observation_summary_preserves_admitted_calls_shape():
+    from capstone_agent.general_pi_server import _summarize_historical_gateway_observation
+
+    job_raw = json.dumps({
+        "structuredContent": {
+            "status": "partial",
+            "data": {"job_id": "job-99", "state": "running", "completed_shards": 40, "total_shards": 120, "point_count": 14400},
+        }
+    })
+    assert _summarize_historical_gateway_observation(job_raw) == {
+        "status": "partial", "state": "running", "job_id": "job-99",
+        "completed_shards": 40, "total_shards": 120, "point_count": 14400,
+    }
+    empty_raw = json.dumps({"structuredContent": {"status": "ok", "data": {"rows": []}}})
+    assert _summarize_historical_gateway_observation(empty_raw) == {"status": "ok", "empty_rows": True}
+    rows_raw = json.dumps({"structuredContent": {"status": "ok", "data": {"rows": [{"ID": "1"}, {"ID": "2"}]}}})
+    assert _summarize_historical_gateway_observation(rows_raw) == {"status": "ok", "rows_count": 2}

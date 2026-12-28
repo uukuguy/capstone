@@ -251,14 +251,14 @@ def test_contract_snapshot_files_preserve_bytes_hashes_and_readonly_modes(tmp_pa
     assert manifest.stat().st_mode & 0o222 == 0
 
 
-def access(extra_tools=(), schemas=None):
+def access(extra_tools=(), schemas=None, managed_job_wait_seconds=None):
     catalog = {'revision': 'a' * 64, 'tools': {'data_gateway_discover_data_capabilities': {}},
                'tool_hashes': {'data_gateway_discover_data_capabilities': 'b' * 64}}
     for tool in extra_tools:
         catalog['tools'][tool] = {}
         catalog['tool_hashes'][tool] = 'd' * 64
     catalog['tools'].update(schemas or {})
-    resource = DataGatewayAccess(Client(), catalog)
+    resource = DataGatewayAccess(Client(), catalog, managed_job_wait_seconds=managed_job_wait_seconds)
     resource.bind('task-1', 'attempt-1', set(catalog['tools']))
     return resource
 
@@ -1325,3 +1325,165 @@ def test_discovery_cannot_bypass_stop_with_defaults_or_singleton_batch():
     asyncio.run(ask(3, business_goal='负荷', business_scope='调度口径'))
     asyncio.run(ask(4, business_goal='负荷', choice_page=2))
     assert len(sent) == 3
+
+
+def test_managed_job_wait_polls_until_terminal_and_emits_progress():
+    name = request()['name']
+    resource = access(schemas={name: {'name': 'get_national_measurement_query',
+        'annotations': {'readOnlyHint': True, 'idempotentHint': True, 'destructiveHint': False}}},
+        managed_job_wait_seconds=10.0)
+    progress_events = []
+    resource._tasks['task-1']['progress_observer'] = progress_events.append
+    replies = [
+        {'isError': False, 'structuredContent': {'status': 'partial', 'data': {
+            'job_id': 'job-42', 'state': 'running', 'completed_shards': 20, 'total_shards': 120,
+            'point_count': 7200, 'committed_evidence_pages': 20, 'source_calls': 21, 'poll_after_seconds': 0}}},
+        {'isError': False, 'structuredContent': {'status': 'partial', 'data': {
+            'job_id': 'job-42', 'state': 'running', 'completed_shards': 60, 'total_shards': 120,
+            'point_count': 21600, 'committed_evidence_pages': 60, 'source_calls': 61, 'poll_after_seconds': 0}}},
+        {'isError': False, 'structuredContent': {'status': 'ok', 'data': {
+            'job_id': 'job-42', 'state': 'succeeded', 'completed_shards': 120, 'total_shards': 120,
+            'point_count': 43200, 'committed_evidence_pages': 120, 'source_calls': 120}}},
+    ]
+    calls = []
+    async def poll(tool_name, arguments, catalog):
+        calls.append(dict(arguments))
+        return replies[len(calls) - 1]
+    resource.client.call = poll
+    response = asyncio.run(resource.call('task-1', dict(request(), call_id='poll-1',
+        arguments={'job_id': 'job-42', 'wait_seconds': 15})))
+    assert len(calls) == 3
+    assert all(c == {'job_id': 'job-42', 'wait_seconds': 15} for c in calls)
+    parsed = __import__('json').loads(response['result_json'])
+    assert parsed['structuredContent']['status'] == 'ok'
+    assert parsed['structuredContent']['data']['state'] == 'succeeded'
+    assert parsed['structuredContent']['data']['completed_shards'] == 120
+    assert [e['completed_shards'] for e in progress_events] == [20, 60]
+    assert resource._tasks['task-1']['diagnostic_calls'][-1]['managed_poll_count'] == 3
+
+
+def test_managed_job_wait_stops_on_stall_and_transient_vs_permanent_pause():
+    name = request()['name']
+    # Stall circuit breaker: 2 non-advancing polls stop immediately.
+    resource = access(schemas={name: {'name': 'get_national_measurement_query',
+        'annotations': {'readOnlyHint': True, 'idempotentHint': True, 'destructiveHint': False}}},
+        managed_job_wait_seconds=10.0)
+    calls = 0
+    async def stalled(tool_name, arguments, catalog):
+        nonlocal calls
+        calls += 1
+        return {'isError': False, 'structuredContent': {'status': 'partial', 'data': {
+            'job_id': 'job-stall', 'state': 'running', 'completed_shards': 50, 'total_shards': 120,
+            'point_count': 18000, 'committed_evidence_pages': 50, 'source_calls': 50, 'poll_after_seconds': 0}}}
+    resource.client.call = stalled
+    res = asyncio.run(resource.call('task-1', dict(request(), call_id='stall-1',
+        arguments={'job_id': 'job-stall', 'wait_seconds': 15})))
+    assert calls == 3  # initial + 2 stalled checks
+    assert __import__('json').loads(res['result_json'])['structuredContent']['data']['state'] == 'running'
+
+    # Errored paused state stops immediately without extra retry.
+    resource2 = access(schemas={name: {'name': 'get_national_measurement_query',
+        'annotations': {'readOnlyHint': True, 'idempotentHint': True, 'destructiveHint': False}}},
+        managed_job_wait_seconds=10.0)
+    pause_calls = 0
+    async def paused_err(tool_name, arguments, catalog):
+        nonlocal pause_calls
+        pause_calls += 1
+        if pause_calls == 1:
+            return {'isError': False, 'structuredContent': {'status': 'partial', 'data': {
+                'job_id': 'job-p', 'state': 'running', 'completed_shards': 50, 'total_shards': 120,
+                'poll_after_seconds': 0}}}
+        return {'isError': False, 'structuredContent': {'status': 'partial', 'data': {
+            'job_id': 'job-p', 'state': 'paused', 'completed_shards': 50, 'total_shards': 120,
+            'error': 'rate_limited'}}}
+    resource2.client.call = paused_err
+    res2 = asyncio.run(resource2.call('task-1', dict(request(), call_id='pause-err-1',
+        arguments={'job_id': 'job-p', 'wait_seconds': 15})))
+    assert pause_calls == 2
+    assert __import__('json').loads(res2['result_json'])['structuredContent']['data']['state'] == 'paused'
+
+
+def test_managed_job_wait_skipped_without_wait_seconds_or_cancelled():
+    name = request()['name']
+    resource = access(schemas={name: {'name': 'get_national_measurement_query',
+        'annotations': {'readOnlyHint': True, 'idempotentHint': True, 'destructiveHint': False}}},
+        managed_job_wait_seconds=10.0)
+    seen = 0
+    async def running(tool_name, arguments, catalog):
+        nonlocal seen
+        seen += 1
+        return {'isError': False, 'structuredContent': {'status': 'partial', 'data': {
+            'job_id': 'job-nowait', 'state': 'running', 'completed_shards': seen, 'total_shards': 120,
+            'poll_after_seconds': 1}}}
+    resource.client.call = running
+    asyncio.run(resource.call('task-1', dict(request(), call_id='nw-1', arguments={'job_id': 'job-nowait', 'wait_seconds': 0})))
+    assert seen == 1
+    asyncio.run(resource.call('task-1', dict(request(), call_id='nw-2', arguments={'job_id': 'job-nowait'})))
+    assert seen == 2
+
+    # Cancellation during managed sleep propagates cleanly.
+    async def run_cancel():
+        task = asyncio.create_task(resource.call('task-1', dict(request(), call_id='cancel-1',
+            arguments={'job_id': 'job-nowait', 'wait_seconds': 15})))
+        await asyncio.sleep(0.05)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    asyncio.run(run_cancel())
+    assert resource._tasks['task-1']['diagnostic_calls'][-1]['status'] == 'cancelled'
+
+
+def test_managed_job_wait_preserves_partial_on_poll_error_and_rechecks_transient_pause():
+    import json as _json
+    name = request()['name']
+
+    # Poll error on subsequent check keeps previously verified partial receipt.
+    resource = access(schemas={name: {'name': 'get_national_measurement_query',
+        'annotations': {'readOnlyHint': True, 'idempotentHint': True, 'destructiveHint': False}}},
+        managed_job_wait_seconds=10.0)
+    calls = 0
+    async def fail_on_second(tool_name, arguments, catalog):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return {'isError': False, 'structuredContent': {'status': 'partial', 'data': {
+                'job_id': 'job-err', 'state': 'running', 'completed_shards': 30, 'total_shards': 120,
+                'point_count': 10800, 'poll_after_seconds': 0}}}
+        raise GatewayError('gateway_transport_failed')
+    resource.client.call = fail_on_second
+    res = asyncio.run(resource.call('task-1', dict(request(), call_id='err-keep-1',
+        arguments={'job_id': 'job-err', 'wait_seconds': 15})))
+    assert calls == 2
+    saved = _json.loads(res['result_json'])['structuredContent']['data']
+    assert saved['state'] == 'running' and saved['completed_shards'] == 30
+    assert resource._tasks['task-1']['diagnostic_calls'][-1]['managed_poll_error'] == 'gateway_transport_failed'
+
+    # Error-free transient pause rechecks once after 2s and resumes to succeeded.
+    resource2 = access(schemas={name: {'name': 'get_national_measurement_query',
+        'annotations': {'readOnlyHint': True, 'idempotentHint': True, 'destructiveHint': False}}},
+        managed_job_wait_seconds=10.0)
+    seq = [
+        {'isError': False, 'structuredContent': {'status': 'partial', 'data': {
+            'job_id': 'job-tp', 'state': 'running', 'completed_shards': 50, 'total_shards': 120,
+            'poll_after_seconds': 0}}},
+        {'isError': False, 'structuredContent': {'status': 'partial', 'data': {
+            'job_id': 'job-tp', 'state': 'paused', 'completed_shards': 50, 'total_shards': 120,
+            'error': None, 'failure': None}}},
+        {'isError': False, 'structuredContent': {'status': 'partial', 'data': {
+            'job_id': 'job-tp', 'state': 'running', 'completed_shards': 80, 'total_shards': 120,
+            'poll_after_seconds': 0}}},
+        {'isError': False, 'structuredContent': {'status': 'ok', 'data': {
+            'job_id': 'job-tp', 'state': 'succeeded', 'completed_shards': 120, 'total_shards': 120}}},
+    ]
+    idx = 0
+    async def transient_pause(tool_name, arguments, catalog):
+        nonlocal idx
+        out = seq[idx]
+        idx += 1
+        return out
+    resource2.client.call = transient_pause
+    res2 = asyncio.run(resource2.call('task-1', dict(request(), call_id='tp-1',
+        arguments={'job_id': 'job-tp', 'wait_seconds': 15})))
+    assert idx == 4
+    final = _json.loads(res2['result_json'])['structuredContent']
+    assert final['status'] == 'ok' and final['data']['state'] == 'succeeded'

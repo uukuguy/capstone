@@ -188,11 +188,67 @@ function resolutionPreview(source,callId){
     actions_pointer:provenance.next_actions?.length?'/provenance/next_actions':undefined}};
 }
 
+const COMPACT_JOB_STATES=new Set(['running','queued','paused']);
+function jobPollSummary(source){
+  if(!source||typeof source!=='object'||Array.isArray(source))return null;
+  const data=source.data;
+  if(!data||typeof data!=='object'||Array.isArray(data))return null;
+  const jobId=typeof data.job_id==='string'&&data.job_id?data.job_id
+    :typeof data.job_ref==='string'&&data.job_ref?data.job_ref:null;
+  if(!jobId)return null;
+  const state=typeof data.state==='string'?data.state:null;
+  const status=typeof source.status==='string'?source.status:null;
+  const summary={job_id:jobId};
+  if(status)summary.status=status;
+  if(state)summary.state=state;
+  for(const key of ['completed_shards','total_shards','point_count']){
+    if(Number.isSafeInteger(data[key])&&data[key]>=0)summary[key]=data[key];
+  }
+  return summary;
+}
+function isNoisyJobReceipt(source,rawSize){
+  if(!source||typeof source!=='object'||Array.isArray(source))return false;
+  const data=source.data;
+  if(!data||typeof data!=='object'||Array.isArray(data))return false;
+  const hasJob=Boolean((typeof data.job_id==='string'&&data.job_id)||(typeof data.job_ref==='string'&&data.job_ref));
+  const progressing=source.status==='partial'&&COMPACT_JOB_STATES.has(data.state)&&hasJob;
+  const bulkyAttempts=Array.isArray(data.recent_attempts)&&data.recent_attempts.length>3&&rawSize>3000;
+  return progressing||bulkyAttempts;
+}
+function compactJobPreviewSource(source){
+  if(!source||typeof source!=='object'||Array.isArray(source))return source;
+  const data=source.data;
+  if(!data||typeof data!=='object'||Array.isArray(data))return source;
+  const nextData={...data};
+  let changed=false;
+  if(Array.isArray(data.recent_attempts)&&data.recent_attempts.length>3){
+    nextData.recent_attempts={preview_type:'array',total_items:data.recent_attempts.length};
+    changed=true;
+  }
+  if(source.status==='partial'&&COMPACT_JOB_STATES.has(data.state)&&Array.isArray(data.points)&&data.points.length>3){
+    nextData.points={preview_type:'array',total_items:data.points.length,sample:data.points.slice(0,3),omitted_items:data.points.length-3};
+    changed=true;
+  }
+  return changed?{...source,data:nextData}:source;
+}
+
 export async function boundToolResult(result,{cwd=process.cwd(),toolName,callId,storageCallId=callId,maxChars=6000,retain=false,reader,projectStructured=false}={}){
   if(!Number.isSafeInteger(maxChars)||maxChars<1500)throw new Error('Invalid tool result context budget');
   const size=content=>reader?Buffer.byteLength(JSON.stringify(content)):JSON.stringify(content).length;
   const rawSize=size(result.content??[]);
   let needsPreview=rawSize>maxChars;
+  let parsedEarlySource=null;
+  if(!needsPreview){
+    const rawParts=(result.content??[]).filter(part=>part.type==='text').map(part=>part.text);
+    if(rawParts.length===1&&rawParts[0].trimStart().startsWith('{')){
+      try{
+        const rawJson=JSON.parse(rawParts[0]);
+        const s=rawJson?.structuredContent;
+        parsedEarlySource=s&&typeof s==='object'&&Object.keys(s).length?s:rawJson;
+        if(isNoisyJobReceipt(parsedEarlySource,rawSize))needsPreview=true;
+      }catch{}
+    }
+  }
   if(!needsPreview&&!retain)return result;
   const body=(result.content??[]).filter(part=>part.type==='text').map(part=>part.text).join('\n');
   // Non-text observations have their own native image handling.
@@ -217,10 +273,11 @@ export async function boundToolResult(result,{cwd=process.cwd(),toolName,callId,
   const fullResult={path,sha256:digest(body),size_bytes:Buffer.byteLength(body),tool:toolName,call_id:callId,base_pointer:basePointer};
   issuedObservationRefs.add(referenceKey(fullResult));
   const saved={reference:fullResult,base_pointer:basePointer};
+  const noisyJob=isNoisyJobReceipt(source,rawSize);
   const projectedContent=projectStructured&&extension==='json'&&source!==value&&Array.isArray(value?.content)
     ?[{type:'text',text:JSON.stringify(source)}]:null;
   if(projectedContent){
-    needsPreview=size(projectedContent)>maxChars;
+    needsPreview=noisyJob||size(projectedContent)>maxChars;
     if(!needsPreview)return {...result,content:projectedContent,[originalResult]:result,[savedResult]:saved};
   }else if(!needsPreview){
     return {...result,[savedResult]:saved};
@@ -239,7 +296,7 @@ export async function boundToolResult(result,{cwd=process.cwd(),toolName,callId,
   if(decision)envelope.navigation={decision,repeat_same_input:false,
     ...(decision==='invalid'?{}:{requires_choice:source.provenance.navigation.requires_choice,
       action_count:source.provenance.navigation.action_count})};
-  let previewSource=source;
+  let previewSource=compactJobPreviewSource(source);
   if(resolution){
     // The provider repeats its static directory on individual resolutions.
     // Keep it for discovery and saved reads. Preserve the current choices,
@@ -447,16 +504,40 @@ export function projectObservationHistory(messages,{recentPreviews=6,maxPreviewC
     throw new Error('Invalid observation history context budget');
   let recent=0,changed=false;
   const projected=[...messages];
+  const seenJobPolls=new Set();
   for(let i=messages.length-1;i>=0;i--){
     const message=messages[i],part=message.content?.[0];
     if(message.role!=='toolResult'||message.isError===true||part?.type!=='text')continue;
     let envelope;
     try{envelope=JSON.parse(part.text);}catch{continue;}
+    const candidateSource=envelope?.preview_truncated===true&&envelope.preview&&typeof envelope.preview==='object'
+      ?envelope.preview
+      :(envelope?.structuredContent&&typeof envelope.structuredContent==='object'?envelope.structuredContent:envelope);
+    const jobInfo=jobPollSummary(candidateSource);
     const full=envelope?.full_result;
-    if(envelope?.preview_truncated!==true||!full||full.tool!==message.toolName||full.call_id!==message.toolCallId||
-      typeof full.path!=='string'||!/(?:^|\/)\.observations\/[a-f0-9]{64}\.(?:json|txt)$/.test(full.path)||
-      !/^[a-f0-9]{64}$/.test(full.sha256??'')||!Number.isSafeInteger(full.size_bytes)||full.size_bytes<0||
-      !issuedObservationRefs.has(referenceKey(full)))continue;
+    const hasValidFull=Boolean(envelope?.preview_truncated===true&&full&&full.tool===message.toolName&&full.call_id===message.toolCallId&&
+      typeof full.path==='string'&&/(?:^|\/)\.observations\/[a-f0-9]{64}\.(?:json|txt)$/.test(full.path)&&
+      /^[a-f0-9]{64}$/.test(full.sha256??'')&&Number.isSafeInteger(full.size_bytes)&&full.size_bytes>=0&&
+      issuedObservationRefs.has(referenceKey(full)));
+    if(jobInfo&&typeof message.toolName==='string'){
+      const pollKey=message.toolName+'\0'+jobInfo.job_id;
+      const isProgress=jobInfo.status==='partial'||COMPACT_JOB_STATES.has(jobInfo.state);
+      if(seenJobPolls.has(pollKey)&&isProgress){
+        const placeholder={
+          superseded_by_newer_poll:true,
+          ...jobInfo,
+          ...(hasValidFull?{preview_truncated:true,history_preview_compacted:true,full_result:full}:{}),
+        };
+        const text=JSON.stringify(placeholder);
+        if(Buffer.byteLength(text)<Buffer.byteLength(part.text)){
+          projected[i]={...message,content:[{...part,text},...message.content.slice(1)]};
+          changed=true;
+        }
+        continue;
+      }
+      seenJobPolls.add(pollKey);
+    }
+    if(!hasValidFull)continue;
     if(recent++<recentPreviews)continue;
     if(referenceOnly){
       const reference={

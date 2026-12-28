@@ -311,6 +311,8 @@ _NOISE_DATA_KEYS = frozenset({
     "maximum_points_per_source_shard",
     "metric_defaults_version",
     "background_workers",
+    "recent_attempts",
+    "attempts_truncated",
 })
 
 
@@ -323,7 +325,11 @@ def _denoise_gateway_value(value):
         prov = {k: v for k, v in cleaned["provenance"].items() if k != "service_bus_calls"}
         cleaned["provenance"] = prov
     if isinstance(cleaned.get("data"), dict):
-        cleaned["data"] = {k: v for k, v in cleaned["data"].items() if k not in _NOISE_DATA_KEYS}
+        raw_data = cleaned["data"]
+        next_data = {k: v for k, v in raw_data.items() if k not in _NOISE_DATA_KEYS}
+        if isinstance(raw_data.get("recent_attempts"), list):
+            next_data["recent_attempts_count"] = len(raw_data["recent_attempts"])
+        cleaned["data"] = next_data
     if isinstance(cleaned.get("structuredContent"), dict):
         cleaned["structuredContent"] = _denoise_gateway_value(cleaned["structuredContent"])
     if isinstance(cleaned.get("content"), list):

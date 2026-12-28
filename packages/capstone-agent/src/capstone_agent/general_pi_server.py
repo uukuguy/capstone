@@ -745,6 +745,41 @@ class WorkReply(NamedTuple):
     usage: Mapping
 
 
+def _summarize_historical_gateway_observation(raw: str) -> dict[str, Any]:
+    """Extract bounded, non-sensitive status metadata for continuation selection."""
+    try:
+        parsed = json.loads(raw)
+    except (ValueError, TypeError):
+        return {}
+    if not isinstance(parsed, dict):
+        return {}
+    source = parsed.get('structuredContent') if isinstance(parsed.get('structuredContent'), dict) else parsed
+    data = source.get('data') if isinstance(source.get('data'), dict) else {}
+    summary: dict[str, Any] = {}
+    status = source.get('status')
+    if isinstance(status, str) and len(status) <= 32:
+        summary['status'] = status
+    state = data.get('state')
+    if isinstance(state, str) and len(state) <= 32:
+        summary['state'] = state
+    for key in ('job_id', 'job_ref'):
+        val = data.get(key)
+        if isinstance(val, str) and 0 < len(val) <= 128:
+            summary['job_id'] = val
+            break
+    for key in ('completed_shards', 'total_shards', 'point_count'):
+        val = data.get(key)
+        if type(val) is int and val >= 0:
+            summary[key] = val
+    rows = data.get('rows')
+    if isinstance(rows, list):
+        if len(rows) == 0:
+            summary['empty_rows'] = True
+        else:
+            summary['rows_count'] = len(rows)
+    return summary
+
+
 class GeneralPiHost:
     def __init__(self, *, root: Path, identity: dict, run_task: Callable,
                  max_tasks: int | None = None, max_records: int | None = None, retention_seconds: float | None = None,
@@ -2489,9 +2524,11 @@ class NativeTaskRunner:
                     remaining -= size
                     path = root / (str(len(observations)) + '.json')
                     selected_gateway_files.append((path, raw))
+                    obs_summary = _summarize_historical_gateway_observation(raw)
                     observations.append({'tool': tool, 'tool_call_id': call_id, 'path': str(path),
                                          'sha256': sha256(raw.encode()).hexdigest(),
-                                         **({'arguments_sha256': request_digest} if request_digest else {})})
+                                         **({'arguments_sha256': request_digest} if request_digest else {}),
+                                         **({'summary': obs_summary} if obs_summary else {})})
             if response_losses:
                 sdk_config['contextFiles'].append({
                     'path': 'selected-gateway-recovery',
@@ -2507,9 +2544,24 @@ class NativeTaskRunner:
                 policy = sdk_config['applicationPolicy']
                 sdk_config['applicationPolicy'] = {**policy, 'allowed_tools': [
                     *policy['allowed_tools'], 'agent_gateway_follow']}
+                call_summaries = {
+                    item['tool_call_id']: s
+                    for item in observations
+                    if (s := item.get('summary'))
+                }
+                # Keep admitted_calls shape intact for strict consumers; attach optional status map separately.
+                listing = {
+                    'admitted_calls': [{key: item[key] for key in ('tool', 'tool_call_id')}
+                                       for item in observations],
+                    **({'call_summaries': call_summaries} if call_summaries else {}),
+                    'unavailable_count': len(unavailable),
+                    'unavailable_call_ids': unavailable,
+                    'omitted_for_budget_count': deferred,
+                }
                 sdk_config['contextFiles'].append({
                     'path': 'selected-gateway-observations',
                     'content': 'Read the listed authorized historical gateway calls by their call IDs. '
+                               'Use call_summaries first to pick the latest call with a job_id or target rows and skip empty_rows: true or superseded polls. '
                                'Use agent_observation_read with historical_call_id and pointers to read several exact JSON fields together. '
                                'Use slash-prefixed JSON pointers such as /data and /provenance/request_id. '
                                'Omit the envelope prefix and use the call ID exactly as listed. '
@@ -2518,13 +2570,7 @@ class NativeTaskRunner:
                                'When a requested continuation has no available original action, report the gap and stop that continuation. '
                                'A continuation request does not authorize reconstructing its arguments, catalog probes, or a substitute query. '
                                'Other independent new queries remain available when requested.\n'
-                               + json.dumps({
-                                   'admitted_calls': [{key: item[key] for key in ('tool', 'tool_call_id')}
-                                                      for item in observations],
-                                   'unavailable_count': len(unavailable),
-                                   'unavailable_call_ids': unavailable,
-                                   'omitted_for_budget_count': deferred,
-                               }, ensure_ascii=False),
+                               + json.dumps(listing, ensure_ascii=False),
                 })
         return selected_gateway_files
 
@@ -2974,6 +3020,7 @@ class NativeTaskRunner:
         self.task_resource_inputs[request.task_id]=inputs
         process = None
         work_port = None
+        work_port_holder: list[Any] = [None]
         entry = None
         try:
             role = 'direct_pi' if request.entrypoint == 'direct' else 'delegated_pi'
@@ -3153,13 +3200,29 @@ class NativeTaskRunner:
                     task_catalog = gateway_publication['catalog']
                     map_observer, dossier_observer, registered_dispatch = self._gateway_observers(
                         request, document, frozen_gateway)
+
+                    def _job_progress_observer(event: dict[str, Any]) -> None:
+                        port = work_port_holder[0]
+                        if port is None:
+                            return
+                        completed = event.get('completed_shards')
+                        if type(completed) is not int:
+                            return
+                        port.updates.job_progress(
+                            completed,
+                            event.get('total_shards'),
+                            point_count=event.get('point_count'),
+                            through=max(1, int(getattr(port, 'through', 1) or 1)),
+                        )
+
                     task_gateway.bind(request.task_id, request.parent_attempt_id, admitted_gateway, catalog=task_catalog,
                         diagnostics=research_diagnostics(
                             None if request.research_binding is None else request.to_document()['research_binding'],
                             request.parent_attempt_id) or attempt_diagnostics(request.parent_attempt_id),
                         **({'map_observer': map_observer} if map_observer is not None else {}),
                         **({'dossier_observer': dossier_observer} if dossier_observer is not None else {}),
-                        **({'registered_dispatch': registered_dispatch} if registered_dispatch is not None else {}))
+                        **({'registered_dispatch': registered_dispatch} if registered_dispatch is not None else {}),
+                        progress_observer=_job_progress_observer)
                     saved_operations = (document.get('structural_context') or {}).get('gateway_operations')
                     if saved_operations is not None and saved_operations['binding'] == frozen_gateway:
                         task_gateway.restore_operations(request.task_id, frozen_gateway, saved_operations)
@@ -3378,6 +3441,7 @@ class NativeTaskRunner:
                 from .native_work import configure_work
                 work_port = configure_work(self.root, request, sdk_config, self.task_gateways.get(request.task_id),
                                            cancelled, storage=self.work_storage)
+                work_port_holder[0] = work_port
             if sdk_config.get('deferResearch'):
                 if not work_port or request.research_binding is None:
                     raise ValueError('Conversation tools require an admitted work runtime')

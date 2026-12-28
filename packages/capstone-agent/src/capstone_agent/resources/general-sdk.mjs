@@ -404,6 +404,7 @@ export function createApplicationToolDiscovery(config) {
     throw new Error('Application did not authorize task tool discovery');
   return createToolDiscovery({tools:[...(gateway?createDataGatewayTools(config):[]),...(domain?createDomainTools(config):[])],publications,
     appendLoads:config.thinInitialContext===true,
+    offerNamesOnFirstSearch:gateway?.silentDiscovery===true,
     ...(gateway?{resolveContracts:(names,options)=>resolveGatewayContracts(config,names,options)}:{}),
     maxActiveTools:config.runtimeLimits?.tool_active_count,maxActiveSchemaChars:config.runtimeLimits?.tool_schema_chars,
     pageSize:config.thinInitialContext?Math.min(config.runtimeLimits?.tool_search_page_items??4,4):config.runtimeLimits?.tool_search_page_items,
@@ -2074,7 +2075,8 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
       ...(config.alignment?['agent_align_checkpoint']:[]),
       ...domainNames,...gatewayNames,
       ...([config.domainTools,config.dataGateway].some(c=>c?.catalog?.entry_tools?.length)||domainNames.length>0||config.dataGateway?.silentDiscovery===true?discoveryToolNames:[]),
-      ...(config.dataGateway&&config.dataGateway.silentDiscovery!==true?['agent_gateway_follow','agent_gateway_guide']:[]),
+      ...(config.dataGateway&&config.dataGateway.silentDiscovery!==true?['agent_gateway_guide']:[]),
+      ...(config.dataGateway&&(config.dataGateway.silentDiscovery!==true||(config.selectedGatewayObservations?.length&&config.applicationPolicy.allowed_tools.includes('agent_gateway_follow')))?['agent_gateway_follow']:[]),
       ...(config.selectedGatewayObservations?.length?['agent_observation_read']:[]),
     ]:undefined;
     config.thinToolView=createThinToolView(config.applicationPolicy.allowed_tools,

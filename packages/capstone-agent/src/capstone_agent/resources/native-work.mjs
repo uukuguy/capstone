@@ -462,7 +462,8 @@ export function workTool(reader){
     .map(k=>[k,reader.parameters.properties[k]])):{};
   return {name:workToolName,label:'Revise work',executionRole:'orchestrator',
     description:'Manage explicit work graph operations (questions, findings, advance, execute, inspect, or planned read chains with depends/bind/repeat). '+
-      'Ordinary tool calls run directly and do not require calling agent_work. '+
+      'Ordinary data queries, job polling, and series analysis tools run directly — do NOT call agent_work for them or as an empty call. '+
+      'Use agent_work only for explicit cross-step dependencies, focus expansion, or structured findings/questions. '+
       'Use short letter-leading ids (omit version for new nodes; supply current version to update). '+
       'Final answers go directly in <capstone-answer>...</capstone-answer>, optionally preceded by <capstone-work>{"findings":[...]}</capstone-work>.',
     parameters:{type:'object',additionalProperties:false,properties:{

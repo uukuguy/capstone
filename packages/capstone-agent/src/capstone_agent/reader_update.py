@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import threading
 
 from .ste_vocabulary import format_ste_outcome, normalize_ste_phrase
 
@@ -236,13 +237,35 @@ class ReaderUpdates:
         self.seen = set()
         self.received = set()
         self.last_label: str | None = None
+        self._lock = threading.Lock()
 
     def _add(self, kind, through, **detail):
         self.sequence += 1
         value = dict(schema=SCHEMA, task_id=self.task, attempt_id=self.attempt,
                      instruction_id=self.instruction_id, revision=self.revision,
                      through=max(1, int(through)), sequence=self.sequence, kind=kind, **detail)
-        self.pending.append(dict(type="reader_update", reader_update=dict(value, id=_id(value))))
+        event = dict(type="reader_update", reader_update=dict(value, id=_id(value)))
+        self.pending.append(event)
+        return event
+
+    def job_progress(self, completed: int, total: int | None = None, *, point_count: int | None = None,
+                     through: int = 1):
+        """Build a thread-safe reader progress event for managed background polling."""
+        if type(completed) is not int or completed < 0:
+            return None
+        count = max(1, min(1000000, completed))
+        zh = bool(re.search(r"[\u3400-\u9fff]", self.source))
+        if type(total) is int and total > 0:
+            label = f"后台取数 {completed}/{total} 分片" if zh else f"Background fetch {completed}/{total} shards"
+        else:
+            label = f"后台取数 {completed} 分片" if zh else f"Background fetch {completed} shards"
+        if not _label(label):
+            return None
+        detail: dict[str, object] = {"count": count, "label": label}
+        if type(point_count) is int and 1 <= point_count <= 10000000:
+            detail["items"] = point_count
+        with self._lock:
+            return self._add("progress", max(1, int(through)), **detail)
 
     def selected(self, intent, selection):
         if (not selection or selection["revision"] != self.revision or not selection["actions"]
@@ -362,7 +385,8 @@ class ReaderUpdates:
                 self._add("progress", max(1, int(through)), reused=True)
 
     def drain(self):
-        events, self.pending = self.pending, []
+        with self._lock:
+            events, self.pending = self.pending, []
         return events
 
 

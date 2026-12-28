@@ -184,7 +184,7 @@ function diversifyByGroup(orderedNames,entries,pageSize){
 
 // This is a task-local index of an already admitted publication. Search and
 // activation cannot refresh a catalog or extend the host's grant.
-export function createToolDiscovery({tools,publications,contractHashes={},admittedNames,cwd,useLedger,initialNames=[],resolveContracts,detailedGuidance=true,appendLoads=false,
+export function createToolDiscovery({tools,publications,contractHashes={},admittedNames,cwd,useLedger,initialNames=[],resolveContracts,detailedGuidance=true,appendLoads=false,offerNamesOnFirstSearch=false,
   verifiedViewSummary,viewSearchAliases,
   maxActiveTools=defaults.tool_active_count,maxActiveSchemaChars=defaults.tool_schema_chars,
   pageSize=defaults.tool_search_page_items,maxSummaryChars=defaults.tool_summary_chars}={}) {
@@ -393,7 +393,7 @@ export function createToolDiscovery({tools,publications,contractHashes={},admitt
       const selected=matches.slice(offset,offset+pageSize);
       let publishedNames;
       if(!offeredNames&&appendLoads&&args.toolset===undefined&&offset===0&&
-        (mode==='partial_terms'||matches.length===0)){
+        (offerNamesOnFirstSearch||mode==='partial_terms'||matches.length===0)){
         const aliases=names.map(name=>entries.get(name).publication.name??name);
         if(Buffer.byteLength(JSON.stringify(aliases))<=4096){
           publishedNames=aliases;
@@ -476,7 +476,7 @@ export function createToolDiscovery({tools,publications,contractHashes={},admitt
       }
       if(appendLoads&&selected.length===active.size&&selected.every(name=>active.has(name))&&!pending)
         return reply({activation:'already_active',tools:resolved,active_tools:[...active],
-          guidance:'Call the required tool directly now.'});
+          guidance:'Already active; call directly without reloading.'});
       pending=selected;
       // Input schemas enter the next model menu; full output contracts are
       // available here without injecting the rest of the catalog.

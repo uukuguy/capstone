@@ -15,6 +15,7 @@ import shutil
 import signal
 import stat
 import subprocess
+import sys
 from threading import Event, Thread, Lock
 import time
 from collections.abc import Callable, Iterable, Mapping
@@ -680,6 +681,9 @@ class GeneralPiProcess:
                 try:
                     frame = frames.get(timeout=0.05)
                 except Empty:
+                    if work_port is not None:
+                        for update in work_port.updates.drain():
+                            on_event(update)
                     on_idle = getattr(on_event, 'on_idle', None)
                     if callable(on_idle):
                         on_idle()
@@ -958,8 +962,13 @@ class GeneralPiProcess:
                 try:
                     os.killpg(process.pid, signal.SIGTERM)
                 except (ProcessLookupError, PermissionError) as error:
-                    if isinstance(error, PermissionError) and (sys.platform != 'darwin' or process.poll() is None):
-                        raise
+                    if isinstance(error, PermissionError):
+                        if sys.platform != 'darwin':
+                            raise
+                        try:
+                            process.wait(timeout=0.1)
+                        except subprocess.TimeoutExpired:
+                            raise error from None
                 try:
                     process.wait(timeout=0.1)
                 except subprocess.TimeoutExpired:
@@ -967,8 +976,13 @@ class GeneralPiProcess:
             try:
                 os.killpg(process.pid, signal.SIGKILL)
             except (ProcessLookupError, PermissionError) as error:
-                if isinstance(error, PermissionError) and (sys.platform != 'darwin' or process.poll() is None):
-                    raise
+                if isinstance(error, PermissionError):
+                    if sys.platform != 'darwin':
+                        raise
+                    try:
+                        process.wait(timeout=0.1)
+                    except subprocess.TimeoutExpired:
+                        raise error from None
         process.wait(timeout=1)
         for stream in (process.stdin, process.stdout, process.stderr):
             if stream is not None:

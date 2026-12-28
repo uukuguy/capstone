@@ -282,6 +282,62 @@ function repeatedPartition(gateway,name,args){
     }))?.evidence;
 }
 
+const jobProgressHistory=new WeakMap();
+
+function recordJobProgress(gateway,data){
+  if(!gateway||!data||typeof data!=='object')return;
+  const jobId=typeof data.job_id==='string'&&data.job_id?data.job_id
+    :typeof data.job_ref==='string'&&data.job_ref?data.job_ref:null;
+  const completed=data.completed_shards,total=data.total_shards;
+  if(!jobId||!Number.isFinite(completed)||!Number.isFinite(total)||total<=0)return;
+  const state=typeof data.state==='string'?data.state:'';
+  if(!['running','queued','paused'].includes(state))return;
+  let perGateway=jobProgressHistory.get(gateway);
+  if(!perGateway){perGateway=new Map();jobProgressHistory.set(gateway,perGateway);}
+  const now=Date.now();
+  const existing=perGateway.get(jobId);
+  if(!existing){
+    perGateway.set(jobId,{firstAt:now,firstCompleted:completed,lastAt:now,lastCompleted:completed});
+  }else{
+    existing.lastAt=now;
+    existing.lastCompleted=Math.max(existing.lastCompleted,completed);
+  }
+  const entry=perGateway.get(jobId);
+  const remaining=Math.max(0,total-completed);
+  const percent=Math.round((completed/total)*1000)/10;
+  let rate=null;
+  const deltaShards=completed-entry.firstCompleted;
+  const deltaSec=(now-entry.firstAt)/1000;
+  if(deltaShards>0&&deltaSec>=1){
+    rate=deltaShards/deltaSec;
+  }else if(Array.isArray(data.recent_attempts)&&data.recent_attempts.length>=2){
+    const times=data.recent_attempts
+      .map(item=>typeof item?.updated==='number'&&Number.isFinite(item.updated)?item.updated
+        :typeof item?.created==='number'&&Number.isFinite(item.created)?item.created:null)
+      .filter(t=>t!==null).sort((a,b)=>a-b);
+    if(times.length>=2&&times[times.length-1]-times[0]>=1){
+      const span=times[times.length-1]-times[0];
+      const shardIds=new Set(data.recent_attempts.map(item=>item?.shard).filter(s=>Number.isFinite(s)));
+      const progressed=Math.max(1,shardIds.size-1);
+      rate=progressed/span;
+    }
+  }
+  const eta=rate&&rate>0?{
+    observed_shards_per_second:Math.round(rate*1000)/1000,
+    estimated_remaining_seconds:Math.ceil(remaining/rate),
+  }:{};
+  return {
+    job_id:jobId,
+    state,
+    completed_shards:completed,
+    total_shards:total,
+    remaining_shards:remaining,
+    percent,
+    ...eta,
+    guidance:'Background job is actively advancing; continue waiting with wait_seconds>=15 (or follow next_actions) until terminal state before running series analysis.',
+  };
+}
+
 function decisionContext(config,name,args,source,ref){
   const gateway=config.dataGateway;
   const context={};
@@ -342,6 +398,13 @@ function decisionContext(config,name,args,source,ref){
     context.partition_gap_ref=ref;
     context.gap_pointers=missing?['/gaps',...children]:children;
     context.stop_rule='Confirmed physical partition missing. Stop reads, shorter windows, alternative interfaces and repeated searches on that same partition for affected years. Reuse across mappings only with shared physical partition evidence. Check unresolved mappings separately. Continue only for a distinct unanswered question or an independently supported authorized source. Explain gaps without replacing inputs or inventing values.';
+  }
+  if(source?.status==='partial'&&['running','queued','paused'].includes(data?.state)){
+    const jobProgress=recordJobProgress(gateway,data);
+    if(jobProgress)context.job_progress=jobProgress;
+  }
+  if(args?.kind==='tables'&&Array.isArray(data?.rows)&&data.rows.length===0&&Array.isArray(data?.query_hits)){
+    context.empty_directory_hint='0 rows matched in table directory. Table directory search matches table/topic names, not specific entity names; query the relevant model table directly to resolve an entity ID instead of repeating table directory searches.';
   }
   const featureProjection=inspectNationalFeatureReceipt(gateway,name,args,source,ref);
   if(featureProjection)context.national_features_projection=featureProjection;

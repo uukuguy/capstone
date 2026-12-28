@@ -339,8 +339,68 @@ def stage_gateway_contract_context(inputs, context):
     return manifest
 
 
+def _job_progress_signature(data: dict) -> tuple[int, int, int, int]:
+    """Monotonic numeric progress tuple for a polling measurement job."""
+    def _num(key: str) -> int:
+        val = data.get(key)
+        return val if type(val) is int and val >= 0 else -1
+    return (
+        _num('completed_shards'),
+        _num('point_count'),
+        _num('committed_evidence_pages'),
+        _num('source_calls'),
+    )
+
+
+def _managed_job_poll_delay(content: dict, data: dict) -> float:
+    """Return a bounded delay before the next managed status poll."""
+    candidates = []
+    for raw in (data.get('poll_after_seconds'), data.get('not_before_seconds')):
+        if type(raw) in (int, float) and 0 <= raw <= 15:
+            candidates.append(float(raw))
+    provenance = content.get('provenance')
+    if isinstance(provenance, dict):
+        for path in (provenance.get('next_actions'), (provenance.get('agent_guidance') or {}).get('next_actions') if isinstance(provenance.get('agent_guidance'), dict) else None):
+            if isinstance(path, list) and len(path) == 1 and isinstance(path[0], dict):
+                raw = path[0].get('not_before_seconds')
+                if type(raw) in (int, float) and 0 <= raw <= 15:
+                    candidates.append(float(raw))
+    if candidates:
+        return max(candidates)
+    return 1.0
+
+
+def _managed_job_progress_event(name: str, data: dict, *, poll_count: int, elapsed_seconds: float) -> dict:
+    """Build a bounded, non-sensitive progress notification payload."""
+    event = {
+        'tool': name,
+        'state': str(data.get('state') or 'running')[:32],
+        'poll_count': poll_count,
+        'elapsed_seconds': round(elapsed_seconds, 1),
+    }
+    for key in ('completed_shards', 'total_shards', 'point_count'):
+        val = data.get(key)
+        if type(val) is int and val >= 0:
+            event[key] = val
+    job_id = data.get('job_id') or data.get('job_ref')
+    if isinstance(job_id, str) and 0 < len(job_id) <= 128:
+        event['job_id'] = job_id
+    return event
+
+
+def _configured_managed_job_wait_seconds() -> float:
+    raw = os.environ.get('CAPSTONE_MANAGED_JOB_WAIT_SECONDS', '').strip()
+    if not raw:
+        return 300.0
+    try:
+        value = float(raw)
+    except ValueError:
+        return 300.0
+    return max(0.0, min(600.0, value))
+
+
 class DataGatewayAccess:
-    def __init__(self, client, catalog, *, contract_context_bytes=None):
+    def __init__(self, client, catalog, *, contract_context_bytes=None, managed_job_wait_seconds=None):
         self.client, self.catalog = client, deepcopy(catalog)
         from .data_gateway_views import GatewayViewBindings
         self.view_bindings = GatewayViewBindings()
@@ -353,6 +413,12 @@ class DataGatewayAccess:
         self._contract_context_limit = limits.history_context_bytes if contract_context_bytes is None else contract_context_bytes
         if type(self._contract_context_limit) is not int or self._contract_context_limit <= 0:
             raise ValueError('Invalid contract context capacity')
+        if managed_job_wait_seconds is None:
+            self._managed_job_wait_seconds = _configured_managed_job_wait_seconds()
+        else:
+            if type(managed_job_wait_seconds) not in (int, float) or not (0.0 <= float(managed_job_wait_seconds) <= 600.0):
+                raise ValueError('Invalid managed_job_wait_seconds')
+            self._managed_job_wait_seconds = float(managed_job_wait_seconds)
         self._contract_sections = OrderedDict()
         self._contract_section_bytes = 0
         self._conflicting_contract_tools = set()
@@ -397,7 +463,8 @@ class DataGatewayAccess:
                 {'available': True, 'catalog': catalog, 'identity': identity})
 
     def bind(self, task_id, attempt_id, allowed_tools, *, diagnostics=None, catalog=None,
-             registered_dispatch=None, map_observer=None, dossier_observer=None):
+             registered_dispatch=None, map_observer=None, dossier_observer=None,
+             progress_observer=None):
         from .gateway_diagnostics import checked_diagnostics
         context = checked_diagnostics(diagnostics)
         with self._lock:
@@ -418,7 +485,7 @@ class DataGatewayAccess:
                                     'protected': protected.intersection(allowed_tools),
                                     'started': set(), 'issued': {}, 'diagnostics': context, 'diagnostic_calls': [],
                                     'registered_dispatch': registered_dispatch, 'map_observer': map_observer,
-                                    'dossier_observer': dossier_observer}
+                                    'dossier_observer': dossier_observer, 'progress_observer': progress_observer}
 
     def _is_protected_tool(self, record, name):
         protection = getattr(self.client, 'protected_tools', None)
@@ -1142,6 +1209,131 @@ class DataGatewayAccess:
                 span['duration_ms'] = (time.monotonic() - started) * 1000
         content = result.get('structuredContent', {})
         data = content.get('data', {}) if isinstance(content, dict) else {}
+        read_only = hints.get('readOnlyHint') is True and hints.get('destructiveHint') is not True
+        raw_wait_seconds = arguments.get('wait_seconds')
+        has_job_handle = any(
+            isinstance(arguments.get(k), str) and bool(arguments[k].strip())
+            for k in ('job_id', 'job_ref')
+        )
+        can_manage_wait = (
+            reused is None
+            and read_only
+            and not failed
+            and self._managed_job_wait_seconds > 0
+            and has_job_handle
+            and type(raw_wait_seconds) in (int, float)
+            and float(raw_wait_seconds) >= 5.0
+            and isinstance(content, dict)
+            and content.get('status') == 'partial'
+            and isinstance(data, dict)
+            and data.get('state') in {'running', 'queued'}
+        )
+        if can_manage_wait:
+            progress_observer = record.get('progress_observer')
+            loop_started = started
+            poll_count = 1
+            stalled_polls = 0
+            transient_pause_rechecked = False
+            last_sig = _job_progress_signature(data)
+            if callable(progress_observer):
+                try:
+                    progress_observer(_managed_job_progress_event(
+                        name, data, poll_count=poll_count, elapsed_seconds=time.monotonic() - loop_started,
+                    ))
+                except Exception:
+                    pass
+            try:
+                while (
+                    isinstance(content, dict)
+                    and content.get('status') == 'partial'
+                    and isinstance(data, dict)
+                    and data.get('state') in {'running', 'queued', 'paused'}
+                    and (time.monotonic() - loop_started) < self._managed_job_wait_seconds
+                ):
+                    state = data.get('state')
+                    if state == 'paused':
+                        completed = data.get('completed_shards')
+                        total = data.get('total_shards')
+                        can_recheck_pause = (
+                            not transient_pause_rechecked
+                            and stalled_polls <= 1
+                            and data.get('error') is None
+                            and data.get('failure') is None
+                            and type(completed) is int
+                            and type(total) is int
+                            and completed < total
+                        )
+                        if not can_recheck_pause:
+                            break
+                        transient_pause_rechecked = True
+                        delay = 2.0
+                    else:
+                        delay = _managed_job_poll_delay(content, data)
+                    remaining = self._managed_job_wait_seconds - (time.monotonic() - loop_started)
+                    if remaining <= 0:
+                        break
+                    await asyncio.sleep(min(delay, remaining))
+                    try:
+                        async with _DISPATCH_QUEUE.acquire_async(dispatch_receipt, resource='gateway-transport', read_only=True):
+                            _DISPATCH_QUEUE.record(dispatch_receipt, 'dispatch_started')
+                            try:
+                                from contextlib import nullcontext
+                                from .instance_access import frozen_guard
+                                with frozen_guard(catalog, name) if protected else nullcontext():
+                                    next_result = await self.client.call(name, deepcopy(arguments), catalog,
+                                        **({'diagnostics': context} if context is not None else {}))
+                            finally:
+                                _DISPATCH_QUEUE.record(dispatch_receipt, 'dispatch_ended')
+                    except GatewayError as poll_error:
+                        with self._lock:
+                            span['managed_poll_error'] = str(poll_error)
+                        break
+                    result = next_result
+                    poll_count += 1
+                    with self._lock:
+                        span.update(response_diagnostics(result))
+                        span['managed_poll_count'] = poll_count
+                        body = result.get('structuredContent', {})
+                        failed = result.get('isError') is True or isinstance(body, dict) and body.get('status') in {'error', 'failed', 'denied'}
+                        span['status'] = 'business_error' if failed else 'received'
+                    content = result.get('structuredContent', {})
+                    data = content.get('data', {}) if isinstance(content, dict) else {}
+                    if failed or not isinstance(content, dict) or content.get('status') != 'partial' or not isinstance(data, dict):
+                        break
+                    new_state = data.get('state')
+                    new_sig = _job_progress_signature(data)
+                    if new_sig > last_sig:
+                        last_sig = new_sig
+                        stalled_polls = 0
+                        if callable(progress_observer):
+                            try:
+                                progress_observer(_managed_job_progress_event(
+                                    name, data, poll_count=poll_count, elapsed_seconds=time.monotonic() - loop_started,
+                                ))
+                            except Exception:
+                                pass
+                    else:
+                        stalled_polls += 1
+                    if new_state == 'paused':
+                        if transient_pause_rechecked and stalled_polls >= 1:
+                            break
+                    elif new_state not in {'running', 'queued'}:
+                        break
+                    if stalled_polls >= 2:
+                        break
+            except asyncio.CancelledError:
+                with self._lock:
+                    span['status'] = 'cancelled'
+                    span['managed_poll_count'] = poll_count
+                    if self._is_protected_tool(record, name):
+                        record['source_stopped'] = True
+                raise
+            finally:
+                with self._lock:
+                    span['duration_ms'] = (time.monotonic() - started) * 1000
+                    span['managed_poll_count'] = poll_count
+            content = result.get('structuredContent', {})
+            data = content.get('data', {}) if isinstance(content, dict) else {}
         successful = (result.get('isError') is not True and isinstance(content, dict)
                       and content.get('status') in {'ok', 'partial'})
         if (consumes_job and successful
