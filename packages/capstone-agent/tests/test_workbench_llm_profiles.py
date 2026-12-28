@@ -392,3 +392,29 @@ def test_thin_defaults_only_after_successful_directory_entry(mode, ordinary, ent
     override = ProfileRegistry(environment={**env, 'CAPSTONE_THIN_CONTEXT_PROFILES':
         '{"commercial-deepseek-flash":false}'})
     assert override.thin_context_enabled(profile, progressive_entry=True) is False
+
+
+def test_conversation_entry_defaults_off_for_non_reasoning_profiles_and_supports_overrides():
+    auto = ProfileRegistry(environment={'CAPSTONE_WORKBENCH_PRESET': 'intranet'})
+    assert auto.conversation_entry_enabled('intranet-qwen4-35b-a3b-8016') is False
+    assert auto.conversation_entry_enabled('commercial-deepseek-flash') is True
+    assert auto.conversation_entry_enabled('intranet-deepseek-v41-8015') is True
+
+    forced_off = ProfileRegistry(environment={'CAPSTONE_CONVERSATION_ENTRY': '0'})
+    assert forced_off.conversation_entry_enabled('commercial-deepseek-flash') is False
+
+    forced_on = ProfileRegistry(environment={'CAPSTONE_CONVERSATION_ENTRY': '1'})
+    assert forced_on.conversation_entry_enabled('intranet-qwen4-35b-a3b-8016') is True
+
+    overridden = ProfileRegistry(environment={
+        'CAPSTONE_CONVERSATION_ENTRY': 'auto',
+        'CAPSTONE_CONVERSATION_ENTRY_PROFILES': '{"intranet-qwen4-35b-a3b-8016":true,"commercial-deepseek-flash":false}',
+    })
+    assert overridden.conversation_entry_enabled('intranet-qwen4-35b-a3b-8016') is True
+    assert overridden.conversation_entry_enabled('commercial-deepseek-flash') is False
+
+
+@pytest.mark.parametrize('overrides', ['[]', 'broken', '{"missing":true}', '{"commercial-deepseek-flash":"1"}'])
+def test_conversation_entry_rejects_invalid_profile_overrides(overrides):
+    with pytest.raises(ValueError, match='conversation entry profile overrides'):
+        ProfileRegistry(environment={'CAPSTONE_CONVERSATION_ENTRY_PROFILES': overrides})

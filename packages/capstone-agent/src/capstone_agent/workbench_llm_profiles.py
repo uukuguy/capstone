@@ -35,11 +35,43 @@ class ProfileRegistry:
                 for profile, enabled in overrides.items())):
             raise ValueError('Invalid thin context profile overrides')
         self._thin_context_overrides = overrides
+        try:
+            entry_overrides = json.loads(self.environment.get('CAPSTONE_CONVERSATION_ENTRY_PROFILES') or '{}')
+        except json.JSONDecodeError:
+            raise ValueError('Invalid conversation entry profile overrides') from None
+        if (not isinstance(entry_overrides, dict) or any(profile not in self.profiles or type(enabled) is not bool
+                for profile, enabled in entry_overrides.items())):
+            raise ValueError('Invalid conversation entry profile overrides')
+        self._conversation_entry_overrides = entry_overrides
 
     def thin_context_enabled(self, profile_id, *, progressive_entry=False):
         mode = self.environment.get('CAPSTONE_THIN_INITIAL_CONTEXT', 'auto')
         default = mode == '1' or mode == 'auto' and progressive_entry
         return self._thin_context_overrides.get(profile_id, default)
+
+    def conversation_entry_enabled(self, profile_id) -> bool:
+        mode = self.environment.get('CAPSTONE_CONVERSATION_ENTRY', 'auto').strip().lower()
+        if mode == '0':
+            return False
+        if profile_id in self._conversation_entry_overrides:
+            return self._conversation_entry_overrides[profile_id]
+        if mode == '1':
+            return True
+        if mode != 'auto':
+            raise ValueError('Invalid conversation entry mode')
+        p = self.profiles.get(profile_id)
+        if isinstance(p, dict):
+            if p.get('reasoning') is False:
+                return False
+            req_opts = p.get('request_options')
+            kwargs = req_opts.get('chat_template_kwargs') if isinstance(req_opts, dict) else None
+            if isinstance(kwargs, dict):
+                if kwargs.get('enable_thinking') is False:
+                    return False
+                effort = kwargs.get('reasoning_effort')
+                if isinstance(effort, str) and effort.strip().lower() in {'off', 'none', 'disabled', 'false'}:
+                    return False
+        return True
 
     def _resolved(self, profile_id):
         if profile_id not in self.profiles:

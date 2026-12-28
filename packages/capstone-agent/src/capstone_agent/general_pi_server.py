@@ -3014,9 +3014,24 @@ class NativeTaskRunner:
                 if (inventory_only or not self.autonomous_work or request.research_binding is None
                         or task_input['kind'] != 'text' or request.dependency_results):
                     raise ValueError('Invalid conversation entry')
-                entry = respond(request, endpoint=self.relay_origin + '/provider/' + request.task_id + '/chat/completions',
-                    grant=grant, model=profile['model'] if profile else self.model,
-                    policy=profile.get('context_policy') if profile else None, cancelled=cancelled, emit=emit)
+                profile_id = profile['id'] if profile else None
+                entry_check = getattr(self.llm_profiles, 'conversation_entry_enabled', None)
+                if callable(entry_check) and profile_id is not None:
+                    use_entry = entry_check(profile_id)
+                else:
+                    entry_mode = os.environ.get('CAPSTONE_CONVERSATION_ENTRY', 'auto').strip().lower()
+                    if entry_mode not in {'auto', '0', '1'}:
+                        raise ValueError('Invalid conversation entry mode')
+                    use_entry = entry_mode != '0'
+                entry = respond(
+                    request,
+                    endpoint=self.relay_origin + '/provider/' + request.task_id + '/chat/completions',
+                    grant=grant,
+                    model=profile['model'] if profile else self.model,
+                    policy=profile.get('context_policy') if profile else None,
+                    cancelled=cancelled,
+                    emit=emit,
+                ) if use_entry else None
                 if entry is not None and entry.answer is not None:
                     return entry.answer, entry.summary()
                 if cancelled():
