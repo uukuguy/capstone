@@ -39,7 +39,8 @@ def inspect_lane():
     for workspace in ('enterprise', 'personal-admin'):
         data = call('/gateway-knowledge/dossier?' + query, workspace=workspace)
         init, atlas = data['initialization'], data['atlas']
-        catalog = [instance, data['catalog_revision'], init['digest'],
+        data_revision = data.get('catalog_revision') or (data.get('instance_profile') or {}).get('catalog_revision')
+        catalog = [instance, data_revision, init['digest'],
                    atlas['total_object_types'], atlas['total_type_relations']]
         if init['status'] != 'ready' or not all(catalog):
             raise RuntimeError('Incomplete gateway initialization')
