@@ -420,6 +420,15 @@ class DataGatewayAccess:
                                     'registered_dispatch': registered_dispatch, 'map_observer': map_observer,
                                     'dossier_observer': dossier_observer}
 
+    def _is_protected_tool(self, record, name):
+        protection = getattr(self.client, 'protected_tools', None)
+        live = protection(record['catalog']) if callable(protection) else frozenset()
+        with self._lock:
+            if isinstance(live, (frozenset, set)) and name in live and name in record['allowed_tools']:
+                record['protected'] = record['protected'] | {name}
+                return True
+            return name in record['protected']
+
     def admits_tool(self, task_id, name):
         with self._lock:
             record = self._tasks.get(task_id)
@@ -655,6 +664,17 @@ class DataGatewayAccess:
                 if (not isinstance(issued_job, str) or not issued_job or args['job_id'] != issued_job
                         or data.get('job_id', issued_job) != issued_job):
                     return None
+                if name != receipt['tool']:
+                    def owner_of_job(tool):
+                        entry = catalog['tools'][tool]
+                        meta = (entry.get('_meta') or {}).get('data-gateway/capability') or {}
+                        publication = entry.get('progressive') or {}
+                        return tuple(publication.get(k) or meta.get(k) for k in ('provider_id', 'registration_id'))
+                    target_owner = owner_of_job(name)
+                    if (set(args) != {'job_id'} or data.get('state') not in ('queued', 'running')
+                            or target_owner != owner_of_job(receipt['tool'])
+                            or (offer and not any(target_owner))):
+                        return None
             if 'job_ref' in args:
                 job = args['job_ref']
                 if (not isinstance(job, str) or data.get('job_ref') != job
@@ -1001,7 +1021,8 @@ class DataGatewayAccess:
                 raise GatewayError('gateway_arguments_invalid', validation_errors=[problem])
             operation_key = fingerprint({'name': name, 'arguments': discovery_identity(exact, document['arguments'])})
             stopped = record.get('blocked_requests', {})
-            restricted = name in record['protected'] and record.get('source_stopped', False) and reused is None
+            protected = self._is_protected_tool(record, name)
+            restricted = protected and record.get('source_stopped', False) and reused is None
             if not can_repeat(operation_key in stopped, restricted, operation_key in record.get('navigation_seen', ()),
                               any(k in document['arguments'] for k in ('job_ref', 'job_id', 'preparation_ref')),
                               reused is not None):
@@ -1054,7 +1075,7 @@ class DataGatewayAccess:
                     try:
                         from contextlib import nullcontext
                         from .instance_access import frozen_guard
-                        with frozen_guard(catalog, name) if name in record['protected'] else nullcontext():
+                        with frozen_guard(catalog, name) if protected else nullcontext():
                             register = record.get('registered_dispatch')
                             result = None
                             if (register is not None and read_only and hints.get('destructiveHint') is False
@@ -1076,7 +1097,7 @@ class DataGatewayAccess:
         except asyncio.CancelledError:
             with self._lock:
                 span['status'] = 'cancelled'
-                if name in record['protected']:
+                if self._is_protected_tool(record, name):
                     record['source_stopped'] = True
             raise
         except GatewayError as error:
@@ -1095,10 +1116,11 @@ class DataGatewayAccess:
                 and hints.get('idempotentHint') is True
                 and hints.get('destructiveHint') is not True
             )
-            if error.result_unknown and name in record['protected'] and not error.source_limit:
+            protected = self._is_protected_tool(record, name)
+            if error.result_unknown and protected and not error.source_limit:
                 error.source_limit = {'reason': 'result_unknown', 'retry_after_seconds': 30}
                 error.retryable = False
-            if error.source_limit and name in record['protected']:
+            if error.source_limit and protected:
                 # A source-specific pause must leave materialized job results,
                 # cancellation and unprotected local status operations available.
                 with self._lock:
@@ -1216,7 +1238,7 @@ class DataGatewayAccess:
                     record.setdefault('navigation_seen', set()).add(operation_key)
                 if retry_prohibited(content):
                     from .instance_access import cooldown_seconds
-                    if name in record['protected'] and cooldown_seconds(result):
+                    if self._is_protected_tool(record, name) and cooldown_seconds(result):
                         record['source_stopped'] = True
                     provenance = content.get('provenance')
                     record.setdefault('blocked_requests', {})[operation_key] = (

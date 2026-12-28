@@ -113,3 +113,13 @@ def test_prefix_change_keeps_missing_boundaries_and_slowest_request_needs_a_uniq
     assert "a"*64 not in json.dumps(summary)
     with pytest.raises(ValueError):
         summarize(rows[:2], prior_attempts=seen)
+
+
+def test_multi_epoch_attempt_keeps_first_attempt_started_clock():
+    rows = [
+        {"event_type": "attempt_started", "attempt_id": "a1", "occurred_at": "2026-12-27T00:00:00Z", "event_seq": 1},
+        {"event_type": "attempt_started", "attempt_id": "a1", "occurred_at": "2026-12-27T00:00:10Z", "event_seq": 2},
+        {"event_type": "attempt_completed", "attempt_id": "a1", "occurred_at": "2026-12-27T00:00:25Z", "event_seq": 3},
+    ]
+    summary, = summarize(rows)
+    assert summary["attempt_ms"] == 25000

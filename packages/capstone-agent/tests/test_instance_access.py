@@ -251,3 +251,24 @@ def test_protected_lease_is_shared_by_two_real_thread_event_loops():
         finally:
             release.set()
         assert submitted.result(3) == {}
+
+
+def test_source_gate_check_rejects_in_flight_and_cooldown_without_running_invoke():
+    from capstone_agent.instance_access import SourceGate
+
+    now = [100.0]
+    gate = SourceGate(clock=lambda: now[0])
+    gate.check(None)
+    gate.check("alpha")
+
+    async def cooldown_run():
+        return {"structuredContent": {"provenance": {
+            "source_access_policy": {"schema": "gateway-source-access/1", "retryable": False, "retry_after_seconds": 10},
+        }}}
+
+    assert asyncio.run(gate.run("alpha", cooldown_run))
+    with pytest.raises(GatewayError, match="gateway_operation_retry_blocked") as blocked:
+        gate.check("alpha")
+    assert blocked.value.source_limit["reason"] == "cooldown"
+    now[0] += 11.0
+    gate.check("alpha")

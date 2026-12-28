@@ -195,3 +195,28 @@ def test_graph_child_requires_the_committed_action_and_cannot_start_again_after_
     assert checked_model_request_pool(row, native, capability, record) == row
     with pytest.raises(ValueError, match='active action'):
         checked_model_request_pool(event(number=2, depends_on=['request-1'], **args), native, capability, record)
+
+
+def test_graph_child_inflight_request_may_settle_after_terminal_but_new_request_cannot():
+    from types import SimpleNamespace
+    from capstone_agent.native_task_context import CONVERSATION_ENTRY
+    native, capability, record = setup()
+    native['conversation_entry'] = capability['conversation_entry'] = CONVERSATION_ENTRY
+    native['policy']['allowed_tools'] = ['agent_research_plan']
+    action, step = 'action:reference', 'evaluate'
+    child = 'graph:' + sha256((action + '\0' + step).encode()).hexdigest()
+    args = dict(kind='analysis', chain_id='analysis:' + sha256(child.encode()).hexdigest(),
+                child_id=child, parent_tool_call_id=action)
+    guard = SimpleNamespace(children={(action, step)}, terminals={})
+    record['graph_events'] = guard
+    queued = event(**args)
+    running = event('running', started_at_ms=101, **args)
+    cancelling = event('cancelling', started_at_ms=101, **args)
+    cancelled = event('cancelled', started_at_ms=101, finished_at_ms=105, **args)
+    assert checked_model_request_pool(queued, native, capability, record) == queued
+    assert checked_model_request_pool(running, native, capability, record) == running
+    assert checked_model_request_pool(cancelling, native, capability, record) == cancelling
+    guard.terminals[(action, step)] = {}
+    assert checked_model_request_pool(cancelled, native, capability, record) == cancelled
+    with pytest.raises(ValueError, match='active action'):
+        checked_model_request_pool(event(number=2, depends_on=['request-1'], **args), native, capability, record)

@@ -94,6 +94,17 @@ class SourceGate:
         self._active = set()
         self._until = {}
 
+    def check(self, instance):
+        from .data_gateway_mcp import GatewayError
+        with self._lock:
+            now = self._clock()
+            self._until = {key: end for key, end in self._until.items() if end > now}
+            route = source_route(instance is not None, instance in self._active, instance in self._until)
+            if route in ("cooldown", "in_flight"):
+                wait = math.ceil(self._until[instance] - now) if route == "cooldown" else 2
+                raise GatewayError("gateway_operation_retry_blocked",
+                                   source_limit={"reason": route, "retry_after_seconds": wait})
+
     async def run(self, instance, invoke):
         from .data_gateway_mcp import GatewayError
         with self._lock:

@@ -197,6 +197,11 @@ async def registered_session_call(client, catalog, tool, arguments, diagnostics,
                 except (GatewayError, TransportError, OSError, TimeoutError):
                     receipt = None
                 raise unavailable_business_body(receipt)
+            from .instance_access import SOURCE_GATE, is_protected
+            protection = getattr(client, 'protected_tools', None)
+            protected = protection(catalog) if callable(protection) else frozenset()
+            if is_protected(catalog, tool, protected):
+                SOURCE_GATE.check(instance)
             owner_id = 'session_' + sha256(json.dumps([workspace, thread_id, attempt_id, connection_id, instance]).encode()).hexdigest()
             owner = {'workspace_id': investigation_workspace_id(workspace), 'investigation_id': owner_id}
             binding = await access.invoke('bind', {**owner, 'instance_id': instance, 'idempotency_key': owner_id})

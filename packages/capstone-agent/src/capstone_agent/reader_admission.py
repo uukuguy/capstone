@@ -20,10 +20,13 @@ _MARKER = re.compile(
 _ESCAPE = re.compile(r'\\(u[0-9a-fA-F]{4}|["\\/nrtbf])')
 _PUNCTUATION = str.maketrans('“”‘’：｛｝，', '''""'':{},''')
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069\ud800-\udfff]")
-_ARRAY = re.compile(r'^\[\s*(?:["{\[\]]|(?:true|false|null|-?\d[\d.+eE-]*)\s*(?:,|\]$|$)|$)')
+_ARRAY = re.compile(r'^\[\s*(?:["{\[\]]|(?:true|false|null|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\s*(?:,|\]$|$)|$)')
+_INTERVAL_PROSE = re.compile(
+    r'^\[\s*-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\s*,\s*-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\s*\][ \t]+[^\s{\[\]"\',}:]'
+)
 _FENCE = re.compile(r"^```(?:json)?[ \t]*\r?\n\s*", re.I)
 _JSON_BLOCK = re.compile(r"(?:^|\n)[ \t]*```json[ \t]*\r?\n", re.I)
-_EMBEDDED_TAIL = re.compile(r"""(?:^|\n)[ \t]*([{\[]\s*(?:["'{\[]|[-\d]+\s*,)[^\n]*)$""")
+_EMBEDDED_TAIL = re.compile(r"""(?:^|\n)[ \t]*([{\[]\s*(?:["'{\[]|-?\d+(?:\.\d+)?\s*,)[^\n]*)$""")
 
 
 def candidate(raw: str) -> str:
@@ -87,7 +90,7 @@ def shape(raw: str) -> str:
         return "invalid"
     if _MARKER.search(scan):
         return "internal"
-    if text.startswith("{") or _ARRAY.match(text):
+    if text.startswith("{") or (_ARRAY.match(text) and not _INTERVAL_PROSE.match(text)):
         return "structured"
     if _FENCE.match(raw.strip()) and raw.strip().lower().startswith("```json"):
         return "structured"
@@ -95,7 +98,8 @@ def shape(raw: str) -> str:
         return "invalid"
     if "\n" in text and (tail := _EMBEDDED_TAIL.search(text)) and not _data(tail[1]):
         return "invalid"
-    if scan.lstrip('" \t\r\n').startswith("{") or _ARRAY.match(scan.lstrip('" \t\r\n')):
+    stripped_scan = scan.lstrip('" \t\r\n')
+    if stripped_scan.startswith("{") or (_ARRAY.match(stripped_scan) and not _INTERVAL_PROSE.match(stripped_scan)):
         return "invalid"
     return "prose"
 

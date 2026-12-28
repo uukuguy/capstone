@@ -65,10 +65,18 @@ def checked_model_request_pool(event, native, capability, record):
         if child.startswith('graph:') and native.get('conversation_entry'):
             previous = record.get('model_request_pool_bindings', {}).get(event['request_id'])
             replay = previous == event and event['status'] in _TERMINAL
+            settling = (
+                isinstance(previous, dict)
+                and previous.get('chain_id') == event['chain_id']
+                and previous.get('child_id') == child
+                and previous.get('parent_tool_call_id') == parent
+                and previous.get('status') not in _TERMINAL
+                and event['status'] in _TERMINAL
+            )
             if (graph is None or native['conversation_entry'] != CONVERSATION_ENTRY
                     or capability.get('conversation_entry') != CONVERSATION_ENTRY
                     or 'agent_research_plan' not in native_policy.get('allowed_tools', ())
-                    or not any(action == parent and (replay or (action, step) not in graph.terminals)
+                    or not any(action == parent and (replay or settling or (action, step) not in graph.terminals)
                         and child == 'graph:' + sha256((action + '\0' + step).encode()).hexdigest()
                         for action, step in graph.children)):
                 raise ValueError('graph model request has no active action')

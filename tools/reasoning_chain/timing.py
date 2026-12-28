@@ -90,7 +90,7 @@ def _attempt(rows):
     tools = errors = 0
     for row in rows:
         kind = row["event_type"]
-        if kind == "attempt_started":
+        if kind == "attempt_started" and start is None:
             start = _clock(row)
         if kind in OUTCOMES:
             outcome, finish = kind, _clock(row)

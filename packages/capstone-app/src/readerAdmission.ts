@@ -6,7 +6,8 @@ import {parseCheckpointFence} from './alignmentCheckpoint'
 const policy: Readonly<Record<string, string>> = routes
 const marker = /<\/?capstone-(?:work|answer(?:-summary)?)(?:[>\s]|$)|["'](?:answer|summary|verdict|summary_points|task_state_report|decision|findings|metrics)["']\s*:|[{,]\s*(?:answer|summary|verdict|summary_points|task_state_report|decision|findings|metrics)\s*:|["']?schema["']?\s*:\s*["']?capstone-(?:answer-view|work)\//i
 const control = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069\ud800-\udfff]/u
-const arrayStart = /^\[\s*(?:["{\[\]]|(?:true|false|null|-?\d[\d.+eE-]*)\s*(?:,|\]$|$)|$)/
+const arrayStart = /^\[\s*(?:["{\[\]]|(?:true|false|null|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\s*(?:,|\]$|$)|$)/
+const intervalProse = /^\[\s*-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\s*,\s*-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\s*\][ \t]+[^\s{\[\]"',}:]/
 const fence = /^```(?:json)?[ \t]*\r?\n\s*/i
 const escapes = /\\(u[0-9a-fA-F]{4}|["\\/nrtbf])/g
 const punctuation: Record<string, string> = { '“':'"', '”':'"', '‘':"'", '’':"'", '：':':', '｛':'{', '｝':'}', '，':',' }
@@ -66,14 +67,14 @@ function shape(raw: string, text: string, pending: boolean) {
   const scan = normalized(text)
   if (scan === undefined) return 'invalid'
   if (marker.test(scan)) return 'internal'
-  if (text.startsWith('{') || arrayStart.test(text) || /^```json[ \t]*\r?\n/i.test(raw.trim())) return 'structured'
+  if (text.startsWith('{') || (arrayStart.test(text) && !intervalProse.test(text)) || /^```json[ \t]*\r?\n/i.test(raw.trim())) return 'structured'
   if (pending && (['<capstone-work>', '<capstone-answer>', '<capstone-answer-summary>']
     .some(tag => tag.startsWith(scan.toLowerCase())) || /\{\s*(?:["']|$)/.test(scan))) return 'internal'
   if (text.includes('```') && !blocksValid(text)) return 'invalid'
-  const tail = text.match(/(?:^|\n)[ \t]*([{\[]\s*(?:["'{\[]|[-\d]+\s*,)[^\n]*)$/)
+  const tail = text.includes('\n') ? text.match(/(?:^|\n)[ \t]*([{\[]\s*(?:["'{\[]|-?\d+(?:\.\d+)?\s*,)[^\n]*)$/) : null
   if (tail && !data(tail[1])) return 'invalid'
   const inner = scan.replace(/^["\s]+/, '')
-  if (inner.startsWith('{') || arrayStart.test(inner)) return 'invalid'
+  if (inner.startsWith('{') || (arrayStart.test(inner) && !intervalProse.test(inner))) return 'invalid'
   return 'prose'
 }
 

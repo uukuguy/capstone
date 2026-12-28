@@ -671,8 +671,12 @@ def _checked_llm_pool_call(event, native, capability, record):
 def _adaptive_agent_loop(request):
     from .native_task_context import resolve_research_policy
     native = request.native_context
-    publication = resolve_research_policy(native['policy']['system_policy']) if native is not None else None
-    return publication is not None and getattr(publication, 'adaptive_agent_loop', False) is True
+    if native is None:
+        return False
+    publication = resolve_research_policy(native['policy']['system_policy'])
+    if publication is not None and getattr(publication, 'adaptive_agent_loop', False) is True:
+        return True
+    return bool(native.get('conversation_entry')) and 'deep_research' in native
 
 
 def _electrical_view_from_verified_result(result, arguments):
@@ -1133,11 +1137,13 @@ class GeneralPiHost:
         with self._lock:
             item = self._tasks[task_id]
             request = item['request']
-            if ('research' not in item and (request.native_context or {}).get('conversation_entry')
-                    and item['status'] == 'running' and not item['cancel'].is_set()):
-                from .native_research_bridge import ResearchMirror
-                item['research'] = ResearchMirror(self._research_path(task_id),
-                    request.to_document()['research_binding'])
+            if 'research' not in item:
+                if item['cancel'].is_set() or item['status'] != 'running':
+                    raise InterruptedError('task cancelled before research mirror preparation')
+                if (request.native_context or {}).get('conversation_entry'):
+                    from .native_research_bridge import ResearchMirror
+                    item['research'] = ResearchMirror(self._research_path(task_id),
+                        request.to_document()['research_binding'])
             return item['research']
 
     def research_mirror(self, task_id):
@@ -1154,8 +1160,11 @@ class GeneralPiHost:
             if (task['request'].native_context or {}).get('conversation_entry'):
                 if not mirror.requested.is_set():
                     raise ValueError('Research has not been requested')
-                if document.get('operation') == 'bootstrap' and not self._pending_research(task, mirror):
-                    raise ValueError('Research activation is no longer pending')
+                if document.get('operation') == 'bootstrap':
+                    authority = task.get('execution_authority')
+                    if (task['status'] != 'running' or task['cancel'].is_set()
+                            or (authority is not None and not authority.active())):
+                        raise ValueError('Research activation is no longer pending')
         operation, owner = document.get('operation'), document.get('owner')
         if operation == 'pending' and set(document) == {'operation', 'owner'}:
             pending = mirror.pending(owner)
@@ -3083,6 +3092,8 @@ class NativeTaskRunner:
                 if sdk_config['allowedSkills']:
                     sdk_config['applicationPolicy'] = {**sdk_config['applicationPolicy'], 'allowed_tools': sorted({
                         *sdk_config['applicationPolicy']['allowed_tools'], 'agent_skill'})}
+                if answer_only and (request.managed_workspace is not None or request.domain_tools):
+                    raise ValueError('Answer-only scope forbids tools or managed workspace')
                 if request.managed_workspace is not None and self.managed_resource_service is not None:
                     from .resource_permissions import ResourcePrincipal
                     principal = ResourcePrincipal('workspace:' + request.managed_workspace, ())
@@ -3257,6 +3268,8 @@ class NativeTaskRunner:
                         'Save retrieved data and analysis as named task products when needed for subsequent analysis. '
                         'The gateway owns all backend selection. Only published tools in the current task grant are enabled. Gateway observations do not become registered Authority results or evidence without explicit admission.'})
                 if request.domain_tools:
+                    if answer_only:
+                        raise ValueError('Answer-only scope forbids tools or managed workspace')
                     self._configure_domain_tools(request, document, grant, sdk_config)
                 if request.answer_format == 'formal-and-core/1':
                     from .pi_delegation import FORMAL_AND_CORE_INSTRUCTION
@@ -3469,10 +3482,22 @@ class NativeTaskRunner:
                                     emit(upd)
                             emit(event)
 
-                        run_emit = _lazy_emit
+                        if callable(getattr(emit, 'on_idle', None)) or callable(getattr(emit, 'poll_instructions', None)):
+                            from .stream_progress import IdleFlushCallback
+                            on_idle = getattr(emit, 'on_idle', None)
+                            run_emit = IdleFlushCallback(
+                                _lazy_emit,
+                                on_idle if callable(on_idle) else (lambda: None),
+                                poll_instructions=getattr(emit, 'poll_instructions', None),
+                            )
+                        else:
+                            run_emit = _lazy_emit
             def process_started() -> None:
                 timing.mark('process_spawned')
-            answer = process.run(request.instruction, timeout=request.timeout_seconds - (time.monotonic() - started),
+            remaining = request.timeout_seconds - (time.monotonic() - started)
+            if remaining <= 0:
+                raise TimeoutError('General Pi task deadline exceeded')
+            answer = process.run(request.instruction, timeout=remaining,
                                  cancelled=cancelled, on_event=run_emit, inventory_only=inventory_only,
                                  on_process_started=process_started, answer_format=request.answer_format,
                                  **({'initial_usage': entry.usage} if entry is not None else {}),

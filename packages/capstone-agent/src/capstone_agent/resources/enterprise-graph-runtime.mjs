@@ -865,7 +865,7 @@ export function createEnterpriseGraphController({config,readResearch,commitResea
       return executeSingle(operation,callId,payload,options);
     try{
       const {assessment:requestedAssessment,...record}=payload;
-      const assessment=advisoryReviews?{outcome:record.outcome==='completed'?'success':'limited',
+      const assessment=advisoryReviews?{outcome:record.outcome==='completed'?'success':record.outcome==='failed'?'failure':'limited',
         summary:'Returned work registered. Analytical review is diagnostic; user acceptance remains open.'}:requestedAssessment;
       requireCycle(assessment&&typeof assessment==='object'&&!Array.isArray(assessment)&&
         Object.keys(assessment).every(key=>['outcome','summary','checks'].includes(key))&&
@@ -1123,7 +1123,7 @@ export function createEnterpriseGraphController({config,readResearch,commitResea
   async function finish(callId,payload,{signal}={}){
     try{
       signal=admissionSignal(signal);await waitFor(load(),signal);requireCycle(opaque(callId),'Finish command ID must be opaque');
-      let combined,reviewed,reviewBase;
+      let combined,reviewed,reviewBase,preDrainResults;
       if(goalDriven&&advisoryReviews&&Object.hasOwn(payload??{},'goal_review')){
         requireCycle(!Object.hasOwn(payload,'goal_review_ref'),'Choose goal_review or goal_review_ref, not both');
         const {goal_review,...deliveryPayload}=payload;
@@ -1151,6 +1151,7 @@ export function createEnterpriseGraphController({config,readResearch,commitResea
         requireCycle(!closing||closing.command_id===callId&&same(closing.payload,payload),'Recover the already selected graph closure command');
         requireCycle(snapshot,'A committed graph is required');
         reviewBase=organization;
+        preDrainResults=goalDriven?clone(goalContext().results):undefined;
         reviewed=combined&&!closing?reviewTaskGoal(organization,combined,{...goalContext(),review_ref:goal_review_ref}):organization;
         validateDelivery(payload,reviewed);
         if(independentBatch){
@@ -1177,7 +1178,28 @@ export function createEnterpriseGraphController({config,readResearch,commitResea
         await reconcileLocked(signal);
         requireCycle(!pending&&!closed&&!delivery,'Native settlement requires exact checkpoint recovery and one closure');
         if(combined&&payload.outcome==='success')requireCycle(same(reviewBase,organization),'Whole-goal review changed while preparing delivery');
-        validateDelivery(payload,combined?reviewed:organization);
+        let finalOrganization=combined?reviewed:organization;
+        if(goalDriven&&payload.outcome!=='success'){
+          const afterContext=goalContext();
+          if(combined){
+            reviewed=reviewTaskGoal(reviewBase,combined,{...afterContext,review_ref:goal_review_ref});
+            finalOrganization=reviewed;
+          }else if(finalOrganization?.review&&finalOrganization.review.review_ref===payload.goal_review_ref&&
+              finalOrganization.review.basis!==afterContext.basis){
+            const cited=new Set(finalOrganization.review.requirements.flatMap(item=>item.result_refs));
+            const stillCurrent=[...cited].every(ref=>{
+              const before=preDrainResults?.find(item=>item.result_ref===ref);
+              const after=afterContext.results.find(item=>item.result_ref===ref);
+              return after&&['success','limited'].includes(after.phase)&&(!before||same(before,after));
+            });
+            if(stillCurrent){
+              const priorReview={decision:finalOrganization.review.decision,
+                requirements:finalOrganization.review.requirements,summary:finalOrganization.review.summary};
+              finalOrganization=reviewTaskGoal(finalOrganization,priorReview,{...afterContext,review_ref:finalOrganization.review.review_ref});
+            }
+          }
+        }
+        validateDelivery(payload,finalOrganization);
         // Recheck current physical product versions immediately before delivery.
         const selectedProducts=deliveryGrants(payload);
         for(const actionId of new Set(selectedProducts.map(item=>item.action_id)))
@@ -1188,7 +1210,7 @@ export function createEnterpriseGraphController({config,readResearch,commitResea
         graphCapacity('graph_delivery_items',delivered.limitations.length,limits.maxItems);
         checkBytes('graph_delivery_bytes',delivered,limits.publicBytes);
         const data=stateData();data.delivery=delivered;data.closing=null;
-        if(combined)data.organization=reviewed;
+        if(goalDriven&&payload.outcome!=='success'||combined)data.organization=finalOrganization;
         const output={graph:publicState(),delivery:publicText(clone(delivered)),organization:data.organization};
         // Public text uses the reducer's filter through a bounded result-free
         // graph field. Delivery metadata contains only admitted refs and text.
@@ -1288,7 +1310,7 @@ export function createEnterpriseGraphController({config,readResearch,commitResea
       if(!snapshot||!isolatedTasks||pending||closing||delivery||proposals.size||
           (snapshot.work_envelope&&Date.now()>=snapshot.work_envelope.finish_by_ms))return [];
       return (deliveryBlockers(publicState())?.retry_action_ids??[]).filter(id=>!jobs.has(id)&&
-        dispatches.some(item=>item.action_id===id&&item.status==='failed'));
+        dispatches.some(item=>item.action_id===id&&item.status==='failed'&&!item.capacity_error));
     },
     // Private model context only. Never place these handles in durable state or tool replies.
     async readParentInputs({signal}={}){

@@ -238,3 +238,28 @@ def test_ledger_projection_rejects_invalid_cores_without_erasing_work():
     for core in ('{"answer":"unconfirmed', "x" * 481, [], None):
         assert checked_reader_payload(dict(answer="saved", answer_core_summary=core),
                                       terminal=True) == {"answer": "saved"}
+
+
+def test_answer_view_accepts_engineering_intervals_and_non_table_appendix():
+    raw_interval = json.dumps({
+        "schema": SCHEMA,
+        "verdict": "主要振荡频带集中在 [0.1, 2.5] Hz。",
+        "metrics": [
+            {"label": "振荡频带", "value": "[0.1, 2.5] Hz", "primary": True},
+            {"label": "电压范围", "value": "[0.95, 1.05] p.u."},
+            {"label": "统计窗口", "value": "[2026-01-01, 2026-01-02]"},
+        ],
+    }, ensure_ascii=False)
+    layout = resolve_answer_layout(raw_interval)
+    assert layout is not None
+    assert "[0.1, 2.5] Hz" in layout.formal_markdown
+
+    raw_appendix = json.dumps({
+        "schema": SCHEMA,
+        "verdict": "核查完成。",
+        "metrics": [{"label": "对象数", "value": "2", "primary": True}],
+        "basis": [{"label": "模型", "value": "case-a"}],
+    }, ensure_ascii=False) + "\n\n补充说明：证据 evidence:sha256:63b2c5ed36eb4e1ece8aa0dad790ef937c6f37d4f287d248bd03efe9ae4bcd24"
+    layout_appendix = resolve_answer_layout(raw_appendix)
+    assert layout_appendix is not None
+    assert "补充说明" in layout_appendix.formal_markdown

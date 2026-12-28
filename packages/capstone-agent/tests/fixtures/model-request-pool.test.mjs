@@ -248,3 +248,14 @@ test('opening the directory spends one call on the original chain without replay
    assert.deepEqual(event.depends_on,['request-1']);
  }
 });
+
+
+test('clamps concurrency when entryCompleted leaves fewer slots than requested concurrency',async()=>{
+ const hold=gate(),calls=[];
+ const pool=createModelRequestPool({concurrency:2,maxRequests:2,entryCompleted:true,
+   runtime:{streamSimple(_model,input){calls.push(input.messages[0].content);return source(hold)}}});
+ hold.resolve();
+ await consume(pool.runtime.streamSimple(model,context('only')));
+ await pool.close();
+ assert.deepEqual(calls,['only']);
+});

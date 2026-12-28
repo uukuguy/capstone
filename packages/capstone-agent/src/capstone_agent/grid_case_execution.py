@@ -1045,7 +1045,10 @@ def execute_national_case_action(
         if isinstance(solver, _LocalAuthoritySolver):
             # Only fresh, authorized computations need an installed authority.
             # Keep a verified recall usable when the local engine is offline.
-            solver = solver.bind(effective_engine)
+            try:
+                solver = solver.bind(effective_engine)
+            except Exception:
+                solver = None
         if effective_engine is None or not callable(broker) or not callable(solver):
             receipt = {
                 "schema": RECEIPT_SCHEMA,

@@ -652,7 +652,10 @@ export function projectAssistantMessages(events: readonly EventEnvelope[], instr
         const task = event.visibility === 'public' ? taskDelivery(event.payload.work, event.attemptId) : {}
         if (unconfirmed || (completed && event.payload.delivery_status === 'limited')) {
           task.taskOutcome = 'limited'
-          if (unconfirmed) task.taskIssues = undefined
+          if (unconfirmed && task.taskIssues) {
+            const retained = task.taskIssues.filter(item => item.label !== '已完成')
+            task.taskIssues = retained.length ? retained : undefined
+          }
         }
         ;(message as unknown as { metadata?: unknown }).metadata = {
           custom: {
@@ -1535,7 +1538,9 @@ function ComposerSurface({ initialRestoreError, productReferenceReader, disabled
           // The accepted receipt may predate a capability change. Compare
           // its declared mode without using it to enable the next send.
           const current = buildInputSubmission(acceptedDraft.text.trim(), inputDraft,
-            acceptedDraft.submission?.work_mode === 'aligned' ? true : inputCatalog?.alignment_mode?.enabled ?? null)
+            acceptedDraft.submission?.work_mode === 'aligned' ? true
+              : acceptedDraft.submission?.work_mode === 'standard' ? false
+              : inputCatalog?.alignment_mode?.enabled ?? null)
           if (!acceptedDraft.submission || JSON.stringify(composerSubmission(current))===JSON.stringify(composerSubmission(acceptedDraft.submission))) {
             aui.composer.setText('')
             onInputChange(nextInputDraft(inputDraft))

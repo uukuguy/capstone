@@ -954,18 +954,21 @@ class GeneralPiProcess:
             if _live_task_processes(self.uid):
                 raise RuntimeError('native process cleanup unconfirmed')
         else:
-            try:
-                os.killpg(process.pid, signal.SIGTERM)
-            except ProcessLookupError:
-                pass
-            try:
-                process.wait(timeout=0.1)
-            except subprocess.TimeoutExpired:
-                pass
+            if process.poll() is None:
+                try:
+                    os.killpg(process.pid, signal.SIGTERM)
+                except (ProcessLookupError, PermissionError) as error:
+                    if isinstance(error, PermissionError) and (sys.platform != 'darwin' or process.poll() is None):
+                        raise
+                try:
+                    process.wait(timeout=0.1)
+                except subprocess.TimeoutExpired:
+                    pass
             try:
                 os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            except (ProcessLookupError, PermissionError) as error:
+                if isinstance(error, PermissionError) and (sys.platform != 'darwin' or process.poll() is None):
+                    raise
         process.wait(timeout=1)
         for stream in (process.stdin, process.stdout, process.stderr):
             if stream is not None:

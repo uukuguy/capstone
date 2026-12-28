@@ -488,6 +488,10 @@ def merge_dossier_item(existing: Mapping[str, Any] | None, incoming: Mapping[str
     if existing is None:
         return dict(incoming)
     merged = {**existing, **incoming}
+    if 'source_instance' in incoming:
+        for scope_key in ('data_catalog_revision', 'schema_fingerprint'):
+            if scope_key not in incoming:
+                merged.pop(scope_key, None)
     merged['pinned'] = bool(existing.get('pinned'))
     if existing.get('user_note') and not incoming.get('user_note'):
         merged['user_note'] = existing['user_note']

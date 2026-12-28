@@ -793,7 +793,7 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
     } catch (cause) { throw new MessageNotSentError(cause instanceof Error ? cause.message : '保存结果待确认。') }
   }
   async function send(text: string,submission?:InputSubmission,sourceAttemptIdOverride?:string) {
-    if (submission?.work_mode === 'answer_only') {
+    if (submission?.work_mode === 'answer_only' || (pending?.kind === 'send_message' && pending.payload.work_mode === 'answer_only')) {
       // A text question cannot become a slash command, workspace change or
       // steering input on an existing tool-enabled attempt.
       if (!nativeChat || active || concurrentSend || selectedWork?.goalMode || processReference ||
@@ -1828,7 +1828,7 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
         {(pending?.kind==='reserve_instruction_takeover'||pending?.kind==='takeover_instruction'||pending?.kind==='continue_instruction_takeover')&&
           <button type="button" className="thread-control-button" disabled={busy||projection.connection!=='live'}
             onClick={()=>void send('').catch(()=>{})}>重试接管请求</button>}
-        {nativeChat&&(pending?.kind==='send_message'||pending?.kind==='queue_instruction')&&<button type="button" className="thread-control-button" disabled={busy||projection.connection!=='live'} onClick={()=>void send(String(pending.payload.text)).catch(()=>{})}>重试发送请求</button>}
+        {nativeChat&&(pending?.kind==='send_message'||pending?.kind==='queue_instruction')&&<button type="button" className="thread-control-button" disabled={busy||projection.connection!=='live'} onClick={()=>void send(String(pending.payload.text),pending.kind==='send_message'?composerSubmission(pending.payload):undefined).catch(()=>{})}>重试发送请求</button>}
         {pending?.kind === 'cancel_work' && !canStop && <button type="button" className="thread-control-button" disabled={busy || projection.connection !== 'live'} onClick={() => void cancel()}>重试停止请求</button>}
         {pendingCommand?.schema === 'capstone-command/1' && <button type="button" className="thread-control-button" disabled={busy || projection.connection !== 'live'} onClick={() => void recoverLegacyCommand()}>重试原对话请求</button>}
         {selectedWork && ((!recovery&&!nativeChat) || pending?.kind === 'start_work') && <button type="button" className="thread-primary-button" disabled={busy || (!!pending && pending.kind !== 'start_work') || (!selectedWork.startAvailable && pending?.kind !== 'start_work') || projection.connection !== 'live'}

@@ -116,3 +116,21 @@ def test_entry_failures_keep_timeout_format_and_execution_distinct(monkeypatch, 
                       cancelled=lambda: False, emit=events.append)
     assert [e['status'] for e in events if e['type'] == 'model_request_pool'] == ['queued', 'running', 'failed']
     assert 'untrusted fragment' not in json.dumps(events)
+
+
+def test_openai_compatible_null_optional_fields_in_streaming_chunks_are_accepted():
+    frame = _Completion(lambda _: None)
+    frame.feed({
+        'error': None,
+        'choices': [{
+            'index': 0,
+            'delta': {
+                'role': None,
+                'tool_calls': [{'index': 0, 'id': 'call-0', 'type': None,
+                                'function': {'name': 'agent_open_tools', 'arguments': '{"query":"load"}'}}],
+            },
+            'finish_reason': 'tool_calls',
+        }],
+    })
+    decision = frame.finish(None)
+    assert decision.search == 'load' and decision.answer is None

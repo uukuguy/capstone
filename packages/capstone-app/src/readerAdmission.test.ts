@@ -51,3 +51,10 @@ it('holds even valid structured data until final delivery', () => {
   }
   expect(readerMessage('准备就绪。', true)).toBe('准备就绪。')
 })
+
+it('accepts engineering intervals with units and date ranges as prose', () => {
+  for (const text of ['[0.1, 2.5] Hz', '[0.95, 1.05] p.u.', '[2026-01-01, 2026-01-02]']) {
+    expect(readableField(text)).toBe(true)
+    expect(readerMessage(text)).toBe(text)
+  }
+})

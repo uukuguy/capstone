@@ -982,12 +982,18 @@ class DataGatewayMcp:
         with self._exact_lock:
             self._protected[revision] = self._protected.get(revision, frozenset()) | protected
             self._accepted[revision] = deepcopy(catalog)
+            while len(self._accepted) > 64:
+                oldest = next(iter(self._accepted))
+                self._accepted.pop(oldest, None)
+                self._protected.pop(oldest, None)
         return deepcopy(catalog)
 
     def protected_tools(self, catalog):
-        if self._accepted.get(catalog.get('revision')) != catalog:
-            return frozenset()
-        return self._protected.get(catalog['revision'], frozenset())
+        revision = catalog.get('revision')
+        with self._exact_lock:
+            if self._accepted.get(revision) != catalog:
+                return frozenset()
+            return self._protected.get(revision, frozenset())
 
     async def _prepare_connected(self, session):
         declaration = self._progressive_declaration(session)
@@ -1156,12 +1162,16 @@ class DataGatewayMcp:
         awaiting_business_response = False
         source_id = None
         try:
-            if (self._accepted.get(catalog.get('revision')) != catalog or name not in catalog['tools']
-                    or not isinstance(arguments, dict)):
+            revision = catalog.get('revision')
+            with self._exact_lock:
+                accepted = self._accepted.get(revision) == catalog
+                protected = self._protected.get(revision, frozenset())
+            if not accepted or name not in catalog['tools'] or not isinstance(arguments, dict):
                 raise GatewayError('gateway_tool_not_admitted')
             require_capacity('mcp_frame_bytes', len(encode(arguments)), 'gateway_arguments')
             source_id = (catalog['instance']['instance_id']
-                         if is_protected(catalog, name, self._protected.get(catalog['revision'], ())) else None)
+                         if is_protected(catalog, name, protected) else None)
+            SOURCE_GATE.check(source_id)
             schema = catalog['tools'][name]
             # The adapter owns transport names. Contract lookup parameters use
             # source names from this connection, never a guessed prefix strip.

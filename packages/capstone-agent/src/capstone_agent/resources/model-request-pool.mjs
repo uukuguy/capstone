@@ -91,7 +91,9 @@ export function createModelRequestPool({runtime,concurrency,maxRequests,emit=()=
     // than retaining its chain barrier behind unrelated occupied slots.
     if(!entry.started)pool.cancel([entry.id]);
   }
-  const pool=createAsyncCallPool({concurrency,maxJobs:maxRequests-sequence,signal,
+  const maxJobs=maxRequests-sequence;
+  if(maxJobs<1)throw new TypeError('Invalid model request pool configuration');
+  const pool=createAsyncCallPool({concurrency:Math.min(concurrency,maxJobs),maxJobs,signal,
     onState:record=>{
       const entry=entries.get(record.id);if(!entry)return;
       if(record.status==='running'){

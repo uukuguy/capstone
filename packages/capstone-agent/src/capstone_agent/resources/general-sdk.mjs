@@ -1160,6 +1160,7 @@ export async function createManagedChildSession(config, sdk, modelRuntime,
     childTools.push(...discoveryToolNames.filter(name=>!childTools.includes(name)));
   }
   const childConfig = {...config, thinInitialContext:false,thinToolView:undefined,researchChannelPath:undefined,toolResultCwd:cwd,
+    ...(config.dataGateway?{dataGateway:{...config.dataGateway}}:{}),
     ...(graphBinding?{selectedGatewayObservations:undefined,workInputs:[],workReceipts:undefined}:{}),
     taskSkills:skills,
     diagnosisNamespace:graphBinding?.action?.id??'child-'+randomUUID(),
@@ -1515,7 +1516,7 @@ export function configureGraphParentContext(pi,config,controller){
   return Object.freeze({failure:()=>failure});
 }
 /** One committed model node, one owned existing managed session. No delegate tool. */
-export function createGraphNodeDispatcher(config,sdk,modelRuntime,{skills,contextClient,emit=hostEmit}={}){
+export function createGraphNodeDispatcher(config,sdk,modelRuntime,{skills,contextClient,emit=hostEmit,beforeFinish}={}){
   config={...config,runtimeLimits:resolveLimits({...JSON.parse(readFileSync(new URL('./application-capacity.json',import.meta.url),'utf8')).limits,...config.runtimeLimits},{mode:config.runtimeLimitMode})};
   return async function dispatchNode({action,node,inputs,checkpoint,contract_schema,work_envelope,turn_guidance},{signal,validateProposal}={}){
     signal?.throwIfAborted();
@@ -1731,6 +1732,7 @@ export function createGraphNodeDispatcher(config,sdk,modelRuntime,{skills,contex
       checks:declared.proposal?.checks??[],limitations:declared.proposal?.limitations??[limitation]}):'';
     const output=(result?.responseText??'')+(retainedFindings?'\nReturned research claims; not user acceptance or Authority evidence: '+retainedFindings:'')+
       (limitation?'\n'+limitation:'');
+    if(beforeFinish)await beforeFinish();
     emit({type:'enterprise_graph_child_finished',...base,status,
       result_summary:'Native child returned '+status+(config.researchRuntime.nodeReviewMode==='advisory'?'. The host registers validated returns automatically and continues ready work.':'. The parent must record and assess its result.')+(limitation?' '+limitation:''),
       ...(result?{usage:result.usage,model_responses:result.modelResponses,turns:result.turns}:{})});
@@ -2397,8 +2399,8 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
     nativeTools.push(...llmPool.tools);
   }
   if(graphResearch){
-    const dispatcher=runtime=>createGraphNodeDispatcher(config,sdk,runtime,
-      {skills:loader.getSkills().skills,contextClient:graphContext});
+    const dispatcher=(runtime,beforeFinish)=>createGraphNodeDispatcher(config,sdk,runtime,
+      {skills:loader.getSkills().skills,contextClient:graphContext,beforeFinish});
     dispatchGraphNode=config.deferResearch?async (selection,control)=>{
       // Graph children own a committed action. They share the task pool but
       // must never spend the parent Work decision or inject its tool menu.
@@ -2409,7 +2411,7 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
         kind:'analysis',child_id:childId,parent_tool_call_id:action.id,title:node.id.slice(0,120),
       });
       const runtime=observeModelContext(chain,'analysis',nextContextRequest,hostEmit,config.contextDiagnostics===true);
-      try{return await dispatcher(runtime)(selection,control);}
+      try{return await dispatcher(runtime,()=>modelRequestPool.drainChain(chainId))(selection,control);}
       finally{await modelRequestPool.drainChain(chainId);}
     }:dispatcher(modelRuntime);
   }
@@ -2622,13 +2624,16 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
         lines.on('close',()=>{transport?.close();if(!started)fail(new Error('Native prompt is missing'));});
         lines.on('error',fail);
       });
-    } finally {transport?.close();await work?.close();steering.close();lines.close();}
+    } finally {
+      try{await activeResearch()?.close?.({reason:'Native parent session ended'});}
+      finally{transport?.close();await work?.close();steering.close();lines.close();}
+    }
   } finally {
     stopModelTurn();
     stopPoolConsumption();
+    try{await activeResearch()?.close?.({reason:'Native parent session ended'});}
+    finally{
     try{await llmPool?.close()}finally{await modelRequestPool?.close()}
-    try {await activeResearch()?.close?.({reason:'Native parent session ended'});}
-    finally {
     try {await session.extensionRunner?.emit?.({type:'session_shutdown',reason:'quit'});}
     finally {stopDiagnosisValidation();session.dispose();releaseDebug();if(activeResearchBinding?.controller===researchController)activeResearchBinding=undefined;}
     }

@@ -26,7 +26,7 @@ FAULTS = [
 
 def directory(count, dense, unique, allowed):
     frame = _Completion(lambda _: None)
-    calls = [{'index': i if dense else i + 1, 'id': f'call-{i}' if unique else '',
+    calls = [{'index': i if dense else i + 1, 'id': f'call-{i}' if unique else ('call-0' if count > 1 else ''),
               'function': {'name': 'agent_open_tools' if allowed or i + 1 < count else 'unknown',
                            'arguments': '{"query":"lookup"}'}} for i in range(count)]
     try:

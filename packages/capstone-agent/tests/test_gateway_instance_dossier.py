@@ -626,3 +626,21 @@ def test_automatic_recall_excludes_other_sources_stale_or_unverified_experience_
     assert not stale["snapshot"].get("recipes") and not stale["snapshot"].get("quirks")
     assert not stale["prior_hits"]["experience"]
     assert store.list_items("ws", binding, current_catalog_revision="tool-v1")["recipes"][0]["status"] == "active"
+
+
+def test_merge_dossier_item_clears_stale_scope_when_incoming_omits_optional_keys():
+    from capstone_agent.gateway_instance_dossier import experience_current, experience_scope, merge_dossier_item
+
+    existing = {
+        "kind": "recipe",
+        "source_instance": "src-1",
+        "data_catalog_revision": "rev-1",
+        "schema_fingerprint": "fp-1",
+        "pinned": True,
+    }
+    incoming = {"kind": "recipe", "source_instance": "src-1"}
+    merged = merge_dossier_item(existing, incoming)
+    assert "data_catalog_revision" not in merged
+    assert "schema_fingerprint" not in merged
+    assert merged["pinned"] is True
+    assert experience_current(merged, **experience_scope({"source_instance": "src-1"})) is True

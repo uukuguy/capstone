@@ -106,7 +106,7 @@ class _Lookup:
 
     def append(self, call):
         function = call.get('function')
-        if call.get('type', 'function') != 'function' or not isinstance(function, dict):
+        if (call.get('type') is not None and call.get('type') != 'function') or not isinstance(function, dict):
             raise ValueError('Invalid tool directory call')
         parts = call.get('id'), function.get('name'), function.get('arguments')
         if any(item is not None and not isinstance(item, str) for item in parts):
@@ -146,7 +146,7 @@ class _Completion:
         self.usage = {}
 
     def feed(self, doc):
-        if not isinstance(doc, dict) or 'error' in doc:
+        if not isinstance(doc, dict) or doc.get('error') is not None:
             raise ValueError('Invalid conversation response')
         if isinstance(doc.get('usage'), dict):
             self.usage = _usage(doc['usage'])
@@ -160,7 +160,7 @@ class _Completion:
             raise ValueError('Invalid conversation choice')
         delta = choice.get('delta', choice.get('message'))
         if (type(choice.get('index', 0)) is not int or choice.get('index', 0) != 0 or not isinstance(delta, dict)
-                or delta.get('role', 'assistant') != 'assistant' or delta.get('function_call') is not None):
+                or (delta.get('role') is not None and delta.get('role') != 'assistant') or delta.get('function_call') is not None):
             raise ValueError('Unexpected conversation delta')
         text = delta.get('content')
         if text is not None and not isinstance(text, str):

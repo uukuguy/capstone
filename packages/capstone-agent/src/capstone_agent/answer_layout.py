@@ -611,7 +611,7 @@ def reader_bundle(raw: str) -> ReaderBundle | None:
         return None
     if (not isinstance(decoded, dict) or not isinstance(decoded.get("answer"), str)
             or decoded.keys() - {"answer", "summary", "task_state_report"}
-            or not isinstance(decoded.get("task_state_report", {}), dict)):
+            or (decoded.get("task_state_report") is not None and not isinstance(decoded.get("task_state_report"), dict))):
         return None
     body, summary = decoded["answer"].strip(), decoded.get("summary")
     if not reader_text(body):
@@ -715,11 +715,10 @@ def resolve_answer_layout(raw: str, *, summary_max_chars: int = 480) -> Rendered
     view = _parse_view_dict(decoded, appendix=appendix)
     if view is None:
         return None
-    formal = render_formal_markdown(view)
-    if appendix and not view.get("table"):
-        formal = f"{formal}\n\n{appendix}"
+    base_formal = render_formal_markdown(view)
+    formal = f"{base_formal}\n\n{appendix}" if appendix and not view.get("table") else base_formal
     summary = render_summary_markdown(view, max_chars=summary_max_chars)
-    if _bound_view(formal, view) is None or not reader_text(summary):
+    if _bound_view(base_formal, view) is None or not reader_text(formal) or not reader_text(summary):
         return None
     return RenderedAnswerLayout(
         formal_markdown=formal,
@@ -769,8 +768,10 @@ def reader_payload(payload, *, terminal):
             result["admission"] = {"mode": "limited", "assurance": "limited"}
             result["delivery_status"] = "limited"
             fulfillment = result.get("work_fulfillment")
-            if fulfillment in ({"outcome": "complete", "gap_count": 0}, {"outcome": "reported", "gap_count": 0}):
-                result["work_fulfillment"] = {"outcome": "limited", "gap_count": 1}
+            if isinstance(fulfillment, dict) and fulfillment.get("outcome") in ("complete", "reported"):
+                gap_count = fulfillment.get("gap_count")
+                next_gaps = gap_count if isinstance(gap_count, int) and not isinstance(gap_count, bool) and gap_count > 0 else 1
+                result["work_fulfillment"] = {**fulfillment, "outcome": "limited", "gap_count": next_gaps}
     attached = _bound_view(result.get("answer"), view)
     if attached is not None:
         result["answer_view"] = attached

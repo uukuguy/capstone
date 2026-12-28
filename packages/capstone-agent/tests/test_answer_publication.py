@@ -207,3 +207,32 @@ def test_verified_file_notice_preserves_instruction_receipt_without_certifying_a
     assert checked_reader_payload(dict(public, answer_core_summary="draft"), terminal=True) == public
     with pytest.raises(ValueError):
         verify_reader_payload(dict(public, delivery_status="completed"), terminal=True)
+
+
+def test_unconfirmed_delivery_downgrades_complete_or_reported_with_nonzero_gaps_or_extra_keys():
+    from capstone_agent.answer_layout import checked_reader_payload
+
+    for outcome, gaps, extra, expected_gaps in (
+        ('reported', 2, {'source': 'work'}, 2),
+        ('complete', 0, {'note': 'x'}, 1),
+        ('reported', None, {}, 1),
+    ):
+        public = checked_reader_payload({
+            'answer': '<capstone-work>corrupted</capstone-work>',
+            'work_fulfillment': {'outcome': outcome, 'gap_count': gaps, **extra},
+        }, terminal=True)
+        assert public['answer'] == UNCONFIRMED
+        assert public['limitation_code'] == 'reader_answer_unconfirmed'
+        assert public['delivery_status'] == 'limited'
+        assert public['work_fulfillment'] == {'outcome': 'limited', 'gap_count': expected_gaps, **extra}
+
+
+def test_legacy_envelope_accepts_null_task_state_report():
+    import json
+    from capstone_agent.answer_layout import checked_reader_payload
+
+    public = checked_reader_payload({
+        'answer': json.dumps({'answer': 'Valid legacy answer.', 'summary': 'Brief', 'task_state_report': None}),
+    }, terminal=True)
+    assert public['answer'] == 'Valid legacy answer.'
+    assert public['answer_core_summary'] == 'Brief'
