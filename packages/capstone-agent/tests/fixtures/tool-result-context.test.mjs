@@ -716,3 +716,42 @@ test('boundToolResult compacts heavy nested arrays while keeping by_data_source 
   assert.equal(sources[0].windows.preview_type,'array');
   assert.equal(sources[0].windows.total_items,1);
 });
+
+test('projectObservationHistory compacts superseded Work-mode wrapped job polls',async()=>{
+  const {projectObservationHistory}=await import('../../src/capstone_agent/resources/tool-result-context.mjs');
+  const makeMsg=(node,completed,state='running')=>({
+    role:'toolResult',
+    toolCallId:`call-${node}`,
+    toolName:'data_gateway_get_national_measurement_query',
+    isError:false,
+    content:[{
+      type:'text',
+      text:JSON.stringify({
+        work_node:node,
+        status:'partial',
+        observation_ref:`obs-${node}`,
+        output:{
+          status:'partial',
+          data:{
+            job_id:'job-123',
+            state,
+            completed_shards:completed,
+            total_shards:120,
+            recent_attempts:Array.from({length:12},(_,i)=>({shard:i,state:'committed',note:'verbose-poll-data'})),
+          },
+        },
+      }),
+    }],
+  });
+  const messages=[makeMsg('t1_0',10),makeMsg('t2_0',30),makeMsg('t3_0',60)];
+  const projected=projectObservationHistory(messages,{recentPreviews:1,maxPreviewChars:200});
+  const firstOut=JSON.parse(projected[0].content[0].text);
+  const secondOut=JSON.parse(projected[1].content[0].text);
+  const latestOut=JSON.parse(projected[2].content[0].text);
+  assert.equal(firstOut.output.superseded_by_newer_poll,true);
+  assert.equal(firstOut.output.completed_shards,10);
+  assert.equal(secondOut.output.superseded_by_newer_poll,true);
+  assert.equal(secondOut.output.completed_shards,30);
+  assert.equal(latestOut.output.superseded_by_newer_poll,undefined);
+  assert.equal(latestOut.output.data.completed_shards,60);
+});

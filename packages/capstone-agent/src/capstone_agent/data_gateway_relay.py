@@ -32,11 +32,18 @@ _DISPATCH_QUEUE = ExecutionQueue(capacity=int(os.environ.get('CAPSTONE_GATEWAY_D
     provenance='host_transport')
 
 
+def _is_active_background_job(data) -> bool:
+    if not isinstance(data, dict):
+        return False
+    state = data.get('state')
+    return state in {'running', 'queued'} or (state == 'paused' and data.get('background_running') is True)
+
+
 def _repeatable_choice(source, data, action, resolve):
     """Recheck every receipt, including pages reached without a new model turn."""
     if not follow_permitted(source, action, automatic=True):
         return False
-    if data.get('state') not in (None, 'running', 'queued'):
+    if data.get('state') is not None and not _is_active_background_job(data):
         return False
     provenance = source.get('provenance', {})
     guidance = provenance.get('agent_guidance', {})
@@ -738,7 +745,8 @@ class DataGatewayAccess:
                         publication = entry.get('progressive') or {}
                         return tuple(publication.get(k) or meta.get(k) for k in ('provider_id', 'registration_id'))
                     target_owner = owner_of_job(name)
-                    if (set(args) != {'job_id'} or data.get('state') not in ('queued', 'running')
+                    if (not (set(args) >= {'job_id'} and set(args) <= {'job_id', 'wait_seconds'})
+                            or not _is_active_background_job(data)
                             or target_owner != owner_of_job(receipt['tool'])
                             or (offer and not any(target_owner))):
                         return None
@@ -780,7 +788,7 @@ class DataGatewayAccess:
         data = source.get('data')
         if (not isinstance(data, dict) or name not in grants
                 or not (data.get('complete') is False or data.get('has_more') is True
-                        or data.get('state') in ('running', 'queued'))):
+                        or _is_active_background_job(data))):
             return None
         pointers = ['/data/' + key for key in ('next_action', 'next') if isinstance(data.get(key), dict)]
         provenance = source.get('provenance') or {}
@@ -1090,9 +1098,17 @@ class DataGatewayAccess:
             stopped = record.get('blocked_requests', {})
             protected = self._is_protected_tool(record, name)
             restricted = protected and record.get('source_stopped', False) and reused is None
-            if not can_repeat(operation_key in stopped, restricted, operation_key in record.get('navigation_seen', ()),
-                              any(k in document['arguments'] for k in ('job_ref', 'job_id', 'preparation_ref')),
-                              reused is not None):
+            is_explicit_job_retry = (
+                name.endswith('fetch_national_measurements')
+                and document['arguments'].get('retry_failed') is True
+                and isinstance(document['arguments'].get('job_id'), str)
+                and bool(document['arguments']['job_id'].strip())
+            )
+            if not is_explicit_job_retry and not can_repeat(
+                operation_key in stopped, restricted, operation_key in record.get('navigation_seen', ()),
+                any(k in document['arguments'] for k in ('job_ref', 'job_id', 'preparation_ref')),
+                reused is not None,
+            ):
                 raise GatewayError('gateway_operation_retry_blocked', stopped.get(operation_key))
             if consumes_job:
                 job_ref = document['arguments'].get('job_ref')
@@ -1134,32 +1150,49 @@ class DataGatewayAccess:
                 result = json.loads(reused['result_json'])
             else:
                 published_name = str(exact.get('name') or name)
+                is_measurement_fetch = (
+                    name.endswith('prepare_national_measurement_query')
+                    or published_name == 'prepare_national_measurement_query'
+                    or name.endswith('fetch_national_measurements')
+                    or published_name == 'fetch_national_measurements'
+                )
                 is_sync_prepare = (
-                    (name.endswith('prepare_national_measurement_query') or published_name == 'prepare_national_measurement_query')
-                    and isinstance(arguments.get('start_time'), str)
-                    and isinstance(arguments.get('end_time'), str)
+                    is_measurement_fetch
                     and (
-                        (type(arguments.get('max_initial_calls')) in (int, float) and float(arguments['max_initial_calls']) > 0)
-                        or (type(arguments.get('wait_seconds')) in (int, float) and float(arguments['wait_seconds']) > 0)
+                        (isinstance(arguments.get('start_time'), str) and isinstance(arguments.get('end_time'), str))
+                        or isinstance(arguments.get('job_id'), str)
+                        or isinstance(arguments.get('job_ref'), str)
                     )
                 )
                 if is_sync_prepare and self._managed_job_wait_seconds > 0:
-                    stagger_deadline = time.monotonic() + self._managed_job_wait_seconds
+                    stagger_deadline = time.monotonic() + min(self._managed_job_wait_seconds, 120.0)
                     while time.monotonic() < stagger_deadline:
                         with self._lock:
                             active_waits = record.get('active_managed_waits', 0)
                         if active_waits <= 0:
                             break
                         await asyncio.sleep(0.05)
+                task_fetch_lock = None
+                if is_measurement_fetch:
+                    with self._lock:
+                        task_fetch_lock = record.get('_measurement_fetch_lock')
+                        if task_fetch_lock is None:
+                            task_fetch_lock = asyncio.Semaphore(1)
+                            record['_measurement_fetch_lock'] = task_fetch_lock
                 dispatch_receipt = _DISPATCH_QUEUE.receipt(task_id=task_id, call_id=call_id)
                 dispatch_receipt['schema'] = 'capstone-tool-dispatch/1'
                 span['dispatch_receipt'] = dispatch_receipt
                 read_only = hints.get('readOnlyHint') is True and hints.get('destructiveHint') is not True
-                async with _DISPATCH_QUEUE.acquire_async(dispatch_receipt, resource='gateway-transport', read_only=read_only):
+                from contextlib import AsyncExitStack, nullcontext
+                from .instance_access import frozen_guard
+                async with AsyncExitStack() as stack:
+                    if task_fetch_lock is not None:
+                        await stack.enter_async_context(task_fetch_lock)
+                    await stack.enter_async_context(
+                        _DISPATCH_QUEUE.acquire_async(dispatch_receipt, resource='gateway-transport', read_only=read_only)
+                    )
                     _DISPATCH_QUEUE.record(dispatch_receipt, 'dispatch_started')
                     try:
-                        from contextlib import nullcontext
-                        from .instance_access import frozen_guard
                         with frozen_guard(catalog, name) if protected else nullcontext():
                             register = record.get('registered_dispatch')
                             result = None
@@ -1244,7 +1277,7 @@ class DataGatewayAccess:
             and isinstance(content, dict)
             and content.get('status') == 'partial'
             and isinstance(data, dict)
-            and data.get('state') in {'running', 'queued'}
+            and _is_active_background_job(data)
         )
         if can_manage_wait:
             progress_observer = record.get('progress_observer')
@@ -1274,9 +1307,10 @@ class DataGatewayAccess:
                     if state == 'paused':
                         completed = data.get('completed_shards')
                         total = data.get('total_shards')
+                        bg_active = data.get('background_running') is True
                         can_recheck_pause = (
-                            not transient_pause_rechecked
-                            and stalled_polls <= 1
+                            (bg_active or not transient_pause_rechecked)
+                            and stalled_polls <= (5 if bg_active else 1)
                             and data.get('error') is None
                             and data.get('failure') is None
                             and type(completed) is int
@@ -1285,7 +1319,8 @@ class DataGatewayAccess:
                         )
                         if not can_recheck_pause:
                             break
-                        transient_pause_rechecked = True
+                        if not bg_active:
+                            transient_pause_rechecked = True
                         delay = 2.0
                     else:
                         delay = _managed_job_poll_delay(content, data)
@@ -1335,11 +1370,14 @@ class DataGatewayAccess:
                     else:
                         stalled_polls += 1
                     if new_state == 'paused':
-                        if transient_pause_rechecked and stalled_polls >= 1:
+                        if new_data_bg := (data.get('background_running') is True):
+                            if stalled_polls >= 6:
+                                break
+                        elif transient_pause_rechecked and stalled_polls >= 1:
                             break
                     elif new_state not in {'running', 'queued'}:
                         break
-                    if stalled_polls >= 2:
+                    if stalled_polls >= (6 if new_state == 'queued' else 2):
                         break
             except asyncio.CancelledError:
                 with self._lock:

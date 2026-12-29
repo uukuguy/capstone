@@ -961,3 +961,42 @@ def test_gateway_connect_retries_transient_setup_errors_only(tmp_path, monkeypat
     with pytest.raises(httpx.ReadError):
         asyncio.run(fail_after_yield())
     assert attempts_post == 1
+
+
+def test_measurement_source_error_and_enriched_validation_details():
+    from jsonschema import Draft202012Validator
+    from capstone_agent.data_gateway_mcp import argument_validation_details, measurement_source_error
+
+    err_single = measurement_source_error(
+        {'metric_id': '51012001', 'data_source_id': '51012001', 'object_ids': ['0101630000']},
+        set(),
+    )
+    assert err_single and err_single['rule'] == 'metric_id_is_not_measurement_source'
+
+    err_plural = measurement_source_error(
+        {'metric_id': '51102001', 'data_source_ids': ['0021630000', '51102001'], 'object_ids': ['0101630000']},
+        set(),
+    )
+    assert err_plural and err_plural['rule'] == 'metric_id_is_not_measurement_source'
+    assert err_plural['path'] == '/data_source_ids/1'
+
+    err_obj_plural = measurement_source_error(
+        {'metric_id': '51012001', 'data_source_ids': ['0101630000'], 'object_ids': ['0101630000']},
+        set(),
+    )
+    assert err_obj_plural and err_obj_plural['rule'] == 'object_id_is_not_measurement_source'
+
+    schema = {
+        'type': 'object',
+        'properties': {'method': {'type': 'string', 'enum': ['PwrgridConMeasure', 'DevConMeasure']}},
+        'additionalProperties': False,
+    }
+    validator = Draft202012Validator(schema)
+    enum_err = next(validator.iter_errors({'method': 'BadMethod'}))
+    enum_details = argument_validation_details(enum_err)
+    assert enum_details[0]['allowed_values'] == ['PwrgridConMeasure', 'DevConMeasure']
+
+    extra_err = next(validator.iter_errors({'method': 'PwrgridConMeasure', 'bogus': 1}))
+    extra_details = argument_validation_details(extra_err)
+    assert extra_details[0]['unexpected_keys'] == ['bogus']
+    assert extra_details[0]['allowed_keys'] == ['method']

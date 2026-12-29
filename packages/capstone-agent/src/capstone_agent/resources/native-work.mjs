@@ -178,7 +178,7 @@ export function seriesTool(config,bash){
 
 // Shared predicates proven in Reader.lean (allowWorkDeliver, allowWorkChanges).
 export function allowWorkDeliver(hasBasis,indexed,pending,draftAdvance){
-  return Boolean(hasBasis)&&(Boolean(indexed)||Boolean(pending))&&!Boolean(draftAdvance);
+  return Boolean(hasBasis)&&Boolean(indexed)&&!Boolean(pending)&&!Boolean(draftAdvance);
 }
 export function allowWorkChanges(compact,published,hasGrants,indexed){
   if(!compact)return true;
@@ -209,7 +209,7 @@ export function projectWorkTools(context,isRead,available={},reconsider=false,lo
   const localLoader=state?.compact&&Array.isArray(state.loadable)&&!allowOpenToolLoader(
     true,hasSearch,Boolean(state.published),Boolean(state.catalogSearched)
   );
-  const closed=new Set([...(state?.closedOpens??[]),...(state?.compact?state.opened??[]:[])]);
+  const closed=new Set([...(state?.closedOpens??[]),...(state?.opened??[])]);
   const hidden=new Set();
   if(state?.materialCount&&closed.size===state.materialCount||state?.referenced===1&&state.materialCount===1)
     hidden.add('agent_resource_open');
@@ -325,12 +325,11 @@ export function projectWorkTools(context,isRead,available={},reconsider=false,lo
       properties.changes={...properties.changes,items:{...items,properties:fields}};
     }
     if(state?.openQuestions&&properties.findings){
-      // Scope this choice to the published schema for this claim. [] keeps
-      // an unrelated finding. Neither missing nor empty links resolve work.
+      // Keep answers optional in JSON Schema (matching native_work.py) so omitting
+      // it never triggers a pre-beforeToolCall AJV rejection.
       const {items}=properties.findings;
       const {answers,...rest}=items.properties;
-      properties.findings={...properties.findings,items:{...items,
-        required:[...new Set(['answers',...items.required])],properties:{answers,...rest}}};
+      properties.findings={...properties.findings,items:{...items,properties:{answers,...rest}}};
     }
     if(properties.findings){
       const {items}=properties.findings;
@@ -387,18 +386,11 @@ export function projectWorkTools(context,isRead,available={},reconsider=false,lo
     context={...context,tools:active};
   }
   const catalog=active.filter(isRead).map(({name})=>name);
-  const advancing=new Set(Object.values(available).map(a=>a.tool));
-  if(!catalog.length&&!advancing.size)return context;
-  // Each schema has one canonical representation. A business action can
-  // be selected directly without spelling out a second graph protocol.
-  // An unfinished, issued sequence has two valid choices: advance by its
-  // immutable handle or use the same schema to start a separate request.
-  const inFlight=active.filter(t=>advancing.has(t.name)&&isRead(t));
-  const more=inFlight.length?' For incomplete series choose advance with the node ids in can_advance. '+
-    'For separate reads use changes with the following contracts: '+
-    JSON.stringify(inFlight.map(t=>({tool:t.name,description:t.description,arguments:t.parameters}))):'';
-  const tools=active.filter(t=>!inFlight.includes(t)).map(t=>t.name===workToolName?
-    {...t,description:t.description+' Available for plans: '+catalog.join(', ')+'.'+more}:t);
+  if(!catalog.length)return context;
+  // Keep active gateway tools directly callable so models never get forced
+  // into authoring raw changes JSON from escaped schema strings inside descriptions.
+  const tools=active.map(t=>t.name===workToolName?
+    {...t,description:t.description+' Available for plans: '+catalog.join(', ')+'.'}:t);
   return {...context,tools};
 }
 
@@ -466,7 +458,7 @@ export function workTool(reader){
       'Use agent_work only for explicit cross-step dependencies, focus expansion, or structured findings/questions. '+
       'Use short letter-leading ids (omit version for new nodes; supply current version to update). '+
       'Final answers go directly in <capstone-answer>...</capstone-answer>, optionally preceded by <capstone-work>{"findings":[...]}</capstone-work>.',
-    parameters:{type:'object',additionalProperties:false,properties:{
+    parameters:{type:'object',additionalProperties:false,minProperties:1,properties:{
       deliver:{type:'string',minLength:1,maxLength:262144,
         description:'Finish now with the final reader-facing answer. Prefer a valid capstone-answer-view/1 JSON string (rendered into summary cards, metrics, Markdown tables, and separated limits), or well-structured Markdown with headings, tables/bullet lists, and a separate limits section. Do not dump metrics, timestamps, and limits into one dense paragraph. Never put internal JSON metadata like {"basis":...} or <capstone-answer> tags inside deliver. This ends the turn.'},
       reader:{type:'object',additionalProperties:false,required:['action','terms'],
@@ -501,8 +493,11 @@ export function workTool(reader){
         items:{type:'object',required:['node'],additionalProperties:false,
           properties:{node:{type:'string'},...selectedFields}}}}:{}),
       changes:{type:'array',maxItems:64,items:{type:'object',required:['id'],properties:{
-        id:{type:'string'},version:{type:'integer',minimum:0},kind:{type:'string'},text:{type:'string'},
-        status:{type:'string'},refs:list,depends:list,tool:{type:'string'},arguments:{type:'object'},
+        id:{type:'string'},version:{type:'integer',minimum:0},
+        kind:{type:'string',description:'Node kind for judgment edits. '+judgmentStates},
+        text:{type:'string'},
+        status:{type:'string',description:'Status for judgment edits. '+judgmentStates},
+        refs:list,depends:list,tool:{type:'string'},arguments:{type:'object'},
         purpose:{type:'string'},after:list,targets:list,when:{type:'object',
           description:'Match an existing or earlier read id to its required observation status.',
           propertyNames:{pattern:'^[a-zA-Z][a-zA-Z0-9_-]{0,63}$'},
@@ -512,7 +507,9 @@ export function workTool(reader){
           properties:bounds,description:'Advance or poll this read with its returned action. Counts the first read.'},
         follow:{type:'object',required:['node','pointer'],additionalProperties:false,
           properties:{node:{type:'string'},...bounds}},
-        op:{type:'string'},reason:{type:'string'}},additionalProperties:false}},
+        op:{type:'string',enum:['suspend','resume','abandon'],
+          description:'Control transition on a mutable planned/judgment node only (never on external tool result nodes).'},
+        reason:{type:'string'}},additionalProperties:false}},
       focus:list,wait:{type:'boolean'},history:{type:'object',required:['key','through'],additionalProperties:false,
         properties:{key:{type:'string'},through:{type:'integer',minimum:1}}}}},
     async execute(callId,args){
@@ -614,29 +611,39 @@ function decisionBrief(view,hasSessionWork=false){
   const need=view.decision_need;
   if(view.inputs?.draft==='advance'&&!need.pending.length)return 'Only an input preview is available. Select an operation.';
   if(view.inputs?.draft==='bind'&&view.diagnostic&&!need.pending.length)return view.diagnostic;
-  if(need.recovery?.stage==='replan')return 'No proposed correction was admitted. Choose a different authorized path '+
-    'or report the verified progress and what remains unavailable. Do not repeat the rejected choice. '+
-    (need.pending.length?'Independent requests are still running. You can wait. Do not deliver yet.':'');
+  const answerViewHint=' For data/analysis answers, prefer capstone-answer-view/1 JSON inside <capstone-answer>...</capstone-answer> (keys: schema, verdict, metrics, findings, limits, basis) for clean deterministic cards/tables.';
+  const plannedNote=need.planned===true?' Plan slot already used — call an authorized tool or deliver <capstone-answer> next; do not call agent_work alone.':'';
+  if(need.recovery?.stage==='replan'){
+    const hasBasis=Boolean(view.eligible_refs?.length||Object.keys(view.findings??{}).length);
+    const indexed=Object.keys(view.index??{}).length||Object.keys(view.objects??{}).length;
+    const route=repairRoute(hasBasis,indexed,need.pending?.length,view.inputs?.draft==='advance');
+    const tail=need.pending.length
+      ?' Independent requests are still running. You can wait. Do not deliver yet.'
+      :(route==='toolOnly'
+        ?' Do NOT retry agent_work.changes or repeat rejected schemas — call the target business tool directly.'
+        :' Do NOT retry agent_work.changes or repeat completed reads/computations — call the target business tool directly or deliver your verified result in <capstone-answer>...</capstone-answer>.'+answerViewHint);
+    return 'No proposed correction was admitted. Choose a different authorized path or report the verified progress and what remains unavailable. Do not repeat the rejected choice.'+tail;
+  }
   if(need.pending.length)return 'Some operations remain in flight. Resolve the affected branch, select independent work or wait. Do not deliver yet.';
-  if(need.remaining_decisions===0)return 'Final decision within the current budget. Report verified results and any remaining limitations now.';
+  if(need.remaining_decisions===0)return 'Final decision within the current budget. Report verified results and any remaining limitations now.'+answerViewHint;
   // The live choices already appear in inputs. Generic history and planning
   // prompts can point to operations absent from this decision.
-  if(view.inputs?.results?.some(item=>item.show===showName)||view.inputs?.previous_scope)return '';
+  if(view.inputs?.results?.some(item=>item.show===showName)||view.inputs?.previous_scope)return plannedNote.trim();
   if(view.reason==='repair'){
-    const hasBasis=Boolean(view.eligible_refs?.length||view.diagnostic_refs?.length||Object.keys(view.findings??{}).length);
+    const hasBasis=Boolean(view.eligible_refs?.length||Object.keys(view.findings??{}).length);
     const indexed=Object.keys(view.index??{}).length||Object.keys(view.objects??{}).length;
     const route=repairRoute(hasBasis,indexed,need.pending?.length,view.inputs?.draft==='advance');
     if(route==='workOrDirectText'){
       return 'Correct the rejected choice using existing results. Do NOT repeat completed reads, re-run finished computations, or overwrite saved output files. '+
-        'If your work is already complete, write ONLY the clean final answer in <capstone-answer>...</capstone-answer> or use agent_work deliver with current refs in findings or basis.';
+        'If your work is already complete, write ONLY the clean final answer in <capstone-answer>...</capstone-answer> or use agent_work deliver with current refs in findings or basis.'+answerViewHint;
     }
     if(route==='directTextOnly'){
       return 'Correct the rejected choice using existing results. Do NOT repeat completed reads, re-run finished computations, or overwrite saved output files. '+
-        'If your work is already complete, write ONLY the clean final reader-facing answer directly in <capstone-answer>...</capstone-answer> without <capstone-work> tags inside the answer body. Do not call agent_work deliver.';
+        'If your work is already complete, write ONLY the clean final reader-facing answer directly in <capstone-answer>...</capstone-answer> without <capstone-work> tags inside the answer body. Do not call agent_work deliver.'+answerViewHint;
     }
     return 'Correct the rejected choice. Call active tools (such as agent_resource_open or bash) directly to open and process the required inputs. Do not call agent_work deliver yet.';
   }
-  if(view.reason==='correction')return followupGuidance;
+  if(view.reason==='correction')return followupGuidance+plannedNote;
   if(view.reason==='instruction'||view.reason==='handoff'){
     if(view.reason==='instruction'&&hasSessionWork){
       return 'Respect the current limits on retrieval and execution. Explain or rewrite existing material directly when no new evidence is requested. '+
@@ -645,7 +652,7 @@ function decisionBrief(view,hasSessionWork=false){
         'Choose the right action: answer directly in <capstone-answer>...</capstone-answer> when reusing already-valid session results (explicitly stating the reuse and offering to re-fetch if needed), '+
         'reuse verified identifiers/handles to run only incremental tools for follow-ups or new calculations, or re-query the source only if authorized and freshness/gaps require it. '+
         'When the current request refers to uploaded files or earlier results in this session, work from those files/results directly instead of querying unrelated external catalogs. '+
-        'Do not cite prior-attempt node ids in <capstone-work> findings or agent_work basis.';
+        'Do not cite prior-attempt node ids in <capstone-work> findings or agent_work basis.'+answerViewHint+plannedNote;
     }
     const previous=view.historical_work;
     const resume=previous?.response_kind==='selection'?'The user chose a direction. Continue the original task with that choice. ':
@@ -654,25 +661,25 @@ function decisionBrief(view,hasSessionWork=false){
         'Use current grants to verify originals. Distinguish historical records from direct inspection. ':'';
     return resume+'Answer directly in <capstone-answer>...</capstone-answer> when the current request needs no new evidence or action. '+
       'Respect explicit limits on retrieval and execution. A question about a workflow does not authorize running it. '+
-      'If evidence is needed, call the relevant authorized tools directly with their published arguments. Use agent_work only for dependencies, paging/polling, or explicit findings. Never call agent_work alone just to make a plan.';
+      'If evidence is needed, call the relevant authorized tools directly with their published arguments. Use agent_work only for dependencies, paging/polling, or explicit findings. Never call agent_work alone just to make a plan.'+answerViewHint+plannedNote;
   }
   if(view.reason==='capability'){
     const loaded=need.capabilities?.some(key=>view.index[key]?.tool==='agent_tool_load');
-    return loaded
+    return (loaded
       ?'Activated tool contracts are now available in this turn. Loading does not run a tool. '+
         'Call the relevant active tool directly with its published arguments to obtain required evidence. '+
         'Deliver in <capstone-answer>...</capstone-answer> before gathering data only if the instruction asks solely about capabilities or contracts.'
       :'Capability discovery completed without business data. Load needed inactive contracts together with agent_tool_load or call an already active tool. '+
-        'Deliver in <capstone-answer>...</capstone-answer> only if the catalog result already answers the request or confirms no authorized source exists.';
+        'Deliver in <capstone-answer>...</capstone-answer> only if the catalog result already answers the request or confirms no authorized source exists.')+answerViewHint+plannedNote;
   }
   const review=need.review?'Assess the affected questions in decision_need.review. ': 'Assess the latest results against the request. ';
   if(need.deferred?.length)return review+'The results in decision_need.deferred have an index entry only. '+
     'Use agent_work focus with their node ids if needed. Do not repeat the read or infer absence from a missing body. '+
-    'If other evidence suffices, deliver what it supports and any remaining limits in <capstone-answer>...</capstone-answer>.';
+    'If other evidence suffices, deliver what it supports and any remaining limits in <capstone-answer>...</capstone-answer>.'+answerViewHint+plannedNote;
   const activationNote=need.new.some(key=>view.index[key]?.tool==='agent_tool_load')
     ?'Newly loaded tool contracts are now active in this turn; call them if required data remain missing. ':'';
   return activationNote+review+'If required evidence or resolution steps remain (for example resolving candidate sources, sampling windows, preparing reads, or running analysis), call or load the needed tools directly with agent_tool_load. '+
-    'Once answered or confirmed limited, put the complete reader-facing answer inside <capstone-answer>...</capstone-answer> (optionally preceded by one <capstone-work>{"findings":[...]}</capstone-work> line to cite refs or resolve prior limits).';
+    'Once answered or confirmed limited, put the complete reader-facing answer inside <capstone-answer>...</capstone-answer> (optionally preceded by one <capstone-work>{"findings":[...]}</capstone-work> line to cite refs or resolve prior limits).'+answerViewHint+plannedNote;
 }
 
 function parseProjectedArgs(obs,outline){
@@ -693,6 +700,27 @@ function parseObsSummary(raw){
   return raw;
 }
 
+function extractCausalJobPoll(parsedSummary){
+  if(!parsedSummary||typeof parsedSummary!=='object'||Array.isArray(parsedSummary))return null;
+  const root=parsedSummary.result&&typeof parsedSummary.result==='object'&&!Array.isArray(parsedSummary.result)
+    ?parsedSummary.result
+    :(parsedSummary.preview_truncated===true&&parsedSummary.preview&&typeof parsedSummary.preview==='object'?parsedSummary.preview:parsedSummary);
+  const data=root?.data;
+  if(!data||typeof data!=='object'||Array.isArray(data))return null;
+  const jobId=typeof data.job_id==='string'&&data.job_id?data.job_id
+    :(typeof data.job_ref==='string'&&data.job_ref?data.job_ref:null);
+  if(!jobId)return null;
+  const status=typeof root.status==='string'?root.status:'';
+  const state=typeof data.state==='string'?data.state:'';
+  if(!(status==='partial'||['running','queued','paused'].includes(state)))return null;
+  return {
+    job_id:jobId,
+    state:state||undefined,
+    completed_shards:Number.isFinite(data.completed_shards)?data.completed_shards:undefined,
+    total_shards:Number.isFinite(data.total_shards)?data.total_shards:undefined,
+  };
+}
+
 function projectCausalTurns(packet,messages,model){
   const imageMap=new Map();
   for(const msg of messages??[]){
@@ -709,12 +737,25 @@ function projectCausalTurns(packet,messages,model){
   const obsEntries=packet.observations??{};
   const limitEntries=packet.limits??{};
   const orderedIds=[...new Set([...Object.keys(packet.index??{}),...Object.keys(obsEntries),...Object.keys(limitEntries)])];
+  // Track the latest node per (tool, job_id) so superseded progress polls collapse cleanly.
+  const latestJobPollNode=new Map();
+  const parsedByNode=new Map();
+  for(const nodeId of orderedIds){
+    const obs=obsEntries[nodeId];
+    if(!obs?.tool||obs.summary===undefined)continue;
+    const parsed=parseObsSummary(obs.summary);
+    parsedByNode.set(nodeId,parsed);
+    const poll=extractCausalJobPoll(parsed);
+    if(poll)latestJobPollNode.set(`${obs.tool}\0${poll.job_id}`,nodeId);
+  }
   for(const nodeId of orderedIds){
     const obs=obsEntries[nodeId];
     const lim=!obs?limitEntries[nodeId]:undefined;
     const entry=obs??(lim&&lim.tool&&Object.hasOwn(lim,'diagnostic')
       ?{...lim,summary:lim.diagnostic,ref:packet.index?.[nodeId]?.outline?.observation_ref}:undefined);
     if(!entry?.tool)continue;
+    // Do not emit empty synthetic toolResults for folded observations; keep expand_with_focus visible in work_view.
+    if(entry.summary===undefined&&entry.expand_with_focus)continue;
     if(entry.tool==='agent_tool_load'&&!newSet.has(nodeId)&&!expandedSet.has(nodeId))continue;
     const match=/^([a-z]+\d+)_/.exec(nodeId);
     const groupKey=match?match[1]:nodeId;
@@ -740,10 +781,14 @@ function projectCausalTurns(packet,messages,model){
       const outline=packet.index?.[nodeId]?.outline;
       const callArgs=parseProjectedArgs(obs,outline);
       toolCalls.push({type:'toolCall',id:callId,name:obs.tool,arguments:callArgs});
-      const parsedSummary=parseObsSummary(obs.summary);
-      const output=obs.tool==='agent_tool_load'&&parsedSummary&&typeof parsedSummary==='object'
-        ?{status:obs.status,activation:parsedSummary.activation,loaded:parsedSummary.loaded??parsedSummary.tools,active_tools:parsedSummary.active_tools}
-        :parsedSummary;
+      const parsedSummary=parsedByNode.has(nodeId)?parsedByNode.get(nodeId):parseObsSummary(obs.summary);
+      const poll=extractCausalJobPoll(parsedSummary);
+      const isSuperseded=poll&&latestJobPollNode.get(`${obs.tool}\0${poll.job_id}`)!==nodeId;
+      const output=isSuperseded
+        ?{superseded_by_newer_poll:true,...poll}
+        :(obs.tool==='agent_tool_load'&&parsedSummary&&typeof parsedSummary==='object'
+          ?{status:obs.status,activation:parsedSummary.activation,loaded:parsedSummary.loaded??parsedSummary.tools,active_tools:parsedSummary.active_tools}
+          :parsedSummary);
       const imgs=(obs.ref?imageMap.get(obs.ref):undefined)??[];
       if(obs.ref&&imgs.length)matchedImageRefs.add(obs.ref);
       toolResults.push({
@@ -951,6 +996,7 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,en
     const reusedSet=new Set(Array.isArray(packet.reuse?.originals)?packet.reuse.originals:Object.keys(packet.reuse?.originals??{}));
     for(const [nodeId,observation] of Object.entries(packet.observations)){
       if(newSet.has(nodeId)||expandedSet.has(nodeId)||reusedSet.has(nodeId))continue;
+      if(observation.summary===undefined&&observation.expand_with_focus)continue;
       packet.observations[nodeId]={
         tool:observation.tool,
         status:observation.status,
@@ -1058,7 +1104,29 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,en
     if(!accepted){
       const calls=assistantCalls(context.assistantMessage);
       const edits=calls.filter(c=>c.name===workToolName);
-      const proposal=edits.length>1?{invalid:'Submit one work decision'}:edits[0]?.arguments??{};
+      const nonWorkCalls=calls.filter(c=>c.name!==workToolName);
+      // Merge multiple disjoint agent_work calls instead of hard-rejecting.
+      let proposal={};
+      if(edits.length>1){
+        let conflict=false;
+        for(const edit of edits){
+          const args=edit?.arguments;
+          if(!args||typeof args!=='object'||Array.isArray(args)){conflict=true;break;}
+          for(const [k,v] of Object.entries(args)){
+            if(Object.hasOwn(proposal,k)){
+              if(Array.isArray(proposal[k])&&Array.isArray(v)){proposal[k]=[...proposal[k],...v];}
+              else{conflict=true;break;}
+            }else{proposal[k]=v;}
+          }
+          if(conflict)break;
+        }
+        if(conflict)proposal={invalid:'Submit one work decision'};
+      }else if(edits.length===1){
+        const rawArgs=edits[0]?.arguments;
+        proposal=rawArgs&&typeof rawArgs==='object'&&!Array.isArray(rawArgs)?rawArgs:{};
+        // Ignore empty agent_work({}) when paired with real authorized tool calls.
+        if(Object.keys(proposal).length===0&&nonWorkCalls.length>0)proposal={};
+      }
       if(Array.isArray(proposal.changes)){
         const names=[...new Set(proposal.changes.map(step=>step?.tool).filter(name=>typeof name==='string'))];
         try{await prepare?.(names,signal);}
@@ -1073,7 +1141,7 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,en
       if(steering.workPending())return {block:true,reason:'User correction pending'};
       accepted=await request('choose',{request:claim.request,proposal,...workRecord(context.assistantMessage),
         ...(edits.length===1&&proposal.deliver!==undefined?{delivery_call:edits[0].id}:{}),
-        calls:calls.filter(c=>c.name!==workToolName).map(c=>{
+        calls:nonWorkCalls.map(c=>{
           const args=c.arguments??{};
           const coerceInt=(obj,keys)=>{
             let changed=false;const out={...obj};
@@ -1152,6 +1220,9 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,en
       }else if(claim.view.inputs?.draft||text.trim()){
         const checked=await request('review_text',{request:claim.request,text});
         if(!checked.accepted)continuation={actionId:claim.request,prompt:checked.diagnostic};
+      }else{
+        await request('invalid',{request:claim.request,diagnostic:'Empty response received. Call the needed authorized tool or provide the final reader-facing answer inside <capstone-answer>...</capstone-answer>.'});
+        continuation={actionId:claim.request,prompt:'Empty response received. Call the needed authorized tool or deliver the answer inside <capstone-answer>...</capstone-answer>.'};
       }
     }
     return await stop?.call(agent,context,signal)??false;

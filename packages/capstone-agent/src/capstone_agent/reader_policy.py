@@ -263,11 +263,11 @@ ALLOW_WORK_DELIVER = {
     (False, True, True, True): False,
     (True, False, False, False): False,
     (True, False, False, True): False,
-    (True, False, True, False): True,
+    (True, False, True, False): False,
     (True, False, True, True): False,
     (True, True, False, False): True,
     (True, True, False, True): False,
-    (True, True, True, False): True,
+    (True, True, True, False): False,
     (True, True, True, True): False,
 }
 
@@ -303,11 +303,11 @@ REPAIR_ROUTES = {
     (False, True, True, True): 'toolOnly',
     (True, False, False, False): 'directTextOnly',
     (True, False, False, True): 'toolOnly',
-    (True, False, True, False): 'workOrDirectText',
+    (True, False, True, False): 'directTextOnly',
     (True, False, True, True): 'toolOnly',
     (True, True, False, False): 'workOrDirectText',
     (True, True, False, True): 'toolOnly',
-    (True, True, True, False): 'workOrDirectText',
+    (True, True, True, False): 'directTextOnly',
     (True, True, True, True): 'toolOnly',
 }
 

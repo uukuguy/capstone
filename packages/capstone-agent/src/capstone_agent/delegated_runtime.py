@@ -796,9 +796,22 @@ class DelegatedRuntime:
                     notice = gate['limitation_message'] or gate['limitation_code']
                     if isinstance(notice, str) and notice and notice not in final_text:
                         prefix = '交付受限说明：' if re.search(r'[\u3400-\u9fff]', notice) else 'Delivery Limitation: '
-                        final_text = f"{final_text.rstrip()}\n\n> **{prefix}**{notice}"
-                        self.answer_view_bundle = None
-                        self.answer_core_bundle = None
+                        if self.answer_view_bundle is not None:
+                            from .answer_layout import render_formal_markdown, render_summary_markdown
+                            _prev_md, prev_view = self.answer_view_bundle
+                            next_limits = list(prev_view.get('limits') or [])
+                            entry = f"{prefix}{notice}".strip()[:360]
+                            if entry not in next_limits and len(next_limits) < 12:
+                                next_limits.append(entry)
+                            updated_view = {**prev_view, 'limits': next_limits}
+                            updated_md = render_formal_markdown(updated_view)
+                            final_text = updated_md
+                            self.answer_view_bundle = (updated_md, updated_view)
+                            self.answer_core_bundle = (updated_md, render_summary_markdown(updated_view))
+                        else:
+                            final_text = f"{final_text.rstrip()}\n\n> **{prefix}**{notice}"
+                            self.answer_view_bundle = None
+                            self.answer_core_bundle = None
                     if isinstance(fulfillment_doc, Mapping) and fulfillment_doc.get('outcome') in ('complete', 'reported'):
                         fulfillment_doc = {
                             **dict(fulfillment_doc),

@@ -1651,7 +1651,7 @@ class GeneralPiHost:
                     operation = arguments.get('operation') if isinstance(arguments, dict) else None
                     if operation in DEBUG_OBSERVATION_OPERATIONS:
                         payload['debug_operation'] = operation
-                if adaptive and kind == 'tool_execution_start':
+                if adaptive and not record.get('defer_research_disabled') and kind == 'tool_execution_start':
                     call_id, tool_name = payload['tool_call_id'], payload['tool_name']
                     if not call_id or (call_id in direct_calls and direct_calls[call_id] != tool_name):
                         raise ValueError('Native tool call identity changed')
@@ -2096,6 +2096,7 @@ class GeneralPiHost:
                 status, answer = 'failed', ''
                 public_failure = {'code':'native_product_delivery_incomplete','phase':'persistence'}
             saved_artifacts = artifacts
+            committed_answer = answer
             if status == 'completed':
                 from .query_delivery import answer_with_query_deliveries
                 with self._lock:
@@ -2125,7 +2126,7 @@ class GeneralPiHost:
             receipt = None
             if committed_work and status == 'completed':
                 from .native_work import delivery_receipt
-                receipt = delivery_receipt(self.root, request, answer)
+                receipt = delivery_receipt(self.root, request, committed_answer)
             result = PiTaskResult(request.task_id, request.parent_attempt_id, self.identity, status,
                                   answer, tuple(sources), tuple(artifacts), usage,
                                   failure=public_failure, work_receipt=receipt).to_document()
@@ -2631,7 +2632,11 @@ class NativeTaskRunner:
     def _configure_guides(self, sdk_config, profile, external_access):
         """Publish supported guides separately from application and work admission."""
         research_runtime = sdk_config.get('researchRuntime', {})
-        progressive = sdk_config.get('deferResearch') is True and 'entrySearch' in sdk_config
+        progressive = (
+            (sdk_config.get('deferResearch') is True and 'entrySearch' in sdk_config)
+            or (getattr(self, 'autonomous_work', False) is True
+                and research_runtime.get('deepResearch') is False)
+        )
         if profile is not None and self.llm_profiles is not None:
             thin_context_enabled = self.llm_profiles.thin_context_enabled(profile['id'], progressive_entry=progressive)
         else:
@@ -3076,6 +3081,15 @@ class NativeTaskRunner:
                     if entry_mode not in {'auto', '0', '1'}:
                         raise ValueError('Invalid conversation entry mode')
                     use_entry = entry_mode != '0'
+                defer_check = getattr(self.llm_profiles, 'deferred_research_enabled', None)
+                if callable(defer_check) and profile_id is not None:
+                    profile_allows_defer = defer_check(profile_id)
+                else:
+                    defer_mode = os.environ.get('CAPSTONE_DEFERRED_RESEARCH', 'auto').strip().lower()
+                    if defer_mode not in {'auto', '0', '1'}:
+                        raise ValueError('Invalid deferred research mode')
+                    profile_allows_defer = defer_mode != '0'
+                explicit_defer_off = os.environ.get('CAPSTONE_DEFERRED_RESEARCH', 'auto').strip().lower() == '0'
                 entry = respond(
                     request,
                     endpoint=self.relay_origin + '/provider/' + request.task_id + '/chat/completions',
@@ -3084,22 +3098,18 @@ class NativeTaskRunner:
                     policy=profile.get('context_policy') if profile else None,
                     cancelled=cancelled,
                     emit=emit,
+                    allow_independent_tasks=profile_allows_defer and not explicit_defer_off,
                 ) if use_entry else None
                 if entry is not None and entry.answer is not None:
                     return entry.answer, entry.summary()
                 if cancelled():
                     raise InterruptedError('Tool activation cancelled')
-                if entry is not None and entry.independent_tasks:
+                if explicit_defer_off or not profile_allows_defer:
+                    use_defer_research = False
+                elif entry is not None and entry.independent_tasks:
                     use_defer_research = True
                 else:
-                    defer_check = getattr(self.llm_profiles, 'deferred_research_enabled', None)
-                    if callable(defer_check) and profile_id is not None:
-                        use_defer_research = defer_check(profile_id)
-                    else:
-                        defer_mode = os.environ.get('CAPSTONE_DEFERRED_RESEARCH', 'auto').strip().lower()
-                        if defer_mode not in {'auto', '0', '1'}:
-                            raise ValueError('Invalid deferred research mode')
-                        use_defer_research = defer_mode != '0'
+                    use_defer_research = profile_allows_defer
                 if use_defer_research:
                     sdk_config['deferResearch'] = True
                 else:
@@ -3107,7 +3117,7 @@ class NativeTaskRunner:
                     emit({'type': 'research_deferred_disabled'})
                 if entry is not None:
                     sdk_config['entrySearch'] = entry.search
-                    if entry.independent_tasks:
+                    if entry.independent_tasks and use_defer_research:
                         sdk_config['entryIndependentTasks'] = True
             if not answer_only and self.resources is not None:
                 accepted = document.get('resource_profile', {
@@ -3418,6 +3428,17 @@ class NativeTaskRunner:
                     sdk_config['appendSystemPrompt'] = [p for p in prompts if p != previous.get('system_policy')]
                     sdk_config['appendSystemPrompt'].append(effective['system_policy'])
                 emit({'type': 'network_policy', **state})
+            if not (native or {}).get('conversation_entry') and getattr(self, 'autonomous_work', False) is True and not answer_only:
+                if sdk_config.get('researchRuntime', {}).get('deepResearch') is False:
+                    profile_id = profile['id'] if profile else None
+                    defer_check = getattr(self.llm_profiles, 'deferred_research_enabled', None)
+                    if callable(defer_check) and profile_id is not None:
+                        allows_defer = defer_check(profile_id)
+                    else:
+                        allows_defer = os.environ.get('CAPSTONE_DEFERRED_RESEARCH', 'auto').strip().lower() != '0'
+                    if not allows_defer:
+                        sdk_config['deferResearchDisabled'] = True
+                        emit({'type': 'research_deferred_disabled'})
             if request.research_binding is not None and not sdk_config.get('deferResearchDisabled'):
                 mirror = self._research_reader(request.task_id)
                 if not mirror.ready.is_set() and not sdk_config.get('deferResearch'):
@@ -3493,8 +3514,13 @@ class NativeTaskRunner:
                 raise ValueError('Selected work is unavailable for this executor')
             if work_port and request.answer_format == 'formal-and-core/1':
                 from .answer_layout import STRUCTURED_ANSWER_VIEW_INSTRUCTION
+                delivery_targets = (
+                    'agent_work.deliver 或 agent_research_finish.summary'
+                    if sdk_config.get('deferResearch') or not sdk_config.get('deferResearchDisabled')
+                    else 'agent_work.deliver'
+                )
                 work_delivery_note = (
-                    ' Work 交付说明：若通过 agent_work.deliver 或 agent_research_finish.summary 提交，直接填入纯 capstone-answer-view/1 JSON 字符串'
+                    f' Work 交付说明：若通过 {delivery_targets} 提交，直接填入纯 capstone-answer-view/1 JSON 字符串'
                     '（不要在 deliver/summary 内嵌套 <capstone-answer> 标签）；若直接输出最终文本答复，则放在唯一一对 '
                     '<capstone-answer> 和 </capstone-answer> 内。'
                 )
@@ -3507,8 +3533,9 @@ class NativeTaskRunner:
                         source['content'] = (
                             'Select a registered source only within its published scope and exclusions. '
                             'Prior use never establishes relevance. Preserve identity, coverage and evidence boundaries. '
-                            'Use agent_work with its exact read catalog for authorized checks. Load missing contracts '
-                            'together with agent_tool_load. Use agent_gateway_guide for polling and recovery rules.')
+                            'Call active authorized gateway tools directly; use agent_work only for explicit dependencies '
+                            'or focus/advance. Load missing contracts together with agent_tool_load. '
+                            'Use agent_gateway_guide for polling and recovery rules.')
             if work_port is not None and _silent_gateway_candidate(sdk_config):
                 if load_knowledge is not None:
                     work_port.defer_gateway_knowledge(load_knowledge)

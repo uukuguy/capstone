@@ -579,6 +579,24 @@ def _coverage_report(nodes, instruction, route, missing, *, policy=POLICY, publi
     return keys, "\n\n".join(part for part in (panel, note) if part)
 
 
+def _extract_view_commentary(raw: str) -> str:
+    stripped = raw.strip()
+    if not stripped.startswith("{"):
+        return raw
+    try:
+        parsed = json.loads(stripped)
+    except ValueError:
+        return raw
+    if not isinstance(parsed, dict) or parsed.get("schema") != "capstone-answer-view/1":
+        return raw
+    parts = []
+    if isinstance(parsed.get("verdict"), str) and parsed["verdict"].strip():
+        parts.append(parsed["verdict"].strip())
+    if isinstance(parsed.get("findings"), list):
+        parts.extend(str(item).strip() for item in parsed["findings"] if isinstance(item, str) and item.strip())
+    return "\n\n".join(parts)
+
+
 def bind_report(nodes, delivery, instruction):
     """Add exact product references before Work commits a delivery."""
     if delivery["outcome"] == "needs_input":
@@ -595,7 +613,7 @@ def bind_report(nodes, delivery, instruction):
     zh = bool(re.search(r"[\u3400-\u9fff]", instruction))
     keys, panel = _assemblies(nodes, delivery["refs"], zh)
     require(keys, "Missing checked calculation")
-    notes = _commentary(delivery["text"])
+    notes = _commentary(_extract_view_commentary(delivery["text"]))
     limited = delivery["outcome"] == "limited" or not notes
     return dict(delivery, text=_compose(panel, notes, zh, limited), outcome="limited" if limited else "complete",
                 refs=list(dict.fromkeys([*delivery["refs"], *keys])))

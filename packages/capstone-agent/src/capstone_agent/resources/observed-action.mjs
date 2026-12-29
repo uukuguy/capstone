@@ -45,7 +45,7 @@ function permitted(source,action,automatic){
 export function automaticContinuation(source,resolve,{pointer,job=false}={}){
   const {data,provenance}=source??{};
   if(!['ok','success','partial'].includes(source?.status)||!record(data)||data.complete===true||data.has_more===false||
-     (data.state!==undefined&&!['running','queued'].includes(data.state)))return null;
+     (data.state!==undefined&&!['running','queued'].includes(data.state)&&!(data.state==='paused'&&data.background_running===true)))return null;
   const polling=['running','queued'].includes(data.state)||data.background_running===true;
   if(job&&!polling||!job&&!pointer&&!polling&&!(data.complete===false||data.has_more===true||data.next_cursor))return null;
   const pointers=new Set();

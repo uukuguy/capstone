@@ -124,6 +124,11 @@ def structured_tool_diagnostic(result: Mapping) -> str | None:
                 if isinstance(rejected, (str, int, float, bool)):
                     protected = re.search(r'(?i)token|password|secret|authorization|api[_ -]?key', str(path))
                     parts.append('rejected_value=' + ('[REDACTED]' if protected else str(rejected)[:80]))
+                scope_detail = scope.get('detail') if isinstance(scope, Mapping) else None
+                if isinstance(scope_detail, str) and scope_detail.strip() and scope_detail.strip() != (message or '').strip():
+                    protected = re.search(r'(?i)token|password|secret|authorization|api[_ -]?key', str(path))
+                    if not protected:
+                        parts.append('detail=' + scope_detail.strip()[:240])
                 source = next((item.get('legal_values_source', item.get('allowed_values_source')) for item in scopes
                                if 'legal_values_source' in item or 'allowed_values_source' in item), None)
                 if isinstance(source, str):

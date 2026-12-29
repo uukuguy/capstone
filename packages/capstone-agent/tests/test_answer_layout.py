@@ -263,3 +263,39 @@ def test_answer_view_accepts_engineering_intervals_and_non_table_appendix():
     layout_appendix = resolve_answer_layout(raw_appendix)
     assert layout_appendix is not None
     assert "补充说明" in layout_appendix.formal_markdown
+
+
+def test_answer_layout_round_trip_preserves_view_with_appendix_intervals_and_unit():
+    from capstone_agent.answer_layout import reader_payload, resolve_answer_layout
+
+    raw = json.dumps({
+        "schema": "capstone-answer-view/1",
+        "verdict": "电压分布正常。",
+        "metrics": [{"label": "最大负荷", "value": "123.4", "unit": "MW"}],
+        "table": {"columns": ["指标", "范围"], "rows": [["母线电压", "[0.95, 1.05]"]]},
+        "findings": ["所有节点均在允许范围内。"],
+        "limits": [],
+        "basis": [{"label": "节点", "value": "[101, 102, 103]"}],
+    }, ensure_ascii=False)
+    layout = resolve_answer_layout(raw)
+    assert layout is not None
+    assert "123.4 MW" in layout.formal_markdown
+    checked = reader_payload({"answer": layout.formal_markdown, "answer_view": layout.view}, terminal=True)
+    assert checked.get("answer_view") == layout.view
+
+    raw_appendix = (
+        json.dumps({
+            "schema": "capstone-answer-view/1",
+            "verdict": "已完成检查。",
+            "metrics": [],
+            "findings": [],
+            "limits": [],
+            "basis": [],
+        }, ensure_ascii=False)
+        + "\n\n补充工程核验说明"
+    )
+    layout_app = resolve_answer_layout(raw_appendix)
+    assert layout_app is not None
+    checked_app = reader_payload({"answer": layout_app.formal_markdown, "answer_view": layout_app.view}, terminal=True)
+    assert checked_app.get("answer_view") == layout_app.view
+    assert "补充工程核验说明" in checked_app["answer"]

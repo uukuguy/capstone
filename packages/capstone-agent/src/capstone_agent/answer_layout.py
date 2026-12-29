@@ -74,15 +74,20 @@ def _escape_table_cell(value: str) -> str:
 def _parse_metric(item: Any, *, zh: bool) -> dict[str, Any] | None:
     if not isinstance(item, dict):
         return None
-    if not {"label", "value"} <= set(item) or set(item) - {"label", "value", "note", "primary"}:
+    if not {"label", "value"} <= set(item) or set(item) - {"label", "value", "note", "primary", "unit"}:
         return None
-    label = _clean_text(item.get("label"), max_len=80, zh=zh, normalize_jargon=True)
+    label = _clean_text(item.get("label"), max_len=80, zh=zh, normalize_jargon=True, truncate=True)
     val_raw = item.get("value")
     if isinstance(val_raw, (int, float)) and not isinstance(val_raw, bool):
         val_raw = str(val_raw)
     if isinstance(val_raw, str):
         val_raw = _VALUE_UNIT_CLUTTER.sub("", val_raw).strip()
-    value = _clean_text(val_raw, max_len=120, zh=zh, normalize_jargon=False)
+    unit_raw = item.get("unit")
+    if isinstance(unit_raw, str) and unit_raw.strip() and isinstance(val_raw, str):
+        u = unit_raw.strip()[:24]
+        if u and u not in val_raw and "unknown" not in u.lower():
+            val_raw = f"{val_raw} {u}".strip()
+    value = _clean_text(val_raw, max_len=120, zh=zh, normalize_jargon=False, truncate=True)
     if not label or not value:
         return None
     entry: dict[str, Any] = {"label": label, "value": value}
@@ -688,12 +693,12 @@ def decide_reader(raw: str, *, core: bool, sealed: bool, correctable: bool = Fal
 
 
 def _visible_fields(value: Any) -> bool:
-    """Only inspect a normalized view. Its schema bounds both width and depth."""
+    """Only inspect a normalized view. Allow safe data literals (intervals/lists), block internal markers."""
     if isinstance(value, dict):
         return all(_visible_fields(item) for item in value.values())
     if isinstance(value, list):
         return all(_visible_fields(item) for item in value)
-    return not isinstance(value, str) or shape(value) == "prose"
+    return not isinstance(value, str) or shape(value) not in {"internal", "invalid"}
 
 
 def _bound_view(body: Any, source: Any) -> dict[str, Any] | None:
@@ -716,7 +721,15 @@ def resolve_answer_layout(raw: str, *, summary_max_chars: int = 480) -> Rendered
     if view is None:
         return None
     base_formal = render_formal_markdown(view)
-    formal = f"{base_formal}\n\n{appendix}" if appendix and not view.get("table") else base_formal
+    if appendix and not view.get("table"):
+        extra_findings = list(view.get("findings") or [])
+        cleaned_appendix = _clean_text(appendix, max_len=360, zh=_is_zh(view["verdict"]), normalize_jargon=False, truncate=True)
+        if cleaned_appendix and len(extra_findings) < 12 and cleaned_appendix not in extra_findings:
+            view = {**view, "findings": [*extra_findings, cleaned_appendix]}
+            base_formal = render_formal_markdown(view)
+        formal = base_formal
+    else:
+        formal = base_formal
     summary = render_summary_markdown(view, max_chars=summary_max_chars)
     if _bound_view(base_formal, view) is None or not reader_text(formal) or not reader_text(summary):
         return None

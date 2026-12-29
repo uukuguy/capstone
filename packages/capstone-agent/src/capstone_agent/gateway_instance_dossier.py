@@ -27,6 +27,9 @@ _VOLATILE_PARAM_KEYS = frozenset({
     'cursor', 'offset', 'limit', 'page', 'page_size', 'after', 'before',
     'request_id', 'trace_id', 'client_call_id', 'token', 'authorization',
     'password', 'secret', 'api_key',
+    'job_id', 'job_ref', 'preparation_ref', 'view_ref',
+    'wait_seconds', 'max_initial_calls', 'background_if_incomplete',
+    'inline_limit', 'retry_failed', 'background',
 })
 
 _NON_RECIPE_TOOL_PREFIXES = (
@@ -168,6 +171,12 @@ def _extract_entities_and_metrics(data: Mapping[str, Any], arguments: Mapping[st
         add_entity(data.get('object_type'), data.get('object_id'), data.get('object_name') or data.get('name'))
     if arguments.get('object_id') is not None:
         add_entity(arguments.get('object_type'), arguments.get('object_id'), arguments.get('object_name'))
+    elif isinstance(arguments.get('object_ids'), list):
+        for oid in arguments['object_ids'][:6]:
+            if oid is not None:
+                add_entity(arguments.get('object_type'), oid, arguments.get('object_name'))
+    elif arguments.get('object_code') is not None:
+        add_entity(arguments.get('object_type'), arguments.get('object_code'), arguments.get('object_name'))
 
     for seq_key in ('series', 'measurements', 'metrics', 'bindings', 'resolved_metrics'):
         seq = data.get(seq_key)
@@ -198,6 +207,8 @@ def _extract_entities_and_metrics(data: Mapping[str, Any], arguments: Mapping[st
             add_metric(mid)
     elif arguments.get('measurement_id') is not None:
         add_metric(arguments.get('measurement_id'))
+    elif arguments.get('metric_id') is not None:
+        add_metric(arguments.get('metric_id'))
 
     return list(entities.values())[:6], list(metrics.values())[:12]
 
@@ -299,7 +310,7 @@ def extract_dossier_observations(
     entities, metrics = _extract_entities_and_metrics(data, arguments)
     if status in ('ok', 'partial') and _has_verified_data_payload(tool_name, data):
         template = _scrub_parameter_template(arguments)
-        for meta_key in ('datasource_id', 'datasource', 'method', 'view_id', 'slice_view_id', 'sample_seconds'):
+        for meta_key in ('data_source_id', 'method', 'view_id', 'slice_view_id', 'sample_seconds'):
             if meta_key not in template and data.get(meta_key) is not None:
                 val = data.get(meta_key)
                 if type(val) in (int, bool):
@@ -434,7 +445,7 @@ def extract_dossier_observations(
         if isinstance(items, list):
             for item in items[:8]:
                 if isinstance(item, Mapping):
-                    code = _clean_text(item.get('code'), 64)
+                    code = _clean_text(item.get('code') or item.get('reason'), 64)
                     if code:
                         msg = _clean_text(item.get('message') or item.get('reason') or item.get('detail'), 200) or code
                         error_candidates.append((code, msg))
@@ -475,11 +486,15 @@ def experience_current(item, *, source_instance=None, data_catalog_revision=None
     from .turn_policy import prior_eligible
     # Only a legacy, unscoped reader may use legacy unscoped experience.
     scoped = bool(source_instance or data_catalog_revision or schema_fingerprint)
+    item_rev = item.get('data_catalog_revision') or None
+    item_fp = item.get('schema_fingerprint') or None
+    rev_ok = not scoped or item_rev is None or data_catalog_revision is None or item_rev == data_catalog_revision
+    fp_ok = not scoped or item_fp is None or schema_fingerprint is None or item_fp == schema_fingerprint
     return prior_eligible(
         item.get('status', 'active') == 'active' and not item.get('revision_mismatch'),
         (item.get('source_instance') or None) == source_instance,
-        not scoped or (item.get('data_catalog_revision') or None) == data_catalog_revision,
-        not scoped or (item.get('schema_fingerprint') or None) == schema_fingerprint,
+        rev_ok,
+        fp_ok,
     )
 
 

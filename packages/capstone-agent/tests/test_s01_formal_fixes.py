@@ -214,19 +214,19 @@ def test_compact_work_exposes_multi_slot_manifest_and_readonly_file_access():
     assert "config.workMenu.allowedWorkKeys=Object.keys" in sdk_src
     assert "tabularOpened" in work_src and "tabularOpened" in sdk_src
     trace_src = (Path(__file__).resolve().parents[3] / "tools/harness_verification/trace_check.py").read_text(encoding="utf-8")
-    assert '"-Xmx2g"' in trace_src
+    assert "CAPSTONE_TLC_XMX" in trace_src
     assert "timeout=600" in trace_src
 
 
 def test_allow_work_deliver_matches_lean_policy():
     from capstone_agent.reader_policy import ALLOW_WORK_CHANGES, ALLOW_WORK_DELIVER
 
-    # Draft advance ALWAYS blocks agent_work.deliver (prevents repair-prompt contradiction).
+    # Draft advance or pending reads ALWAYS block agent_work.deliver (matches Reader.pendingBlocksDeliver).
     for has_basis in (False, True):
         for indexed in (False, True):
             for pending in (False, True):
                 assert ALLOW_WORK_DELIVER[(has_basis, indexed, pending, True)] is False
-                expected = has_basis and (indexed or pending)
+                expected = has_basis and indexed and not pending
                 assert ALLOW_WORK_DELIVER[(has_basis, indexed, pending, False)] is expected
 
     # Pure local-file compact mode ALWAYS omits agent_work.changes (op/reason/bind/follow).

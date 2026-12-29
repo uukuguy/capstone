@@ -458,20 +458,25 @@ theorem bindingRequiresExplicitSignal (l r d p : Bool) :
   cases l <;> cases r <;> cases d <;> cases p <;> decide
 
 -- Work-tool delivery schema and repair guidance must share one predicate so
--- repair prompts never suggest agent_work.deliver when the schema omits it.
+-- repair prompts never suggest agent_work.deliver when the schema omits it
+-- or while pending reads block delivery.
 def allowWorkDeliver (hasBasis indexed pending draftAdvance : Bool) : Bool :=
-  hasBasis && (indexed || pending) && !draftAdvance
+  hasBasis && indexed && !pending && !draftAdvance
 
 theorem draftAdvanceBlocksDeliver (b i p : Bool) :
     allowWorkDeliver b i p true = false := by
   cases b <;> cases i <;> cases p <;> rfl
+
+theorem pendingBlocksDeliver (b i a : Bool) :
+    allowWorkDeliver b i true a = false := by
+  cases b <;> cases i <;> cases a <;> rfl
 
 theorem noBasisBlocksDeliver (i p a : Bool) :
     allowWorkDeliver false i p a = false := by
   cases i <;> cases p <;> cases a <;> rfl
 
 theorem repairGuidanceConsistent (b i p a : Bool) :
-    allowWorkDeliver b i p a = true ↔ b = true ∧ (i = true ∨ p = true) ∧ a = false := by
+    allowWorkDeliver b i p a = true ↔ b = true ∧ i = true ∧ p = false ∧ a = false := by
   cases b <;> cases i <;> cases p <;> cases a <;> decide
 
 -- Pure local-file compact sessions (no published gateway read graph) omit the
@@ -515,7 +520,7 @@ theorem repairWorkDeliverMatchesSchema (b i p a : Bool) :
   cases b <;> cases i <;> cases p <;> cases a <;> decide
 
 theorem repairDirectTextIff (b i p a : Bool) :
-    repairRoute b i p a = .directTextOnly ↔ b = true ∧ i = false ∧ p = false ∧ a = false := by
+    repairRoute b i p a = .directTextOnly ↔ b = true ∧ (i = false ∨ p = true) ∧ a = false := by
   cases b <;> cases i <;> cases p <;> cases a <;> decide
 
 -- Under silent discovery in compact mode, keep agent_tool_load scoped to
@@ -600,6 +605,7 @@ end Reader
 #print axioms Reader.bulkOverridesSpecific
 #print axioms Reader.bindingRequiresExplicitSignal
 #print axioms Reader.draftAdvanceBlocksDeliver
+#print axioms Reader.pendingBlocksDeliver
 #print axioms Reader.noBasisBlocksDeliver
 #print axioms Reader.repairGuidanceConsistent
 #print axioms Reader.compactLocalOmitsChanges

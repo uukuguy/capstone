@@ -620,8 +620,23 @@ def _gateway_view(source, arguments, call_id, preview) -> tuple[str, dict[str, A
     if hints:
         document["navigation"] = hints
     if len(_compact(document)) > 32768:
-        document = {"truncated": True, **{k: v for k, v in outline.items() if k != "view_prefixes"},
-                    "notice": "Read omitted fields from the saved observation."}
+        compact_hints = {
+            k: hints[k]
+            for k in (
+                "job_progress",
+                "recoverable_job",
+                "wide_table_route_hint",
+                "empty_directory_hint",
+                "partition_gap_ref",
+            )
+            if isinstance(hints, dict) and k in hints
+        }
+        document = {
+            "truncated": True,
+            **{k: v for k, v in outline.items() if k != "view_prefixes"},
+            **({"navigation": compact_hints} if compact_hints else {}),
+            "notice": "Read omitted fields from the saved observation.",
+        }
     return _compact(document), outline
 
 
@@ -1791,8 +1806,29 @@ class NativeWork:
         changes = proposal.get("changes", [])
         require(isinstance(changes, list) and all(isinstance(item, dict) and item.get("tool") != INSPECT
                 for item in changes), "Use inspect for stored fields")
-        edits = [measurement_assessment({"version": 0, **item}, self.index, self.input, self.fields)
-                 for item in changes]
+        existing_nodes = self.work.journal.load().get("nodes", {})
+        edits = []
+        for raw_item in changes:
+            item = dict(raw_item)
+            node_id = item.get("id")
+            if isinstance(node_id, str) and node_id in existing_nodes:
+                existing = existing_nodes[node_id]
+                if existing.get("kind") == "external" and ("tool" in item or "op" in item or "kind" in item):
+                    raise InvalidPlan(
+                        f"Node {node_id} is an immutable tool result and cannot be modified in agent_work.changes; "
+                        "call active tools directly instead."
+                    )
+                if existing.get("kind") != "external":
+                    expected_version = existing.get("version", 0)
+                    if "version" not in item:
+                        raise InvalidPlan(
+                            f"Stale version for node {node_id}: missing version, expected {expected_version}."
+                        )
+                    if type(item["version"]) is not int or item["version"] != expected_version:
+                        raise InvalidPlan(
+                            f"Stale version for node {node_id}: got {item.get('version')}, expected {expected_version}."
+                        )
+            edits.append(measurement_assessment({"version": 0, **item}, self.index, self.input, self.fields))
         allowed_read_fields = {"id", "version", "tool", "arguments", "bind", "depends", "after",
                                "scope", "when", "purpose", "targets", "follow", "repeat", "from_request"}
         for edit in edits:
@@ -1804,6 +1840,10 @@ class NativeWork:
                 edit.pop("kind")
             if edit.get("status") == "planned":
                 edit.pop("status")
+            if edit.get("refs") == []:
+                edit.pop("refs")
+            if edit.get("reason") == "":
+                edit.pop("reason")
             if "text" in edit and "purpose" not in edit:
                 edit["purpose"] = edit.pop("text")
             extra_fields = sorted(set(edit) - allowed_read_fields)
@@ -1819,8 +1859,18 @@ class NativeWork:
             require(isinstance(question, dict) and set(question) - {"quote"} == {"id", "text"}, "Invalid question")
             key, label = identifier(question["id"]), text(question["text"])
             if key in self.questions:
-                require(self.questions[key] == label, "Use a versioned edit to change a question")
-                continue
+                if self.questions[key] == label:
+                    continue
+                existing = existing_nodes.get(key)
+                if isinstance(existing, dict) and existing.get("kind") == "question":
+                    quote = question.get("quote")
+                    source = {"quote": quote} if isinstance(quote, str) and quote.strip() and len(quote) <= 1024 else {}
+                    edits.append(dict(
+                        id=key, version=existing.get("version", 0), kind="question",
+                        status=existing.get("status", "open"), text=label, **source,
+                    ))
+                    continue
+                raise InvalidPlan(f"Use a versioned edit to change question {key}")
             quote = question.get("quote")
             source = {"quote": quote} if isinstance(quote, str) and quote.strip() and len(quote) <= 1024 else {}
             edits.append(dict(id=key, version=0, kind="question", status="open", text=label, **source))
@@ -1850,7 +1900,7 @@ class NativeWork:
             item = measurement_assessment(item, self.index, self.input, self.fields)
             item.pop("kind")
             if key in self.basis:
-                require(self.basis[key] == item, "Use a new finding id for a changed assessment")
+                require(self.basis[key] == item, f"Use a new finding id for a changed assessment ({key})")
             elif "id" in finding or item not in self.basis.values():
                 edits.append(dict(id=key, kind="finding", version=0, **item))
         execute = proposal.pop("execute", [])
@@ -1879,8 +1929,7 @@ class NativeWork:
         inspections = proposal.pop("inspect", [])
         require(isinstance(inspections, list) and len(inspections) <= 16, "Invalid inspections")
         for i, selection in enumerate(inspections):
-            require(isinstance(selection, dict) and "observation_ref" not in selection,
-                    "Only the host can bind an observation")
+            require(isinstance(selection, dict), "Invalid inspection")
             key = selection.get("node")
             require(isinstance(key, str) and key in self.index and
                     not any(edit.get("id") == key for edit in edits), "Select an existing unchanged source node")
@@ -1888,7 +1937,11 @@ class NativeWork:
             require(key in self.index and not any(edit.get("id") == key for edit in edits),
                     "Select a current unchanged original")
             source = self.index[key]
-            args = {k: v for k, v in selection.items() if k != "node"}
+            expected_obs_ref = source.get("outline", {}).get("observation_ref")
+            if "observation_ref" in selection:
+                require(selection["observation_ref"] == expected_obs_ref,
+                        "Only the host can bind an observation")
+            args = {k: v for k, v in selection.items() if k not in {"node", "observation_ref"}}
             if "pointers" in args and isinstance(args["pointers"], list) and len(args["pointers"]) == 1 and (
                     "pointer" not in args and args.keys() & {"offset", "limit", "fields"}):
                 args["pointer"] = args.pop("pointers")[0]
@@ -1897,7 +1950,7 @@ class NativeWork:
                 if args.keys() & {"offset", "limit"}:
                     args.setdefault("offset", 0)
                     args.setdefault("limit", 20)
-            args["observation_ref"] = source.get("outline", {}).get("observation_ref")
+            args["observation_ref"] = expected_obs_ref
             require(args["observation_ref"] and INSPECT in self.allowed,
                     "This is not an issued field source. Use focus for an indexed summary. "
                     "Only inspect current originals with an observation_ref.")
@@ -1932,7 +1985,7 @@ class NativeWork:
 
     def _stage_delivery(self, payload):
         """Bind a single explicit delivery choice to this claim until the SDK settles."""
-        require(set(payload) == {"request", "calls", "proposal", "delivery_call"}
+        require(set(payload) - {"record", "reader"} == {"request", "calls", "proposal", "delivery_call"}
                 and payload["request"] == self.claim and self.claim and self.terminal is None
                 and payload["calls"] == [] and not self.calls and not self.pending,
                 "Finish only after reviewing all operations, with no other calls")
@@ -1954,17 +2007,20 @@ class NativeWork:
             ),
         )
         answer = text(choice["deliver"], 262144)
+        answer_format = getattr(self.request, "answer_format", None)
         # The field already declares a delivery. An exact envelope adds no
         # decision. Never discard prose outside it or guess between answers.
         if answer.strip().startswith(OPEN) and answer.strip().endswith(CLOSE):
             try:
-                answer = public_answer(answer.strip())
+                answer = public_answer(answer.strip(), answer_format=answer_format)
             except AnswerPresentationError as error:
                 raise InvalidPlan("Give one complete answer") from error
+            if OPEN in answer or CLOSE in answer:
+                raise InvalidPlan("Give one complete answer")
         _enforce_commit_gate(
             self.work.journal.load(),
             answer,
-            getattr(self.request, "answer_format", None),
+            answer_format,
             check_metadata=True,
         )
         links = self._links(choice.get("basis", []))
@@ -2026,11 +2082,27 @@ class NativeWork:
                 "Call active tools directly; use agent_work only for its published schema fields.",
             )
         require(isinstance(proposal, dict) and isinstance(calls, list) and len(calls) <= 128, "Invalid work response")
+        proposal = dict(proposal)
+        # Drop harmless empty optional fields before checking non-empty proposal semantics.
+        if calls:
+            for empty_key in ("changes", "focus", "findings", "questions", "basis", "addresses", "inspect", "advance", "execute", "recheck"):
+                if proposal.get(empty_key) == []:
+                    proposal.pop(empty_key)
+            if proposal.get("wait") is False:
+                proposal.pop("wait")
+        step_decision_text = None
+        if isinstance(payload.get("record"), dict) and isinstance(payload["record"].get("decision"), str):
+            step_decision_text = payload["record"]["decision"]
+        elif isinstance(proposal.get("decision"), str):
+            step_decision_text = proposal["decision"]
         if proposal and calls:
             access = self.access()
             together = {"agent_tool_search", "agent_tool_load", INSPECT, SERIES, "agent_gateway_guide", "agent_runtime_tools",
                         "agent_capacity_guide", "agent_presentation_guide"}
             together.update(name for name, grant in self.resources.items() if grant.reusable)
+            # Allow ALL admitted gateway tools (including async fetch/status/retry)
+            # alongside agent_work, while still blocking workspace writes/bash.
+            together.update(self.gateway_names.intersection(self.allowed))
             if access:
                 together.update(self.gateway_names.intersection(access.grants))
             disallowed_tools = [
@@ -2048,15 +2120,8 @@ class NativeWork:
                     )
                 ),
             )
-        proposal = dict(proposal)
-        step_decision_text = None
-        if isinstance(payload.get("record"), dict) and isinstance(payload["record"].get("decision"), str):
-            step_decision_text = payload["record"]["decision"]
-        elif isinstance(proposal.get("decision"), str):
-            step_decision_text = proposal["decision"]
-        # A short explanation of a selected operation is optional. A
-        # versioned change, explicit dependency or read target is part of
-        # the plan and must still pass as submitted.
+        # Extract pure-annotation fields into payload["record"] after checking
+        # allowed concurrent calls so non-gateway side effects stay gated.
         annotations = {"decision", "basis", "findings", "questions", "addresses"}
         if ("record" not in payload and annotations.intersection(proposal)
                 and not proposal.keys() - annotations - {"advance", "execute", "inspect"}
@@ -2459,15 +2524,36 @@ class NativeWork:
             summary = _summary(result, call_id, preview)
             if name in self.gateway_names and failed:
                 denoised_lines = []
+                extracted_gaps = []
                 for line in summary.splitlines():
                     try:
                         parsed_err = json.loads(line)
                     except ValueError:
                         parsed_err = None
-                    denoised_lines.append(
-                        _compact(_denoise_gateway_value(parsed_err)) if isinstance(parsed_err, dict) else line
-                    )
+                    if isinstance(parsed_err, dict):
+                        denoised_lines.append(_compact(_denoise_gateway_value(parsed_err)))
+                        raw_gaps = parsed_err.get("gaps")
+                        if isinstance(raw_gaps, list):
+                            for g in raw_gaps[:3]:
+                                if not isinstance(g, dict):
+                                    continue
+                                g_scope = g.get("scope") if isinstance(g.get("scope"), dict) else {}
+                                g_reason = g.get("reason") or g.get("code")
+                                g_detail = g_scope.get("detail") or g.get("message")
+                                item = {}
+                                if isinstance(g_reason, str) and g_reason:
+                                    item["reason"] = g_reason[:80]
+                                if isinstance(g_detail, str) and g_detail:
+                                    item["detail"] = g_detail[:240]
+                                if item:
+                                    extracted_gaps.append(item)
+                    else:
+                        denoised_lines.append(line)
                 summary = "\n".join(denoised_lines)
+                err_outline = {**(outline or {}), "observation_ref": call_id}
+                if extracted_gaps:
+                    err_outline["gaps_excerpt"] = _sample(extracted_gaps, 360)
+                outline = err_outline
             if outline is not None:
                 if name == INSPECT and not failed and result.get("content"):
                     # Inspection returns JSON, followed by an optional transport receipt.

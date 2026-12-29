@@ -62,7 +62,10 @@ const PREVIEW_PRIORITY_KEYS=new Set([
   'batch_summary','by_data_source','provenance','data','partition_summary','business_resolution_summary',
   'query_options','metric_ref','mapping_id','measurement_id','measurement_object_type','object_ref',
   'source_instance','source_revision','revision','missing_tables','missing_years','reason','scope',
-  'data_source_id','non_empty','total_points','point_count','job_id','completed_shards','total_shards',
+  'data_source_id','data_source_ids','non_empty','total_points','point_count','job_id','job_ref',
+  'completed_shards','total_shards','background_running','failure','explicit_retry_required','shard_index',
+  'detail','message','suggested_request','catalog_table_mismatch','matched_by','defined_table','unit',
+  'metric_id','object_id','object_ids','summary',
   'daily_features','coverage','extrema_semantics','source_extrema','maximum','minimum',
   'maximum_times','minimum_times','average','integral_power','missing_days','issues','warnings',
   'choice_points','binding','method','timezone','bucket_duration_verified','month_coverage_verified',
@@ -94,7 +97,7 @@ function preview(value,depth,items,chars,compactHeavy=false){
       if(depth<=1)return [key,{preview_type:'array',total_items:item.length}];
       const sampleCount=Math.min(item.length,depth>=4?3:1);
       return [key,{preview_type:'array',total_items:item.length,
-        sample:item.slice(0,sampleCount).map(entry=>preview(entry,Math.min(depth-1,2),Math.min(items,4),Math.min(chars,120),true)),
+        sample:item.slice(0,sampleCount).map(entry=>preview(entry,Math.min(depth-1,2),Math.min(items,8),Math.min(chars,160),true)),
         omitted_items:item.length-sampleCount}];
     }
     return [key,preview(item,depth-1,items,chars,compactHeavy)];
@@ -510,12 +513,22 @@ export function projectObservationHistory(messages,{recentPreviews=6,maxPreviewC
     if(message.role!=='toolResult'||message.isError===true||part?.type!=='text')continue;
     let envelope;
     try{envelope=JSON.parse(part.text);}catch{continue;}
-    const candidateSource=envelope?.preview_truncated===true&&envelope.preview&&typeof envelope.preview==='object'
-      ?envelope.preview
-      :(envelope?.structuredContent&&typeof envelope.structuredContent==='object'?envelope.structuredContent:envelope);
+    // Unwrap Work-mode synthetic envelopes ({work_node, status, observation_ref, output})
+    // so superseded job-poll and reference-only compaction work under workRuntime.
+    const isWorkEnvelope=Boolean(
+      envelope&&typeof envelope==='object'&&!Array.isArray(envelope)
+      &&typeof envelope.work_node==='string'&&Object.hasOwn(envelope,'output')
+      &&envelope.output&&typeof envelope.output==='object'&&!Array.isArray(envelope.output)
+    );
+    const inner=isWorkEnvelope?envelope.output:envelope;
+    const candidateSource=inner?.preview_truncated===true&&inner.preview&&typeof inner.preview==='object'
+      ?inner.preview
+      :(inner?.result&&typeof inner.result==='object'
+        ?inner.result
+        :(inner?.structuredContent&&typeof inner.structuredContent==='object'?inner.structuredContent:inner));
     const jobInfo=jobPollSummary(candidateSource);
-    const full=envelope?.full_result;
-    const hasValidFull=Boolean(envelope?.preview_truncated===true&&full&&full.tool===message.toolName&&full.call_id===message.toolCallId&&
+    const full=inner?.full_result;
+    const hasValidFull=Boolean(inner?.preview_truncated===true&&full&&full.tool===message.toolName&&full.call_id===message.toolCallId&&
       typeof full.path==='string'&&/(?:^|\/)\.observations\/[a-f0-9]{64}\.(?:json|txt)$/.test(full.path)&&
       /^[a-f0-9]{64}$/.test(full.sha256??'')&&Number.isSafeInteger(full.size_bytes)&&full.size_bytes>=0&&
       issuedObservationRefs.has(referenceKey(full)));
@@ -523,11 +536,12 @@ export function projectObservationHistory(messages,{recentPreviews=6,maxPreviewC
       const pollKey=message.toolName+'\0'+jobInfo.job_id;
       const isProgress=jobInfo.status==='partial'||COMPACT_JOB_STATES.has(jobInfo.state);
       if(seenJobPolls.has(pollKey)&&isProgress){
-        const placeholder={
+        const stub={
           superseded_by_newer_poll:true,
           ...jobInfo,
           ...(hasValidFull?{preview_truncated:true,history_preview_compacted:true,full_result:full}:{}),
         };
+        const placeholder=isWorkEnvelope?{...envelope,output:stub}:stub;
         const text=JSON.stringify(placeholder);
         if(Buffer.byteLength(text)<Buffer.byteLength(part.text)){
           projected[i]={...message,content:[{...part,text},...message.content.slice(1)]};
@@ -537,29 +551,43 @@ export function projectObservationHistory(messages,{recentPreviews=6,maxPreviewC
       }
       seenJobPolls.add(pollKey);
     }
+    if(isWorkEnvelope&&referenceOnly&&typeof envelope.observation_ref==='string'&&recent>=recentPreviews){
+      const stub={
+        history_preview_compacted:true,
+        observation_ref:envelope.observation_ref,
+        ...(jobInfo?{job_id:jobInfo.job_id,state:jobInfo.state}:{}),
+      };
+      const text=JSON.stringify({...envelope,output:stub});
+      if(Buffer.byteLength(text)<Buffer.byteLength(part.text)){
+        projected[i]={...message,content:[{...part,text},...message.content.slice(1)]};
+        changed=true;
+      }
+      continue;
+    }
     if(!hasValidFull)continue;
     if(recent++<recentPreviews)continue;
     if(referenceOnly){
-      const reference={
+      const refStub={
         preview_truncated:true,history_preview_compacted:true,full_result:full,
-        ...(typeof envelope.original_output_complete==='boolean'
-          ?{original_output_complete:envelope.original_output_complete}:{}),
+        ...(typeof inner.original_output_complete==='boolean'
+          ?{original_output_complete:inner.original_output_complete}:{}),
       };
-      const text=JSON.stringify(reference);
+      const text=JSON.stringify(isWorkEnvelope?{...envelope,output:refStub}:refStub);
       if(Buffer.byteLength(text)>=Buffer.byteLength(part.text))continue;
       projected[i]={...message,content:[{...part,text},...message.content.slice(1)]};
       changed=true;
       continue;
     }
     const suffix='… [older preview shortened; read full_result for exact data]';
-    const excerpt=envelope.preview_excerpt;
-    const preview=envelope.history_preview_compacted===true
+    const excerpt=inner.preview_excerpt;
+    const preview=inner.history_preview_compacted===true
       ?(typeof excerpt==='string'&&excerpt.endsWith(suffix)?excerpt.slice(0,-suffix.length):undefined)
-      :JSON.stringify(envelope.preview);
+      :JSON.stringify(inner.preview);
     if(typeof preview!=='string'||preview.length<=maxPreviewChars)continue;
-    const {preview:omitted,...retained}=envelope;
-    const small={...retained,history_preview_compacted:true,
+    const {preview:omitted,...retained}=inner;
+    const smallInner={...retained,history_preview_compacted:true,
       preview_excerpt:preview.slice(0,maxPreviewChars)+suffix};
+    const small=isWorkEnvelope?{...envelope,output:smallInner}:smallInner;
     projected[i]={...message,content:[{...part,text:JSON.stringify(small)},...message.content.slice(1)]};
     changed=true;
   }

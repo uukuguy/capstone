@@ -636,3 +636,23 @@ def test_disabled_deferred_research_allows_direct_tool_call_without_graph_contex
     task_id = next(iter(case.host._tasks))
     assert case.host._tasks[task_id].get('defer_research_disabled') is True
     assert case.host._tasks[task_id].get('graph_context') is None
+
+
+def test_explicit_deferred_research_off_blocks_entry_independent_tasks(live_entry, monkeypatch):
+    from test_native_work import select
+
+    case = live_entry
+    prepare_workspace(case, monkeypatch)
+    monkeypatch.setenv('CAPSTONE_DEFERRED_RESEARCH', '0')
+    monkeypatch.setattr(case.runner.llm_profiles, 'conversation_entry_enabled', lambda profile_id: True)
+    case.replies.extend([
+        select('agent_open_tools', {'query': 'test query', 'independent_tasks': True}, 'open_1'),
+        {'content': VERSE},
+    ])
+    result = send(case.store, case.tid, case.executor, case.root, '请查询数据并统计')
+    assert result.status == 'completed' and VERSE in result.answer
+    assert 'independent_tasks' not in case.received[0]['tools'][0]['function']['parameters']['properties']
+    assert not any(t['function']['name'].startswith('agent_research_') for t in case.received[1]['tools'])
+    task_id = next(iter(case.host._tasks))
+    assert case.host._tasks[task_id].get('defer_research_disabled') is True
+    assert case.host._tasks[task_id].get('graph_context') is None

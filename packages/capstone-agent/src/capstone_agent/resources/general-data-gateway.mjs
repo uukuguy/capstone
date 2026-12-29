@@ -318,8 +318,9 @@ function recordJobProgress(gateway,data){
     if(times.length>=2&&times[times.length-1]-times[0]>=1){
       const span=times[times.length-1]-times[0];
       const shardIds=new Set(data.recent_attempts.map(item=>item?.shard).filter(s=>Number.isFinite(s)));
-      const progressed=Math.max(1,shardIds.size-1);
-      rate=progressed/span;
+      if(shardIds.size>=2){
+        rate=(shardIds.size-1)/span;
+      }
     }
   }
   const eta=rate&&rate>0?{
@@ -334,7 +335,9 @@ function recordJobProgress(gateway,data){
     remaining_shards:remaining,
     percent,
     ...eta,
-    guidance:'Background job is actively advancing; continue waiting with wait_seconds>=15 (or follow next_actions) until terminal state before running series analysis.',
+    guidance:rate&&rate>0
+      ?'Background job is actively advancing; continue waiting with wait_seconds>=15 (or follow next_actions) until terminal state before running series analysis.'
+      :'Background job is still pending/running without new completed shards yet; wait briefly before checking status again.',
   };
 }
 
@@ -436,9 +439,12 @@ function decisionContext(config,name,args,source,ref){
   }
   if(args?.kind==='tables'&&Array.isArray(data?.rows)&&data.rows.length===0&&Array.isArray(data?.query_hits)){
     context.empty_directory_hint='0 rows matched in table directory. Table directory search matches table/topic names, not specific entity names; query the relevant model table directly to resolve an entity ID instead of repeating table directory searches.';
-  }else if(args?.kind==='metrics'&&Array.isArray(data?.rows)&&data.rows.length===0&&
-      typeof args?.query==='string'&&/\s/.test(args.query.trim())&&!Array.isArray(args?.queries)){
-    context.empty_directory_hint='0 rows matched when searching multiple space-separated terms in query. Pass multiple metric codes or keywords as an array via queries:[...] instead of joining them in query.';
+  }else if(args?.kind==='metrics'&&Array.isArray(data?.rows)&&data.rows.length===0){
+    if(typeof args?.query==='string'&&/\s/.test(args.query.trim())&&!Array.isArray(args?.queries)){
+      context.empty_directory_hint='0 rows matched when searching multiple space-separated terms in query. Pass multiple metric codes or keywords as an array via queries:[...] instead of joining them in query.';
+    }else if(args?.object_code||args?.object_type||args?.table_name){
+      context.empty_directory_hint='0 rows matched with object_code/object_type/table_name filter applied. Retry search_national_directory(kind="metrics", queries=[...]) WITHOUT object_code/object_type/table_name to locate metrics whose definition table differs from the object table.';
+    }
   }
   const featureProjection=inspectNationalFeatureReceipt(gateway,name,args,source,ref);
   if(featureProjection)context.national_features_projection=featureProjection;
@@ -452,15 +458,19 @@ export function createDataGatewayTools(config,{fetchImpl=globalThis.fetch,cwd=co
   function failure(code,stop=false,validation=[],gatewayStatus){
     const types=new Set(['null','boolean','object','array','string','integer','number']);
     const bounds=new Set(['minimum','maximum','exclusiveMinimum','exclusiveMaximum','minItems','maxItems','minLength','maxLength']);
-    const details=Array.isArray(validation)?validation.slice(0,8).filter(item=>item&&typeof item.path==='string'&&item.path.length<=256&&typeof item.rule==='string'&&item.rule.length<=64&&(types.has(item.actual_type)||item.actual_type==='missing'&&item.rule==='required')).map(item=>({path:item.path,rule:item.rule,actual_type:item.actual_type,...(types.has(item.expected)?{expected:item.expected}:{}),...(bounds.has(item.rule)&&typeof item.bound==='number'&&Number.isFinite(item.bound)?{bound:item.bound}:{})})):[];
+    const details=Array.isArray(validation)?validation.slice(0,8).filter(item=>item&&typeof item.path==='string'&&item.path.length<=256&&typeof item.rule==='string'&&item.rule.length<=64&&(types.has(item.actual_type)||item.actual_type==='missing'&&item.rule==='required')).map(item=>({path:item.path,rule:item.rule,actual_type:item.actual_type,...(types.has(item.expected)?{expected:item.expected}:{}),...(bounds.has(item.rule)&&typeof item.bound==='number'&&Number.isFinite(item.bound)?{bound:item.bound}:{}),...(Array.isArray(item.allowed_values)?{allowed_values:item.allowed_values.slice(0,16)}:{}),...(typeof item.pattern==='string'?{pattern:item.pattern.slice(0,128)}:{}),...(Array.isArray(item.unexpected_keys)?{unexpected_keys:item.unexpected_keys.slice(0,8)}:{}),...(Array.isArray(item.allowed_keys)?{allowed_keys:item.allowed_keys.slice(0,16)}:{})})):[];
     const observedStatus=code==='gateway_result_body_unavailable'&&['ok','partial','unavailable','error','failed','cancelled'].includes(gatewayStatus)
       ? ' 网关回执确认的执行状态：'+gatewayStatus+'。业务响应体不可用。' : '';
     if(details.some(item=>item.rule==='object_table_is_not_measurement_source'))
       return new Error('本次未执行。data_source_id 误用了对象表名。请分别核对当前对象、指标的源记录或已核实绑定，使用量测数据源编号。无法确认时只报告绑定缺失。');
     if(details.some(item=>item.rule==='object_id_is_not_measurement_source'))
       return new Error('本次未执行。data_source_id 误用了对象编号。请分别核对当前对象、指标的源记录或已核实绑定，使用量测数据源编号。无法确认时只报告绑定缺失。');
+    if(details.some(item=>item.rule==='metric_id_is_not_measurement_source'))
+      return new Error('本次未执行。data_source_id 误用了指标编号（metric_id）。请先调用 discover_national_measurements(method="...", lookup_source=true) 获取真实量测数据源编号。');
     const message=(code==='gateway_result_body_unavailable'?'原业务响应不可用，请查回原调用记录。 code='+code:
-      code==='gateway_operation_retry_blocked'?'当前操作禁止自动重放；请先核对原失败诊断、连接和源端执行状态。 code='+code:code)+observedStatus+'; do not retry this call'+(details.length?'; not executed; correct arguments using the exact contract: '+JSON.stringify(details):'')+(stop?
+      code==='gateway_operation_retry_blocked'?'当前操作禁止自动重放；请先核对原失败诊断、连接和源端执行状态。 code='+code:code)+observedStatus+
+      (code==='gateway_arguments_invalid'?'':'; do not retry this call')+
+      (details.length?'; not executed; correct arguments using the exact contract: '+JSON.stringify(details):'')+(stop?
       ' or probe other gateway tools in this task. Report this failure only; gateway-wide availability is unverified.':'');
     if(stop)stopped=message;
     return new Error(message);

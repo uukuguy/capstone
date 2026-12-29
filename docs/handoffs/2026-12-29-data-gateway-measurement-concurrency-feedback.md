@@ -50,3 +50,12 @@
 ### 3.4 宽表绑定未命中错误文案补充边界说明
 
 - `resolve_gateway_metric_query` 返回 `dictionary_binding_unresolved`（`No verified wide-table route for this metric`）时，建议在提示中明确“仅代表未命中预计算宽表绑定，不代表量测总线无数据；可先核对指标目录与量测方法，再直接调用总线量测查询接口”，减少调用方误判为源端无权限或无数据。
+
+### 3.5 动作指引、错误可见性、权限标注与先验作用域一致性（整体代码审计补充）
+
+- **`provenance.next_actions` 一致性**：
+  - `prepare_national_measurement_query` / `fetch_national_measurements` 返回活跃任务（`running`/`queued`/`paused` 且 `background_running=true`）时，建议固定提供 `provenance.next_actions[0]` 指向 `get_national_measurement_query({"job_id": "...", "wait_seconds": 15})`；
+  - `state="failed"` 且 `explicit_retry_required=true` 时，建议返回 `next_actions[0]` 指向 `fetch_national_measurements({"job_id": "...", "retry_failed": true, "background": true})`，并保留 `completed_shards` / `point_count` / `shard_index`。
+- **顶层可执行错误摘要**：建议在 `gaps[0].message` 顶层直接给出简明可执行原因（如缺失参数 `method`、`windows` 子项字段错误、`metric_not_declared_for_object_type`），避免被笼统的“国调查询失败”模板遮盖而仅留在 `gaps[].scope.detail`。
+- **准确的工具 `annotations.readOnlyHint`**：建议对纯只读/幂等的发现与采样工具（如 `discover_national_measurements`、`sample_national_measurement_windows` 及状态读取工具）准确声明 `readOnlyHint: true`，便于调用方区分只读观测与任务变更操作。
+- **统一的先验作用域元数据**：建议 `gateway://instance-profile/v1` 与工具回执 `provenance` 一致返回 `source_instance`、`catalog_revision`、`schema_fingerprint`，并确保 `gateway://instance-profile/v1` 在大批量量测任务期间仍可在 1s 内响应。

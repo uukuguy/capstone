@@ -164,6 +164,12 @@ def public_answer(text: str, *, answer_format: str | None = None, recover_unique
                        if 'task_state_report' in supplemental else {}),
                 }, ensure_ascii=False)
         decoded = _json_object(unwrapped, strict=False)
+        if decoded is not None and decoded.get('schema') == 'capstone-answer-view/1' and isinstance(decoded.get('verdict'), str) and decoded['verdict'].strip():
+            limits = list(decoded.get('limits') or []) if isinstance(decoded.get('limits'), list) else []
+            notice = '回答格式异常。已保留正式回答，附加内容未通过校验。'
+            if notice not in limits and len(limits) < 12:
+                limits.append(notice)
+            return json.dumps({**decoded, 'limits': limits}, ensure_ascii=False)
         answer = decoded.get('answer') if decoded is not None else (
             body if not unwrapped.startswith(('{', '[')) else None)
         if isinstance(answer, str) and answer.strip():

@@ -40,17 +40,46 @@ def answer_with_query_deliveries(answer: object, deliveries: object, *,
     if not tables:
         return answer
     bundle = None
+    view_bundle = None
     if answer_format == 'formal-and-core/1':
         raw = answer.strip()
         fenced = _FORMAL_FENCE.fullmatch(raw)
         candidate = fenced.group(1) if fenced else raw
         try:
             decoded = json.loads(candidate)
-            if isinstance(decoded, dict) and isinstance(decoded.get('answer'), str):
+            if isinstance(decoded, dict) and decoded.get('schema') == 'capstone-answer-view/1' and isinstance(decoded.get('verdict'), str):
+                view_bundle = decoded
+            elif isinstance(decoded, dict) and isinstance(decoded.get('answer'), str):
                 bundle = decoded
         except json.JSONDecodeError:
             if candidate.startswith('{'):
                 return answer
+    if view_bundle is not None:
+        first_table = next((checked for item in (deliveries or ()) if (checked := checked_query_delivery(item)) is not None), None)
+        updated = dict(view_bundle)
+        if first_table is not None:
+            cols = [f"{col['name']} ({col['unit']})" if 'unit' in col else col['name']
+                    for col in first_table['columns']][:8]
+            rows = [
+                [_cell(row.get(col['name'])) or '—' for col in first_table['columns']][:8]
+                for row in first_table['rows'][:24]
+            ]
+            if cols and rows:
+                updated['table'] = {'columns': cols, 'rows': rows}
+            ev_refs = list(dict.fromkeys([
+                *first_table['evidence_refs'],
+                *(ref for receipt in authority_receipts
+                  if tuple(receipt['result_refs']) == (first_table['result_ref'],)
+                  for ref in receipt['evidence_refs']),
+            ]))
+            if ev_refs:
+                existing_basis = list(updated.get('basis') or []) if isinstance(updated.get('basis'), list) else []
+                existing_blob = ' '.join(str(b.get('value', '')) for b in existing_basis if isinstance(b, dict))
+                missing_ev = [ref for ref in ev_refs if ref not in existing_blob]
+                if missing_ev and len(existing_basis) < 12:
+                    existing_basis.append({'label': '查询证据', 'value': '、'.join(missing_ev[:4])})
+                    updated['basis'] = existing_basis
+        return json.dumps(updated, ensure_ascii=False)
     draft = bundle['answer'] if bundle is not None else answer
     prose = '\n'.join(line for line in draft.splitlines() if not _TABLE_LINE.match(line)).strip()
     body = '\n\n'.join(tables)

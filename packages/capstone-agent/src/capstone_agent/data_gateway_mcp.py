@@ -247,20 +247,49 @@ def declared_object_ids(content):
 
 
 def measurement_source_error(arguments, tables, object_ids=()):
-    value = arguments.get('data_source_id')
-    if not isinstance(value, str) or not ({'metric_id', 'measurement_id'} & set(arguments)):
+    metric_keys = {'metric_id', 'measurement_id', 'metric_ids', 'measurement_ids'}
+    if not (metric_keys & set(arguments)):
         return None
-    normalized = value.strip().casefold()
-    if not normalized:
+    raw_sources = []
+    if isinstance(arguments.get('data_source_id'), str):
+        raw_sources.append(('/data_source_id', arguments['data_source_id']))
+    if isinstance(arguments.get('data_source_ids'), list):
+        for idx, item in enumerate(arguments['data_source_ids'][:16]):
+            if isinstance(item, str):
+                raw_sources.append((f'/data_source_ids/{idx}', item))
+    if not raw_sources:
         return None
-    if normalized in tables:
-        return {'path': '/data_source_id', 'rule': 'object_table_is_not_measurement_source', 'actual_type': 'string'}
-    self_object_match = any(
-        isinstance(arguments.get(key), str) and arguments[key].strip().casefold() == normalized
+    arg_object_ids = {
+        arguments[key].strip().casefold()
         for key in ('object_id', 'object_ref', 'device_id')
-    )
-    if self_object_match or normalized in object_ids:
-        return {'path': '/data_source_id', 'rule': 'object_id_is_not_measurement_source', 'actual_type': 'string'}
+        if isinstance(arguments.get(key), str) and arguments[key].strip()
+    }
+    if isinstance(arguments.get('object_ids'), list):
+        arg_object_ids.update(
+            item.strip().casefold() for item in arguments['object_ids'][:32]
+            if isinstance(item, str) and item.strip()
+        )
+    arg_metric_ids = {
+        arguments[key].strip().casefold()
+        for key in ('metric_id', 'measurement_id')
+        if isinstance(arguments.get(key), str) and arguments[key].strip()
+    }
+    for key in ('metric_ids', 'measurement_ids'):
+        if isinstance(arguments.get(key), list):
+            arg_metric_ids.update(
+                item.strip().casefold() for item in arguments[key][:32]
+                if isinstance(item, str) and item.strip()
+            )
+    for path, value in raw_sources:
+        normalized = value.strip().casefold()
+        if not normalized:
+            continue
+        if normalized in tables:
+            return {'path': path, 'rule': 'object_table_is_not_measurement_source', 'actual_type': 'string'}
+        if normalized in arg_object_ids or normalized in object_ids:
+            return {'path': path, 'rule': 'object_id_is_not_measurement_source', 'actual_type': 'string'}
+        if normalized in arg_metric_ids:
+            return {'path': path, 'rule': 'metric_id_is_not_measurement_source', 'actual_type': 'string'}
     return None
 
 
@@ -296,6 +325,20 @@ def argument_validation_details(error):
         detail = {'path': path[:256], 'rule': str(item.validator)[:64], 'actual_type': actual}
         if item.validator == 'type':
             detail['expected'] = item.validator_value
+        if item.validator == 'enum' and isinstance(item.validator_value, list):
+            detail['allowed_values'] = [
+                v for v in item.validator_value[:16]
+                if isinstance(v, (str, int, float, bool)) or v is None
+            ]
+        if item.validator == 'pattern' and isinstance(item.validator_value, str):
+            detail['pattern'] = item.validator_value[:128]
+        if item.validator == 'additionalProperties' and isinstance(value, dict) and isinstance(item.schema, dict):
+            props = item.schema.get('properties') if isinstance(item.schema.get('properties'), dict) else {}
+            if props:
+                unexpected = sorted(k for k in value.keys() if k not in props)[:8]
+                if unexpected:
+                    detail['unexpected_keys'] = unexpected
+                detail['allowed_keys'] = sorted(props.keys())[:16]
         if item.validator in {'minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'minItems', 'maxItems', 'minLength', 'maxLength'}:
             bound = item.validator_value
             try:

@@ -54,3 +54,23 @@ def test_formal_answer_fallback_still_replaces_model_table():
         assert '| index | vm_pu (p.u.) |' in amended
         if answer.startswith('```'):
             assert json.loads(amended)['summary'] == '查询完毕'
+
+
+def test_answer_view_injects_table_and_evidence_into_json():
+    delivery = _delivery()
+    evidence = delivery['evidence_refs'][0]
+    view = {
+        'schema': 'capstone-answer-view/1',
+        'verdict': '母线电压正常。',
+        'metrics': [],
+        'findings': [],
+        'limits': [],
+        'basis': [],
+    }
+    amended = json.loads(answer_with_query_deliveries(
+        json.dumps(view, ensure_ascii=False), [delivery], answer_format='formal-and-core/1'
+    ))
+    assert amended['schema'] == 'capstone-answer-view/1'
+    assert amended['table']['columns'] == ['index', 'vm_pu (p.u.)']
+    assert amended['table']['rows'] == [['2', '1.01'], ['3', '1.0177'], ['4', '1.0195']]
+    assert any(evidence in item['value'] for item in amended['basis'])

@@ -1488,7 +1488,7 @@ def test_planned_reads_cannot_assume_old_versions_or_unverified_findings(tmp_pat
                                    "changes": [{**original, "id": "b"}]}, "call_three")
     requests, _, state = run_sdk(tmp_path, cfg, [first, stale, forged, DONE], gateway)
     assert calls == ["first"]
-    assert work_view(requests[2])["diagnostic"] == "Stale node version"
+    assert "Stale" in work_view(requests[2])["diagnostic"] and "expected 1" in work_view(requests[2])["diagnostic"]
     assert work_view(requests[3])["reason"] == "replan"
     assert work_view(requests[3])["decision_need"]["recovery"]["repeated"] is False
     assert list(state["nodes"]) == ["a"]
@@ -2141,7 +2141,8 @@ def test_typed_read_can_offer_continuation_without_extending_a_preview(tmp_path,
     assert work_view(requests[1])["decision_need"]["can_advance"] == {
         "t1_0": {"tool": READ, "pointer": "/data/next_action"}}
     menu = {t["function"]["name"]: t["function"] for t in requests[1]["tools"]}
-    assert READ not in menu and READ in menu["agent_work"]["description"]
+    assert READ in menu and "advance" in menu["agent_work"]["parameters"]["properties"]
+    assert READ in menu["agent_work"]["description"]
     if advance:
         assert not work_view(requests[-1])["decision_need"]["can_advance"]
         assert READ in {t["function"]["name"] for t in requests[-1]["tools"]}
@@ -2642,7 +2643,7 @@ def test_findings_offer_an_explicit_choice_for_open_questions_without_forcing_a_
     fields = next(t["function"]["parameters"]["properties"] for t in requests[-1]["tools"]
                   if t["function"]["name"] == "agent_work")
     finding = fields["findings"]["items"]
-    assert set(finding["required"]) == {"text", "refs", "answers"}
+    assert set(finding["required"]) == {"text", "refs"} and "answers" in finding["properties"]
     assert finding["properties"]["answers"].get("minItems", 0) == 0
     assert set(state["result"]["limits"]) == {"unit", "extent"} - set(links or [])
     assert state["result"]["outcome"] == ("complete" if links and len(links) == 2 else "limited")
@@ -6426,3 +6427,52 @@ def test_review_and_finish_graph_accept_answer_view_and_enforce_material_notice(
     assert "4096" in limited_text
     assert port.work.delivered["outcome"] == "limited"
     assert "p1" in port.work.delivered["limits"]
+
+
+def test_capstone_work_record_with_deliver_and_async_gateway_together(tmp_path):
+    from copy import deepcopy
+
+    async def upstream(name, arguments, catalog):
+        return {"structuredContent": {"status": "ok", "data": {"state": "succeeded"}}}
+
+    fetch_tool = "data_gateway_fetch_national_measurements"
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    tool_schema = {
+        "name": "fetch_national_measurements",
+        "annotations": {"readOnlyHint": False, "idempotentHint": False, "destructiveHint": False},
+        "inputSchema": {"type": "object", "properties": {"job_id": {"type": "string"}}, "additionalProperties": True},
+    }
+    gateway.catalog["tools"][fetch_tool] = tool_schema
+    gateway.catalog["tool_hashes"][fetch_tool] = "3" * 64
+    bound = gateway._tasks[REQUEST.task_id]
+    bound["catalog"]["tools"][fetch_tool] = deepcopy(tool_schema)
+    bound["catalog"]["tool_hashes"][fetch_tool] = "3" * 64
+    bound["allowed_tools"] = bound["allowed_tools"] | {fetch_tool}
+    cfg["dataGateway"]["catalog"] = gateway.catalog
+    cfg["applicationPolicy"]["allowed_tools"].append(fetch_tool)
+
+    # 1. agent_work alongside non-idempotent admitted gateway tool must succeed.
+    step1 = with_record(
+        select("agent_work", {"decision": "继续拉取失败分片", "questions": [{"id": "q1", "text": "是否完成"}]}, "w1"),
+        {"decision": "继续拉取失败分片"},
+    )
+    step1["tool_calls"].append({**select(fetch_tool, {"job_id": "j1"}, "fetch1")["tool_calls"][0], "index": 1})
+    # Remove duplicate record inside step1 so pure proposal+calls path is exercised directly.
+    step1["content"] = ""
+    # 2. <capstone-work> line before agent_work(deliver=...) must NOT reject delivery.
+    step2 = {
+        "content": '<capstone-work>{"decision":"交付核验结果"}</capstone-work>',
+        "tool_calls": [{
+            "index": 0, "id": "del1", "type": "function",
+            "function": {"name": "agent_work", "arguments": json.dumps({
+                "deliver": "Ready.",
+                "basis": ["t1_0"],
+                "findings": [{"text": "已核实完成。", "refs": ["t1_0"], "answers": ["q1"]}],
+            })},
+        }],
+    }
+    requests, _, state = run_sdk(tmp_path, cfg, [step1, step2], gateway)
+    assert state["result"]["outcome"] == "complete"
+    assert state["result"]["text"] == "Ready."
+    assert "repair" not in [work_view(r)["reason"] for r in requests]

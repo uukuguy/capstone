@@ -1,5 +1,6 @@
 import asyncio
 from copy import deepcopy
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -1531,3 +1532,62 @@ def test_sync_prepare_staggers_behind_active_managed_job_wait():
 
     asyncio.run(run_both())
     assert timeline == ['poll-1', 'poll-2', 'prepare']
+
+
+def test_managed_wait_enters_on_paused_when_background_running():
+    poll_tool = 'data_gateway_get_national_measurement_query'
+    resource = access(schemas={
+        poll_tool: {'name': 'get_national_measurement_query',
+                    'annotations': {'readOnlyHint': True, 'idempotentHint': True, 'destructiveHint': False}},
+    }, managed_job_wait_seconds=10.0)
+    resource._tasks['task-1']['catalog']['tool_hashes'][poll_tool] = '1' * 64
+    calls = 0
+
+    async def upstream(tool_name, arguments, catalog):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return {'isError': False, 'structuredContent': {'status': 'partial', 'data': {
+                'job_id': 'job-paused', 'state': 'paused', 'background_running': True,
+                'completed_shards': 10, 'total_shards': 120, 'poll_after_seconds': 0.05}}}
+        return {'isError': False, 'structuredContent': {'status': 'ok', 'data': {
+            'job_id': 'job-paused', 'state': 'succeeded', 'completed_shards': 120, 'total_shards': 120}}}
+
+    resource.client.call = upstream
+    result = asyncio.run(resource.call('task-1', dict(request(), name=poll_tool, call_id='poll-p1',
+        arguments={'job_id': 'job-paused', 'wait_seconds': 15})))
+    assert calls == 2
+    assert json.loads(result['result_json'])['structuredContent']['data']['state'] == 'succeeded'
+
+
+def test_explicit_fetch_retry_failed_bypasses_blocked_requests():
+    fetch_tool = 'data_gateway_fetch_national_measurements'
+    resource = access(schemas={
+        fetch_tool: {'name': 'fetch_national_measurements',
+                     'annotations': {'readOnlyHint': False, 'idempotentHint': False, 'destructiveHint': False}},
+    }, managed_job_wait_seconds=0.0)
+    resource._tasks['task-1']['catalog']['tool_hashes'][fetch_tool] = '2' * 64
+    calls = 0
+
+    async def upstream(tool_name, arguments, catalog):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return {'isError': False, 'structuredContent': {
+                'status': 'error',
+                'data': {'job_id': 'job-r1', 'state': 'failed', 'error': 'BridgeError',
+                         'failure': {'explicit_retry_required': True, 'shard_index': 7}},
+                'provenance': {'request_id': 'req-1', 'source_access_policy': {
+                    'schema': 'gateway-source-access/1', 'automatic_retry': False, 'result_state': 'unknown',
+                    'request_sent': True, 'remote_execution_possible': True}},
+            }}
+        return {'isError': False, 'structuredContent': {'status': 'ok', 'data': {
+            'job_id': 'job-r1', 'state': 'succeeded', 'completed_shards': 120, 'total_shards': 120}}}
+
+    resource.client.call = upstream
+    args = {'job_id': 'job-r1', 'retry_failed': True, 'background': True}
+    first = asyncio.run(resource.call('task-1', dict(request(), name=fetch_tool, call_id='f-1', arguments=args)))
+    assert json.loads(first['result_json'])['structuredContent']['data']['state'] == 'failed'
+    second = asyncio.run(resource.call('task-1', dict(request(), name=fetch_tool, call_id='f-2', arguments=args)))
+    assert json.loads(second['result_json'])['structuredContent']['data']['state'] == 'succeeded'
+    assert calls == 2
