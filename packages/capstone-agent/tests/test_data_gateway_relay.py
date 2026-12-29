@@ -1487,3 +1487,47 @@ def test_managed_job_wait_preserves_partial_on_poll_error_and_rechecks_transient
     assert idx == 4
     final = _json.loads(res2['result_json'])['structuredContent']
     assert final['status'] == 'ok' and final['data']['state'] == 'succeeded'
+
+
+def test_sync_prepare_staggers_behind_active_managed_job_wait():
+    poll_tool = 'data_gateway_get_national_measurement_query'
+    prep_tool = 'data_gateway_prepare_national_measurement_query'
+    resource = access(schemas={
+        poll_tool: {'name': 'get_national_measurement_query',
+                    'annotations': {'readOnlyHint': True, 'idempotentHint': True, 'destructiveHint': False}},
+        prep_tool: {'name': 'prepare_national_measurement_query',
+                    'annotations': {'readOnlyHint': True, 'idempotentHint': True, 'destructiveHint': False}},
+    }, managed_job_wait_seconds=10.0)
+    resource._tasks['task-1']['catalog']['tool_hashes'][poll_tool] = 'e' * 64
+    resource._tasks['task-1']['catalog']['tool_hashes'][prep_tool] = 'f' * 64
+    timeline = []
+    poll_calls = 0
+
+    async def upstream(tool_name, arguments, catalog):
+        nonlocal poll_calls
+        if tool_name == poll_tool:
+            poll_calls += 1
+            timeline.append(f'poll-{poll_calls}')
+            if poll_calls == 1:
+                await asyncio.sleep(0.05)
+                return {'isError': False, 'structuredContent': {'status': 'partial', 'data': {
+                    'job_id': 'job-1', 'state': 'running', 'completed_shards': 20, 'total_shards': 120,
+                    'poll_after_seconds': 0.1}}}
+            return {'isError': False, 'structuredContent': {'status': 'ok', 'data': {
+                'job_id': 'job-1', 'state': 'succeeded', 'completed_shards': 120, 'total_shards': 120}}}
+        timeline.append('prepare')
+        return {'isError': False, 'structuredContent': {'status': 'ok', 'data': {'job_id': 'job-2', 'state': 'succeeded'}}}
+
+    resource.client.call = upstream
+
+    async def run_both():
+        t1 = asyncio.create_task(resource.call('task-1', dict(request(), name=poll_tool, call_id='poll-1',
+            arguments={'job_id': 'job-1', 'wait_seconds': 15})))
+        await asyncio.sleep(0.08)
+        t2 = asyncio.create_task(resource.call('task-1', dict(request(), name=prep_tool, call_id='prep-1',
+            arguments={'start_time': '2026-11-01T00:00:00+08:00', 'end_time': '2026-12-01T00:00:00+08:00',
+                       'max_initial_calls': 10, 'wait_seconds': 15})))
+        await asyncio.gather(t1, t2)
+
+    asyncio.run(run_both())
+    assert timeline == ['poll-1', 'poll-2', 'prepare']

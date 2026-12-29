@@ -6314,3 +6314,29 @@ def test_selected_gateway_observation_summary_preserves_admitted_calls_shape():
     assert _summarize_historical_gateway_observation(empty_raw) == {"status": "ok", "empty_rows": True}
     rows_raw = json.dumps({"structuredContent": {"status": "ok", "data": {"rows": [{"ID": "1"}, {"ID": "2"}]}}})
     assert _summarize_historical_gateway_observation(rows_raw) == {"status": "ok", "rows_count": 2}
+
+
+def test_structured_answer_view_instruction_kept_for_work_mode_and_renders(tmp_path):
+    from capstone_agent.answer_layout import STRUCTURED_ANSWER_VIEW_INSTRUCTION, reader_payload
+    from capstone_agent.native_work import _enforce_commit_gate
+
+    cfg = config()
+    cfg.update(thinInitialContext=True, contextFiles=[
+        {"path": "answer-format", "content": STRUCTURED_ANSWER_VIEW_INSTRUCTION},
+    ])
+    requests, _, _ = run_sdk(tmp_path, cfg, [DONE])
+    assert "capstone-answer-view/1" in json.dumps(requests[0], ensure_ascii=False)
+
+    view_json = json.dumps({
+        "schema": "capstone-answer-view/1",
+        "verdict": "已完成两项指标核对。",
+        "metrics": [
+            {"label": "总发电均值", "value": "14,047.94 MW", "note": "全月 43,200 点", "primary": True},
+        ],
+        "limits": ["示例限制说明。"],
+    }, ensure_ascii=False)
+    _enforce_commit_gate({"nodes": {}, "recent": [], "unresolved": [], "revision": 1, "scope": {}}, view_json, "formal-and-core/1")
+    projected = reader_payload({"answer": view_json}, terminal=True)
+    assert projected["answer_view"]["schema"] == "capstone-answer-view/1"
+    assert projected["answer_core_summary"]
+    assert "| 总发电均值 |" in projected["answer"] or "总发电均值" in projected["answer"]

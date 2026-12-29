@@ -2179,7 +2179,7 @@ describe('CapstoneAssistantThread', () => {
   it.each(['attempt_completed', 'attempt_delivery_recovered'] as const)(
     'preserves scope verdicts without promoting a reported answer on %s', eventType => {
       const cases = [
-        ['reported', '已答复', 0], ['complete', '已完成', 0], ['limited', '可继续', 1],
+        ['reported', '已答复', 0], ['complete', '已完成', 0], ['limited', '部分完成', 1],
         ['needs_input', '待确认', 0], ['future', '已答复', 0], ['complete', '已答复', -1],
       ] as const
       const events = cases.map(([outcome, , gap_count], index) => {
@@ -2204,7 +2204,7 @@ describe('CapstoneAssistantThread', () => {
       event('attempt_completed', 2, {answer:'下一轮。', work}, 'attempt_2'),
     ]} disabled={false} isRunning={false} activity={[]} onSend={async () => {}} onCancel={async () => {}} />)
     expect(screen.queryByText(/3 处待核对|未能完成全部要求|结果受限/)).toBeNull()
-    expect(screen.getAllByText('可继续')).toHaveLength(1)
+    expect(screen.getAllByText('部分完成')).toHaveLength(1)
     expect(within(screen.getByText('下一轮。').closest('.capstone-chat-message') as HTMLElement)
       .queryByLabelText('本轮进展')).toBeNull()
   })
@@ -2238,7 +2238,7 @@ describe('CapstoneAssistantThread', () => {
     render(<CapstoneAssistantThread inlineExecution events={[
       event('attempt_completed',1,{answer:'已保存选择，请换入新文件。',work:{task_state}},'two'),
     ]} disabled={false} isRunning={false} activity={[]} onSend={async()=>{}} onCancel={async()=>{}} />)
-    expect(screen.getByText('可继续')).toBeTruthy()
+    expect(screen.getByText('部分完成')).toBeTruthy()
     expect(screen.getByText('已保存选择，请换入新文件。')).toBeTruthy()
     expect(screen.queryByText(/前轮报告|已完成|未能完成全部要求/)).toBeNull()
   })

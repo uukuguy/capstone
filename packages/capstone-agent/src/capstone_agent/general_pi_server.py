@@ -3208,11 +3208,15 @@ class NativeTaskRunner:
                         completed = event.get('completed_shards')
                         if type(completed) is not int:
                             return
+                        try:
+                            seq_through = int(port.work.snapshot()["seq"])
+                        except Exception:
+                            seq_through = int(getattr(port, 'through', 1) or 1)
                         port.updates.job_progress(
                             completed,
                             event.get('total_shards'),
                             point_count=event.get('point_count'),
-                            through=max(1, int(getattr(port, 'through', 1) or 1)),
+                            through=max(1, seq_through),
                         )
 
                     task_gateway.bind(request.task_id, request.parent_attempt_id, admitted_gateway, catalog=task_catalog,
@@ -3460,9 +3464,14 @@ class NativeTaskRunner:
                 raise ValueError('Selected work is unavailable for this executor')
             if work_port and request.answer_format == 'formal-and-core/1':
                 from .answer_layout import STRUCTURED_ANSWER_VIEW_INSTRUCTION
+                work_delivery_note = (
+                    ' Work 交付说明：若通过 agent_work.deliver 提交，直接填入纯 capstone-answer-view/1 JSON 字符串'
+                    '（不要在 deliver 内嵌套 <capstone-answer> 标签）；若直接输出最终文本答复，则放在唯一一对 '
+                    '<capstone-answer> 和 </capstone-answer> 内。'
+                )
                 for source in sdk_config.get('contextFiles', ()):
                     if source.get('path') == 'answer-format':
-                        source['content'] = STRUCTURED_ANSWER_VIEW_INSTRUCTION
+                        source['content'] = STRUCTURED_ANSWER_VIEW_INSTRUCTION + work_delivery_note
             if work_port and thin_initial_context and sdk_config.get('gatewayGuide'):
                 for source in sdk_config['contextFiles']:
                     if source['path'] == 'registered-production-data':

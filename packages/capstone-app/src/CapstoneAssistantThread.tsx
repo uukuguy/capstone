@@ -436,7 +436,7 @@ type TaskOutcome = 'complete' | 'reported' | 'limited' | 'needs_input'
 const progressPolicy: Readonly<Record<string, boolean | string>> = generatedProgressPolicy
 const displayOutcomes = {completed:'complete', answered:'reported', resume:'limited', confirm:'needs_input'} as const
 const taskLabels: Record<TaskOutcome, string> = {
-  complete: '已完成', reported: '已答复', limited: '可继续', needs_input: '待确认',
+  complete: '已完成', reported: '已答复', limited: '部分完成', needs_input: '待确认',
 }
 
 function taskDelivery(work: unknown, attemptId?: string): {taskOutcome?: TaskOutcome; taskIssues?: TaskIssue[]} {
@@ -1423,7 +1423,7 @@ function ChatMessage({ requestLocation, onOpenInstructionContext, resolveRequest
   </>
   const toolbar = role === 'assistant' ? (<div ref={footerRef} className="capstone-chat-footer" onClickCapture={() => { if (footerRef.current) preserveControl(id, footerRef.current) }}>
       {attemptId&&attemptId===linkedContextAttempt&&<span className="context-linked-label">{linkedContextLabel||'关联上下文'}</span>}
-      {inlineExecution && statusLabel && <span className="capstone-answer-status">{statusLabel}</span>}
+      {inlineExecution && statusLabel && <span className="capstone-answer-status" title={outcome === 'limited' && !pendingChoice && messageState === 'completed' ? '部分项未完成，可在本会话补充要求或发送「继续」处理' : undefined}>{statusLabel}</span>}
       <RunDuration startedAt={startedAt} durationMs={durationMs} running={status?.type === 'running'} />
       {attemptId&&(contextAttempts?.has(attemptId)||openHistoricalProcess)&&onOpenInstructionContext&&
         <IconAction label="查看本条指令上下文" onClick={()=>onOpenInstructionContext(attemptId)}><Layers/></IconAction>}

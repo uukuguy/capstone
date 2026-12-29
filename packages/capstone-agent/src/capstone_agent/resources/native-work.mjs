@@ -468,7 +468,7 @@ export function workTool(reader){
       'Final answers go directly in <capstone-answer>...</capstone-answer>, optionally preceded by <capstone-work>{"findings":[...]}</capstone-work>.',
     parameters:{type:'object',additionalProperties:false,properties:{
       deliver:{type:'string',minLength:1,maxLength:262144,
-        description:'Finish now with the complete reader-facing answer text in natural language (the user language). Never put JSON metadata like {"basis":...} in deliver; put node ids in the separate basis or findings fields. This ends the turn.'},
+        description:'Finish now with the final reader-facing answer. Prefer a valid capstone-answer-view/1 JSON string (rendered into summary cards, metrics, Markdown tables, and separated limits), or well-structured Markdown with headings, tables/bullet lists, and a separate limits section. Do not dump metrics, timestamps, and limits into one dense paragraph. Never put internal JSON metadata like {"basis":...} or <capstone-answer> tags inside deliver. This ends the turn.'},
       reader:{type:'object',additionalProperties:false,required:['action','terms'],
         description:'One important choice for the reader. Quote a short exact phrase from the current user instruction, two for compare.',
         properties:{action:{type:'string',enum:['check','definition','coverage','scope','unit','compare']},

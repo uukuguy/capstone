@@ -1133,6 +1133,24 @@ class DataGatewayAccess:
             if reused is not None:
                 result = json.loads(reused['result_json'])
             else:
+                published_name = str(exact.get('name') or name)
+                is_sync_prepare = (
+                    (name.endswith('prepare_national_measurement_query') or published_name == 'prepare_national_measurement_query')
+                    and isinstance(arguments.get('start_time'), str)
+                    and isinstance(arguments.get('end_time'), str)
+                    and (
+                        (type(arguments.get('max_initial_calls')) in (int, float) and float(arguments['max_initial_calls']) > 0)
+                        or (type(arguments.get('wait_seconds')) in (int, float) and float(arguments['wait_seconds']) > 0)
+                    )
+                )
+                if is_sync_prepare and self._managed_job_wait_seconds > 0:
+                    stagger_deadline = time.monotonic() + self._managed_job_wait_seconds
+                    while time.monotonic() < stagger_deadline:
+                        with self._lock:
+                            active_waits = record.get('active_managed_waits', 0)
+                        if active_waits <= 0:
+                            break
+                        await asyncio.sleep(0.05)
                 dispatch_receipt = _DISPATCH_QUEUE.receipt(task_id=task_id, call_id=call_id)
                 dispatch_receipt['schema'] = 'capstone-tool-dispatch/1'
                 span['dispatch_receipt'] = dispatch_receipt
@@ -1235,6 +1253,8 @@ class DataGatewayAccess:
             stalled_polls = 0
             transient_pause_rechecked = False
             last_sig = _job_progress_signature(data)
+            with self._lock:
+                record['active_managed_waits'] = record.get('active_managed_waits', 0) + 1
             if callable(progress_observer):
                 try:
                     progress_observer(_managed_job_progress_event(
@@ -1332,6 +1352,11 @@ class DataGatewayAccess:
                 with self._lock:
                     span['duration_ms'] = (time.monotonic() - started) * 1000
                     span['managed_poll_count'] = poll_count
+                    remaining_waits = record.get('active_managed_waits', 1) - 1
+                    if remaining_waits <= 0:
+                        record.pop('active_managed_waits', None)
+                    else:
+                        record['active_managed_waits'] = remaining_waits
             content = result.get('structuredContent', {})
             data = content.get('data', {}) if isinstance(content, dict) else {}
         successful = (result.get('isError') is not True and isinstance(content, dict)

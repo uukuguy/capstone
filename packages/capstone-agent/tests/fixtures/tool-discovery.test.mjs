@@ -1231,3 +1231,35 @@ test('silentDiscovery first search returns published_names and keeps follow tool
   const {customTools}=host.applicationToolOptions(cfg,[]);
   assert.ok(customTools.some(t=>t.name==='agent_gateway_follow'));
 });
+
+test('failed measurement job with explicit_retry_required emits recoverable_job hint even when is_error is true',async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'capstone-gw-recover-'));
+  try{
+    const {createDataGatewayTools}=await import('../../src/capstone_agent/resources/general-data-gateway.mjs');
+    const toolName='data_gateway_prepare_national_measurement_query';
+    const cfg={
+      toolResultCwd:dir,deadlineAt:Date.now()+60000,
+      applicationPolicy:{allowed_tools:[toolName,'agent_observation_read']},
+      dataGateway:{
+        url:'http://gateway.test/call',grant:'g-1',taskId:'t-1',
+        catalog:{revision:'rev-1',tool_hashes:{[toolName]:'h-1'},tools:{[toolName]:{name:toolName,inputSchema:{type:'object'},annotations:{readOnlyHint:true}}}},
+      },
+    };
+    const [prep]=createDataGatewayTools(cfg,{cwd:dir,fetchImpl:async()=>({ok:true,json:async()=>({
+      result_json:JSON.stringify({structuredContent:{status:'error',data:{
+        job_id:'job-bridge-7',state:'failed',completed_shards:7,total_shards:120,point_count:2520,
+        failure:{reason:'BridgeError',explicit_retry_required:true,shard_index:7},
+      }}}),
+      is_error:true,
+      observation:{kind:'external_gateway_observation',task_id:'t-1',tool_call_id:'c-err',tool:toolName,catalog_revision:'rev-1',tool_schema_sha256:'h-1'},
+    })})});
+    const res=await prep.execute('c-err',{metric_id:'51102001'});
+    const hints=JSON.parse(res.content[1].text);
+    assert.equal(hints.recoverable_job.job_id,'job-bridge-7');
+    assert.equal(hints.recoverable_job.failed_shard_index,7);
+    assert.equal(hints.recoverable_job.point_count,2520);
+    assert.match(hints.recoverable_job.guidance,/fetch_national_measurements.*retry_failed:true,background:true/);
+  }finally{
+    await rm(dir,{recursive:true,force:true});
+  }
+});

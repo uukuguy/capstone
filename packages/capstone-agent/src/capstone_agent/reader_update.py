@@ -237,6 +237,7 @@ class ReaderUpdates:
         self.seen = set()
         self.received = set()
         self.last_label: str | None = None
+        self._progress_count = 0
         self._lock = threading.Lock()
 
     def _add(self, kind, through, **detail):
@@ -253,7 +254,6 @@ class ReaderUpdates:
         """Build a thread-safe reader progress event for managed background polling."""
         if type(completed) is not int or completed < 0:
             return None
-        count = max(1, min(1000000, completed))
         zh = bool(re.search(r"[\u3400-\u9fff]", self.source))
         if type(total) is int and total > 0:
             label = f"后台取数 {completed}/{total} 分片" if zh else f"Background fetch {completed}/{total} shards"
@@ -261,10 +261,11 @@ class ReaderUpdates:
             label = f"后台取数 {completed} 分片" if zh else f"Background fetch {completed} shards"
         if not _label(label):
             return None
-        detail: dict[str, object] = {"count": count, "label": label}
-        if type(point_count) is int and 1 <= point_count <= 10000000:
-            detail["items"] = point_count
         with self._lock:
+            self._progress_count = min(1000000, max(self._progress_count + 1, 1))
+            detail: dict[str, object] = {"count": self._progress_count, "label": label}
+            if type(point_count) is int and 1 <= point_count <= 10000000:
+                detail["items"] = point_count
             return self._add("progress", max(1, int(through)), **detail)
 
     def selected(self, intent, selection):
@@ -283,7 +284,9 @@ class ReaderUpdates:
         self.seen.clear()
         self.received.clear()
         self.last_label = None
-        self._add("applied", snapshot["seq"])
+        with self._lock:
+            self._progress_count = 0
+            self._add("applied", snapshot["seq"])
 
     def prior_loaded(self, prior_hits, *, gateway_label: str | None = None, through: int = 1):
         """Emit one bounded advisory prior-hit summary at attempt start when hits matched."""
@@ -368,11 +371,13 @@ class ReaderUpdates:
             if self.sequence == 0 or stage_changed or len(self.received) % 8 == 0:
                 if safe_label:
                     self.last_label = safe_label
-                self._add(
-                    "progress", snapshot()["seq"], count=len(self.received),
-                    **({"label": safe_label} if safe_label else {}),
-                    **({"items": safe_items} if safe_items else {}),
-                )
+                with self._lock:
+                    self._progress_count = min(1000000, max(self._progress_count + 1, len(self.received)))
+                    self._add(
+                        "progress", snapshot()["seq"], count=self._progress_count,
+                        **({"label": safe_label} if safe_label else {}),
+                        **({"items": safe_items} if safe_items else {}),
+                    )
 
     def reused_session(self, through, *, as_step: bool = False):
         if self.sequence == 0 and not self.received and "reused" not in self.seen:

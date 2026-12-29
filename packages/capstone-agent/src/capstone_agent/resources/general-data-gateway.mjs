@@ -338,6 +338,25 @@ function recordJobProgress(gateway,data){
   };
 }
 
+function recoverableFailedJob(source){
+  if(!source||typeof source!=='object'||Array.isArray(source))return null;
+  const data=source.data;
+  if(!data||typeof data!=='object'||Array.isArray(data))return null;
+  const failure=data.failure;
+  if(data.state!=='failed'||!failure||typeof failure!=='object'||failure.explicit_retry_required!==true)return null;
+  const jobId=typeof data.job_id==='string'&&data.job_id?data.job_id
+    :typeof data.job_ref==='string'&&data.job_ref?data.job_ref:null;
+  if(!jobId)return null;
+  const out={job_id:jobId,state:'failed'};
+  for(const key of ['completed_shards','total_shards','point_count']){
+    if(Number.isSafeInteger(data[key])&&data[key]>=0)out[key]=data[key];
+  }
+  if(Number.isSafeInteger(failure.shard_index)&&failure.shard_index>=0)out.failed_shard_index=failure.shard_index;
+  if(typeof failure.reason==='string'&&failure.reason.length<=64)out.reason=failure.reason;
+  out.guidance='Committed shards remain saved in gateway storage. Wait for any concurrent background fetch to finish, then resume from this exact job_id using fetch_national_measurements({job_id:"'+jobId+'",retry_failed:true,background:true}) instead of starting a new job or abandoning the task.';
+  return out;
+}
+
 function decisionContext(config,name,args,source,ref){
   const gateway=config.dataGateway;
   const context={};
@@ -489,9 +508,13 @@ export function createDataGatewayTools(config,{fetchImpl=globalThis.fetch,cwd=co
       const saved=savedToolObservation(result);
       let raw;try{raw=JSON.parse(value.result_json);}catch{}
       const source=raw?.structuredContent??raw;
+      const recoverable=recoverableFailedJob(source);
       const decision=saved&&value.is_error!==true
-        ? decisionContext(config,name,args,source,callId)
-        : (()=>{const f=recordNationalFeatureFailure(gateway,name,args,{source,ref:callId});return f?{national_features_projection:{failure:f}}:{};})();
+        ? {...decisionContext(config,name,args,source,callId),...(recoverable?{recoverable_job:recoverable}:{})}
+        : (()=>{
+          const f=recordNationalFeatureFailure(gateway,name,args,{source,ref:callId});
+          return {...(f?{national_features_projection:{failure:f}}:{}),...(recoverable?{recoverable_job:recoverable}:{})};
+        })();
       const observation=saved&&{...saved,receipt,...(Object.keys(decision).length?{decision}:{}),
         observedAt:receipt.observed_at?Date.parse(receipt.observed_at):Date.now(),
         ok:value.is_error!==true&&!['error','failed','denied'].includes(source?.status)};

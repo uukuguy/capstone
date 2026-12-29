@@ -134,3 +134,23 @@ def test_an_answer_without_a_scoped_contract_is_not_reported_as_accepted(queue_s
     assert event.payload["fulfillment"] == status
     assert "尚未核实是否覆盖全部要求" in event.payload["answer"]
     assert "已完成" not in event.payload["answer"] and store.claim_attempt("unused", 30) is None
+
+
+def test_job_progress_after_step_started_projects_without_omission():
+    from capstone_agent.reader_update import ReaderProjection, ReaderUpdates
+
+    updates = ReaderUpdates("task-p", "attempt-p", "查询长窗口数据", 1)
+    proj = ReaderProjection("thr-p", "attempt-p", "task-p", "查询长窗口数据")
+    updates.step_started(1, "核对查询任务进度", 5)
+    # Simulate interleaved progress from two jobs where shard counts go 20 -> 10 -> 60 -> 120.
+    updates.job_progress(20, 120, point_count=7200, through=5)
+    updates.job_progress(10, 120, point_count=3600, through=5)
+    updates.job_progress(60, 120, point_count=21600, through=5)
+    updates.job_progress(120, 120, point_count=43200, through=6)
+    projected = [proj.project(ev["reader_update"]) for ev in updates.drain()]
+    assert all(item is not None for item in projected)
+    assert len(projected) == 5
+    assert "20/120" in projected[1]["text"]
+    assert "10/120" in projected[2]["text"]
+    assert "60/120" in projected[3]["text"]
+    assert "120/120" in projected[4]["text"]

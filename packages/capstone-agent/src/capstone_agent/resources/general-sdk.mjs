@@ -2214,7 +2214,7 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
     // Versioned inputs travel inside the claimed view. Keep the full
     // catalog accessible for large sets, and move general help on demand.
     const selected=config.workRuntime?files.filter(f=>{
-      if(f.path==='answer-format')return false; // Work delivery is text. The host owns serialization.
+      if(f.path==='answer-format'&&!String(f.content??'').includes('capstone-answer-view/1'))return false; // Drop legacy envelope examples; keep structured answer-view instructions.
       if(config.dataGateway?.silentDiscovery===true&&[
         'registered-production-data','gateway-contract-context','registered-gateway-progressive-discovery',
         'registered-data-gateway-provider-guidance','registered-data-gateway-guidance',
