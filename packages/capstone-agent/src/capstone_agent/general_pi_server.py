@@ -1405,6 +1405,10 @@ class GeneralPiHost:
             presentation_deliveries.observe(event)
             # Public transport uses bounded receipts, never raw native frames.
             kind = event.get('type')
+            if kind == 'research_deferred_disabled':
+                with self._lock:
+                    record['defer_research_disabled'] = True
+                return
             payload = project_runtime_action(event)
             if (kind == 'message_end' and isinstance(payload, dict)
                     and payload.get('phase') == 'response_completed'
@@ -1717,6 +1721,7 @@ class GeneralPiHost:
                     Draft202012Validator(request.to_document()['research_binding']['progress_tool_schema']).validate(progress)
                     payload['task_progress'] = progress
                 graph_binding = (request.research_binding is not None
+                    and not record.get('defer_research_disabled')
                     and request.research_binding.get('graph_schema') == 'capstone-enterprise-graph/2')
                 if kind == 'tool_execution_end' and graph_binding and (payload['tool_name'] in {
                         'read', 'bash', 'edit', 'write', 'grep', 'find', 'ls', 'agent_task_return'}
@@ -1741,7 +1746,8 @@ class GeneralPiHost:
                     if gateway_receipt or (gateway_tool and not payload.get('is_error')):
                         self.verify_gateway_observation(request, payload['tool_call_id'], payload['tool_name'], event['result'])
                     issued = details.get('native_research_source')
-                    if request.research_binding is not None and isinstance(issued, dict):
+                    if (request.research_binding is not None and not record.get('defer_research_disabled')
+                            and isinstance(issued, dict)):
                         expected_ref = ('native-observation:' + request.task_id + ':'
                             + sha256(payload['tool_call_id'].encode()).hexdigest())
                         allowed_sources = ({'read', 'bash', 'edit', 'write', 'grep', 'find', 'ls'}
@@ -3098,6 +3104,7 @@ class NativeTaskRunner:
                     sdk_config['deferResearch'] = True
                 else:
                     sdk_config['deferResearchDisabled'] = True
+                    emit({'type': 'research_deferred_disabled'})
                 if entry is not None:
                     sdk_config['entrySearch'] = entry.search
                     if entry.independent_tasks:

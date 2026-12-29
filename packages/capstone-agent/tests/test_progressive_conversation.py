@@ -609,3 +609,30 @@ def test_disabled_deferred_research_hides_research_tools_for_non_reasoning_profi
     tool_names = {t['function']['name'] for t in first['tools']}
     assert 'agent_work' in tool_names
     assert not any(name.startswith('agent_research_') for name in tool_names)
+    task_id = next(iter(case.host._tasks))
+    assert case.host._tasks[task_id].get('defer_research_disabled') is True
+    # Direct tool observation when deferred research is disabled must not raise
+    # "Direct observation has no authorized native call" or require graph_context.
+    record = case.host._tasks[task_id]
+    assert record.get('graph_context') is None
+
+
+def test_disabled_deferred_research_allows_direct_tool_call_without_graph_context(live_entry, monkeypatch):
+    from test_native_work import select
+    from capstone_agent import conversation_entry as entry
+
+    case = live_entry
+    prepare_workspace(case, monkeypatch)
+    monkeypatch.setattr(case.runner.llm_profiles, 'conversation_entry_enabled', lambda profile_id: False)
+    monkeypatch.setattr(case.runner.llm_profiles, 'deferred_research_enabled', lambda profile_id: False, raising=False)
+    monkeypatch.setattr(entry, 'respond', lambda *a, **kw: pytest.fail('conversation_entry.respond must be skipped'))
+
+    case.replies.extend([
+        select('read', {'path': '.runtime-capacity.json'}, 'read_settings'),
+        {'content': VERSE},
+    ])
+    result = send(case.store, case.tid, case.executor, case.root, '请读取当前配置并回答')
+    assert result.status == 'completed' and VERSE in result.answer
+    task_id = next(iter(case.host._tasks))
+    assert case.host._tasks[task_id].get('defer_research_disabled') is True
+    assert case.host._tasks[task_id].get('graph_context') is None
