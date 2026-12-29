@@ -11,6 +11,7 @@ from collections import Counter
 import hashlib
 import json
 from pathlib import Path, PurePosixPath
+import os
 import re
 import shutil
 import sqlite3
@@ -967,6 +968,13 @@ def project(events, *, current_materials=False, current_references=False, expect
     return rows
 
 
+def _tlc_heap() -> str:
+    raw = os.environ.get("CAPSTONE_TLC_XMX", "4g").strip()
+    if not re.fullmatch(r"[1-9][0-9]*[mgMG]", raw):
+        raise ValueError(f"Invalid CAPSTONE_TLC_XMX value: {raw!r}")
+    return raw
+
+
 def validate(rows, jar, *, closed=True, managed=True):
     jar = Path(jar).resolve()
     if hashlib.sha256(jar.read_bytes()).hexdigest() not in JAR_SHA256S:
@@ -987,7 +995,7 @@ def validate(rows, jar, *, closed=True, managed=True):
         (root / "Observed.cfg").write_text(
             "CONSTANTS Rows <- Sample\nClosed = " + tla(closed) + "\nManaged = " + tla(managed)
             + "\nINIT Init\nNEXT Next\nINVARIANT Conforms\n")
-        run = subprocess.run(["java", "-XX:+UseParallelGC", "-Xmx2g", "-Xss8m", "-cp", str(jar),
+        run = subprocess.run(["java", "-XX:+UseParallelGC", f"-Xmx{_tlc_heap()}", "-Xss8m", "-cp", str(jar),
                               "tlc2.TLC", "-workers", "1", "-noGenerateSpecTE", "-dumpTrace", "json",
                               "counterexample.json", "Observed"], cwd=root, stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT, timeout=600, text=True)

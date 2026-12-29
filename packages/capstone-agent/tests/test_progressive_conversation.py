@@ -591,3 +591,21 @@ def test_disabled_conversation_entry_profile_skips_preflight_and_enters_work_loo
     first, = case.received
     assert 'agent_work' in {t['function']['name'] for t in first['tools']}
     assert 'agent_open_tools' not in {t['function']['name'] for t in first['tools']}
+
+
+def test_disabled_deferred_research_hides_research_tools_for_non_reasoning_profile(live_entry, monkeypatch):
+    from capstone_agent import conversation_entry as entry
+
+    case = live_entry
+    prepare_workspace(case, monkeypatch)
+    monkeypatch.setattr(case.runner.llm_profiles, 'conversation_entry_enabled', lambda profile_id: False)
+    monkeypatch.setattr(case.runner.llm_profiles, 'deferred_research_enabled', lambda profile_id: False, raising=False)
+    monkeypatch.setattr(entry, 'respond', lambda *a, **kw: pytest.fail('conversation_entry.respond must be skipped'))
+
+    case.replies.append({'content': VERSE})
+    result = send(case.store, case.tid, case.executor, case.root, '请查询数据并统计')
+    assert result.status == 'completed' and VERSE in result.answer
+    first, = case.received
+    tool_names = {t['function']['name'] for t in first['tools']}
+    assert 'agent_work' in tool_names
+    assert not any(name.startswith('agent_research_') for name in tool_names)

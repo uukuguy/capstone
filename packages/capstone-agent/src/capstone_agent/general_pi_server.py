@@ -3083,7 +3083,21 @@ class NativeTaskRunner:
                     return entry.answer, entry.summary()
                 if cancelled():
                     raise InterruptedError('Tool activation cancelled')
-                sdk_config['deferResearch'] = True
+                if entry is not None and entry.independent_tasks:
+                    use_defer_research = True
+                else:
+                    defer_check = getattr(self.llm_profiles, 'deferred_research_enabled', None)
+                    if callable(defer_check) and profile_id is not None:
+                        use_defer_research = defer_check(profile_id)
+                    else:
+                        defer_mode = os.environ.get('CAPSTONE_DEFERRED_RESEARCH', 'auto').strip().lower()
+                        if defer_mode not in {'auto', '0', '1'}:
+                            raise ValueError('Invalid deferred research mode')
+                        use_defer_research = defer_mode != '0'
+                if use_defer_research:
+                    sdk_config['deferResearch'] = True
+                else:
+                    sdk_config['deferResearchDisabled'] = True
                 if entry is not None:
                     sdk_config['entrySearch'] = entry.search
                     if entry.independent_tasks:
@@ -3397,7 +3411,7 @@ class NativeTaskRunner:
                     sdk_config['appendSystemPrompt'] = [p for p in prompts if p != previous.get('system_policy')]
                     sdk_config['appendSystemPrompt'].append(effective['system_policy'])
                 emit({'type': 'network_policy', **state})
-            if request.research_binding is not None:
+            if request.research_binding is not None and not sdk_config.get('deferResearchDisabled'):
                 mirror = self._research_reader(request.task_id)
                 if not mirror.ready.is_set() and not sdk_config.get('deferResearch'):
                     raise RuntimeError('research view is not ready')
@@ -3430,6 +3444,14 @@ class NativeTaskRunner:
                     self.task_domain_routes[request.task_id] = {
                         name: route for name, route in self.task_domain_routes[request.task_id].items()
                         if name in allowed}
+            if sdk_config.get('deferResearchDisabled'):
+                sdk_config['applicationPolicy'] = {
+                    **sdk_config['applicationPolicy'],
+                    'allowed_tools': [
+                        name for name in sdk_config['applicationPolicy']['allowed_tools']
+                        if not name.startswith('agent_research_')
+                    ],
+                }
             thin_initial_context = not answer_only and self._configure_guides(sdk_config, profile, external_access)
             timing.mark('resources_configured')
             if sdk_config.get('selectedResourceFiles'):
@@ -3465,8 +3487,8 @@ class NativeTaskRunner:
             if work_port and request.answer_format == 'formal-and-core/1':
                 from .answer_layout import STRUCTURED_ANSWER_VIEW_INSTRUCTION
                 work_delivery_note = (
-                    ' Work 交付说明：若通过 agent_work.deliver 提交，直接填入纯 capstone-answer-view/1 JSON 字符串'
-                    '（不要在 deliver 内嵌套 <capstone-answer> 标签）；若直接输出最终文本答复，则放在唯一一对 '
+                    ' Work 交付说明：若通过 agent_work.deliver 或 agent_research_finish.summary 提交，直接填入纯 capstone-answer-view/1 JSON 字符串'
+                    '（不要在 deliver/summary 内嵌套 <capstone-answer> 标签）；若直接输出最终文本答复，则放在唯一一对 '
                     '<capstone-answer> 和 </capstone-answer> 内。'
                 )
                 for source in sdk_config.get('contextFiles', ()):
@@ -3521,7 +3543,7 @@ class NativeTaskRunner:
             for path in [inputs, *inputs.rglob('*')]:
                 os.chown(path, 0, uid)
                 path.chmod(0o550 if path.is_dir() else 0o440)
-            if request.research_binding is not None:
+            if request.research_binding is not None and not sdk_config.get('deferResearchDisabled'):
                 # Pi can publish only requests. State and receipts stay host-owned.
                 mirror = self._research_reader(request.task_id)
                 mirror.root.parent.chmod(0o711)

@@ -418,3 +418,32 @@ def test_conversation_entry_defaults_off_for_non_reasoning_profiles_and_supports
 def test_conversation_entry_rejects_invalid_profile_overrides(overrides):
     with pytest.raises(ValueError, match='conversation entry profile overrides'):
         ProfileRegistry(environment={'CAPSTONE_CONVERSATION_ENTRY_PROFILES': overrides})
+
+
+def test_deferred_research_defaults_off_for_non_reasoning_profiles_and_supports_overrides():
+    auto = ProfileRegistry(environment={'CAPSTONE_WORKBENCH_PRESET': 'intranet'})
+    assert auto.deferred_research_enabled('intranet-qwen4-35b-a3b-8016') is False
+    assert auto.deferred_research_enabled('commercial-deepseek-flash') is True
+    assert auto.deferred_research_enabled('intranet-deepseek-v41-8015') is True
+
+    forced_off = ProfileRegistry(environment={'CAPSTONE_DEFERRED_RESEARCH': '0'})
+    assert forced_off.deferred_research_enabled('commercial-deepseek-flash') is False
+
+    forced_on = ProfileRegistry(environment={'CAPSTONE_DEFERRED_RESEARCH': '1'})
+    assert forced_on.deferred_research_enabled('intranet-qwen4-35b-a3b-8016') is True
+
+    overridden = ProfileRegistry(environment={
+        'CAPSTONE_DEFERRED_RESEARCH': 'auto',
+        'CAPSTONE_DEFERRED_RESEARCH_PROFILES': '{"intranet-qwen4-35b-a3b-8016":true,"commercial-deepseek-flash":false}',
+    })
+    assert overridden.deferred_research_enabled('intranet-qwen4-35b-a3b-8016') is True
+    assert overridden.deferred_research_enabled('commercial-deepseek-flash') is False
+
+    with pytest.raises(ValueError, match='Invalid deferred research mode'):
+        ProfileRegistry(environment={'CAPSTONE_DEFERRED_RESEARCH': 'invalid'}).deferred_research_enabled('commercial-deepseek-flash')
+
+
+@pytest.mark.parametrize('overrides', ['[]', 'broken', '{"missing":true}', '{"commercial-deepseek-flash":"1"}'])
+def test_deferred_research_rejects_invalid_profile_overrides(overrides):
+    with pytest.raises(ValueError, match='deferred research profile overrides'):
+        ProfileRegistry(environment={'CAPSTONE_DEFERRED_RESEARCH_PROFILES': overrides})

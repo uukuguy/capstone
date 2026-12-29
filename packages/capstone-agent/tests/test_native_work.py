@@ -6340,3 +6340,89 @@ def test_structured_answer_view_instruction_kept_for_work_mode_and_renders(tmp_p
     assert projected["answer_view"]["schema"] == "capstone-answer-view/1"
     assert projected["answer_core_summary"]
     assert "| 总发电均值 |" in projected["answer"] or "总发电均值" in projected["answer"]
+
+
+def test_review_and_finish_graph_accept_answer_view_and_enforce_material_notice(tmp_path):
+    from capstone_agent.answer_layout import reader_payload
+    from capstone_agent.native_work import NativeWork
+
+    class _Journal:
+        def __init__(self, state):
+            self._state = state
+        def load(self):
+            return self._state
+
+    class _Work:
+        def __init__(self, state):
+            self.journal = _Journal(state)
+            self.delivered = None
+        def deliver(self, answer):
+            self.delivered = answer
+            self.journal._state = {**self.journal._state, "result": answer}
+
+    view_json = json.dumps({
+        "schema": "capstone-answer-view/1",
+        "verdict": "两项指标核对完成。",
+        "metrics": [{"label": "指标甲", "value": "123 MW", "note": "合成样例", "primary": True}],
+        "limits": ["仅合成验证。"],
+    }, ensure_ascii=False)
+
+    # 1. Ordinary graph finish preserves canonical capstone-answer-view/1 JSON
+    # and renders answer_view + answer_core_summary downstream.
+    port = NativeWork.__new__(NativeWork)
+    port.sequence = 0
+    port.last_reply = None
+    port.last_hash = None
+    port.timeout_dispatch = None
+    port.activate_research = None
+    port.verify_graph_delivery = lambda d: None
+    port.calls = {"call-finish-1": {"tool": "agent_research_finish"}}
+    port.claim = None
+    port.terminal = None
+    port._knowledge_loader = None
+    port.input = "合成研究指令"
+    port.work = _Work({
+        "revision": 1,
+        "nodes": {
+            "f1": {
+                "kind": "external", "tool": "agent_research_finish", "status": "ok",
+                "revision": 1, "receipt": {"ref": "call-finish-1", "outline": {}},
+                "scope": {},
+            }
+        },
+    })
+    review = port.exchange({
+        "type": "work_request", "seq": 1, "operation": "review_graph_answer",
+        "payload": {"id": "call-finish-1", "summary": view_json},
+    })["result"]
+    assert review["accepted"] is True
+    assert json.loads(review["summary"])["schema"] == "capstone-answer-view/1"
+    port.calls = {}
+    final_text = port.finish_graph({"summary": review["summary"], "outcome": "success"}, "call-finish-1")
+    projected = reader_payload({"answer": final_text}, terminal=True)
+    assert projected["answer_view"]["schema"] == "capstone-answer-view/1"
+    assert projected["answer_core_summary"]
+
+    # 2. Unprocessed agent_resource_open preview forces bind_report limited
+    # coverage notice (satisfying WorkTrace.tla Material(e) invariant).
+    port.work = _Work({
+        "revision": 1,
+        "nodes": {
+            "p1": {
+                "kind": "read", "tool": "agent_resource_open", "status": "ok",
+                "revision": 1, "author": "model", "scope": {},
+                "receipt": {"ref": "open-1", "outline": {
+                    "material": {"id": "res_1", "version": 1, "sha256": "a" * 64, "coverage": "preview", "bytes": 4096},
+                }},
+            },
+            "f1": {
+                "kind": "external", "tool": "agent_research_finish", "status": "ok",
+                "revision": 1, "receipt": {"ref": "call-finish-1", "outline": {}},
+                "scope": {},
+            },
+        },
+    })
+    limited_text = port.finish_graph({"summary": "声称已完成全部计算", "outcome": "success"}, "call-finish-1")
+    assert "4096" in limited_text
+    assert port.work.delivered["outcome"] == "limited"
+    assert "p1" in port.work.delivered["limits"]

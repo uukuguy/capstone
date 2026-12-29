@@ -470,7 +470,7 @@ export function workTool(reader){
       deliver:{type:'string',minLength:1,maxLength:262144,
         description:'Finish now with the final reader-facing answer. Prefer a valid capstone-answer-view/1 JSON string (rendered into summary cards, metrics, Markdown tables, and separated limits), or well-structured Markdown with headings, tables/bullet lists, and a separate limits section. Do not dump metrics, timestamps, and limits into one dense paragraph. Never put internal JSON metadata like {"basis":...} or <capstone-answer> tags inside deliver. This ends the turn.'},
       reader:{type:'object',additionalProperties:false,required:['action','terms'],
-        description:'One important choice for the reader. Quote a short exact phrase from the current user instruction, two for compare.',
+        description:'Optional reader focus note. Include ONLY when dispatching actions in this same call AND quoting exact verbatim phrase(s) from the current user instruction (two for compare). Omit reader otherwise.',
         properties:{action:{type:'string',enum:['check','definition','coverage','scope','unit','compare']},
           terms:{type:'array',minItems:1,maxItems:2,items:{type:'string',maxLength:56}}}},
       recheck:{...list,minItems:1,description:'After a correction, select unchanged independent requests in prior_scope.candidates. The host verifies the current receipt. Do not cite old results or recheck a changed period or object.'},

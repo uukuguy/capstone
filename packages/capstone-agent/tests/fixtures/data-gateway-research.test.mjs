@@ -224,3 +224,42 @@ test('abort while reading an error response remains cancellation',async()=>{
   json:async()=>{controller.abort(reason);throw reason;}})});
  await assert.rejects(tool.execute('call',{},controller.signal),error=>error===reason);
 });
+
+test('multi-term metrics directory search emits queries array hint on zero rows',async()=>{
+ const c=config();
+ const name='data_gateway_search_national_directory';
+ c.dataGateway.catalog.tools={
+  [name]:{name,description:'search directory',inputSchema:{type:'object',properties:{kind:{type:'string'},query:{type:'string'}}},annotations:{readOnlyHint:true,idempotentHint:true}},
+ };
+ c.dataGateway.catalog.tool_hashes={[name]:'h-dir'};
+ c.applicationPolicy={allowed_tools:[name]};
+ const [tool]=createDataGatewayTools(c,{fetchImpl:async(_url,opts)=>{
+  const req=JSON.parse(opts.body);
+  return {ok:true,json:async()=>({result_json:JSON.stringify({status:'ok',data:{rows:[]}}),observation:{
+   kind:'external_gateway_observation',task_id:'task-1',tool_call_id:req.call_id,tool:name,
+   catalog_revision:c.dataGateway.catalog.revision,tool_schema_sha256:'h-dir'}})};
+ }});
+ const res=await tool.execute('dir-1',{kind:'metrics',query:'51012001 51102001'});
+ const meta=JSON.parse(res.content.at(-1).text);
+ assert.match(meta.empty_directory_hint,/queries:\[\.\.\.\]/);
+});
+
+test('dictionary_binding_unresolved emits wide_table_route_hint even on unsaved error',async()=>{
+ const c=config();
+ const name='data_gateway_resolve_gateway_metric_query';
+ c.dataGateway.catalog.tools={
+  [name]:{name,description:'resolve wide table',inputSchema:{type:'object',properties:{metric_id:{type:'string'}}},annotations:{readOnlyHint:true}},
+ };
+ c.dataGateway.catalog.tool_hashes={[name]:'h-res'};
+ c.applicationPolicy={allowed_tools:[name]};
+ const [tool]=createDataGatewayTools(c,{fetchImpl:async(_url,opts)=>{
+  const req=JSON.parse(opts.body);
+  return {ok:true,json:async()=>({is_error:true,result_json:JSON.stringify({status:'error',data:{code:'dictionary_binding_unresolved',message:'No verified wide-table route for this metric'}}),observation:{
+   kind:'external_gateway_observation',task_id:'task-1',tool_call_id:req.call_id,tool:name,
+   catalog_revision:c.dataGateway.catalog.revision,tool_schema_sha256:'h-res'}})};
+ }});
+ const res=await tool.execute('res-1',{metric_id:'51102001'});
+ const meta=JSON.parse(res.content.at(-1).text);
+ assert.equal(res.isError,true);
+ assert.match(meta.wide_table_route_hint,/prepare_national_measurement_query/);
+});

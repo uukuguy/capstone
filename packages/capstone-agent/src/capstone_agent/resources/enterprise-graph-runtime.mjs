@@ -1162,7 +1162,7 @@ export function createEnterpriseGraphController({config,readResearch,commitResea
             publicText(checked.summary)===checked.summary;
           if(!valid)rejectedSummaryAt=semanticProgress();
           requireCycle(valid,
-            'Only correct summary in agent_research_finish. Use plain Markdown without Work records or answer tags. Keep current evidence and do not repeat any research.');
+            'Only correct summary in agent_research_finish. Return a valid capstone-answer-view/1 JSON object string or clean Markdown without Work records or answer tags. Keep current evidence and do not repeat any research.');
           summary=checked.summary;
           graphCapacity('graph_delivery_summary',summary.length,limits.maxText);
         }
@@ -1384,7 +1384,7 @@ export function createEnterpriseGraphController({config,readResearch,commitResea
         description:'Ask the host to freeze and inspect selected parent output files. Supply safe relative paths and presentation roles. Only a committed host grant supplies artifact refs for record; inspection is not execution or quality evidence.',
         execute:(callId,payload,signal)=>inspectParent(callId,payload,{signal})});
       const finishParameters=clone(graphFinishToolParameters);
-      if(config.deferResearch)finishParameters.properties.summary.description='Use plain Markdown without answer tags. '+
+      if(config.deferResearch)finishParameters.properties.summary.description='Prefer a valid capstone-answer-view/1 JSON object string (keys: {schema:"capstone-answer-view/1",verdict,metrics,findings,table,limits,basis}) or well-structured plain Markdown, without answer tags or Work records. '+
         'This is the entire user-visible answer. Address every requested item in the user’s language. Include actual sources, units, time scope, coverage, method, uncertainty and any missing evidence. Distinguish hypotheses from established causes. Do not substitute a completion notice or internal references.';
       if(goalDriven){
         finishParameters.properties.goal_review_ref=clone(ref);

@@ -357,6 +357,18 @@ function recoverableFailedJob(source){
   return out;
 }
 
+function wideTableRouteHint(name,source,rawText){
+  const text=typeof rawText==='string'?rawText:'';
+  const code=source?.data?.code??source?.code??'';
+  const isResolveTool=typeof name==='string'&&name.includes('resolve_gateway_metric_query');
+  const unresolved=(code==='dictionary_binding_unresolved')
+    ||text.includes('dictionary_binding_unresolved')
+    ||/no verified wide[- ]table route/i.test(text);
+  if(!isResolveTool&&!unresolved)return null;
+  if(!unresolved&&source?.status!=='error')return null;
+  return 'A missing wide-table route (dictionary_binding_unresolved) only means no precomputed wide-table binding matched; it does NOT mean the national measurement bus lacks data. Query search_national_directory(kind="metrics", queries=[...]) to confirm metric codes and measurement method, then call prepare_national_measurement_query directly for the target object and window.';
+}
+
 function decisionContext(config,name,args,source,ref){
   const gateway=config.dataGateway;
   const context={};
@@ -424,6 +436,9 @@ function decisionContext(config,name,args,source,ref){
   }
   if(args?.kind==='tables'&&Array.isArray(data?.rows)&&data.rows.length===0&&Array.isArray(data?.query_hits)){
     context.empty_directory_hint='0 rows matched in table directory. Table directory search matches table/topic names, not specific entity names; query the relevant model table directly to resolve an entity ID instead of repeating table directory searches.';
+  }else if(args?.kind==='metrics'&&Array.isArray(data?.rows)&&data.rows.length===0&&
+      typeof args?.query==='string'&&/\s/.test(args.query.trim())&&!Array.isArray(args?.queries)){
+    context.empty_directory_hint='0 rows matched when searching multiple space-separated terms in query. Pass multiple metric codes or keywords as an array via queries:[...] instead of joining them in query.';
   }
   const featureProjection=inspectNationalFeatureReceipt(gateway,name,args,source,ref);
   if(featureProjection)context.national_features_projection=featureProjection;
@@ -509,11 +524,13 @@ export function createDataGatewayTools(config,{fetchImpl=globalThis.fetch,cwd=co
       let raw;try{raw=JSON.parse(value.result_json);}catch{}
       const source=raw?.structuredContent??raw;
       const recoverable=recoverableFailedJob(source);
+      const wideTableHint=value.is_error===true||source?.status==='error'
+        ?wideTableRouteHint(name,source,value.result_json):null;
       const decision=saved&&value.is_error!==true
-        ? {...decisionContext(config,name,args,source,callId),...(recoverable?{recoverable_job:recoverable}:{})}
+        ? {...decisionContext(config,name,args,source,callId),...(recoverable?{recoverable_job:recoverable}:{}),...(wideTableHint?{wide_table_route_hint:wideTableHint}:{})}
         : (()=>{
           const f=recordNationalFeatureFailure(gateway,name,args,{source,ref:callId});
-          return {...(f?{national_features_projection:{failure:f}}:{}),...(recoverable?{recoverable_job:recoverable}:{})};
+          return {...(f?{national_features_projection:{failure:f}}:{}),...(recoverable?{recoverable_job:recoverable}:{}),...(wideTableHint?{wide_table_route_hint:wideTableHint}:{})};
         })();
       const observation=saved&&{...saved,receipt,...(Object.keys(decision).length?{decision}:{}),
         observedAt:receipt.observed_at?Date.parse(receipt.observed_at):Date.now(),
@@ -526,10 +543,14 @@ export function createDataGatewayTools(config,{fetchImpl=globalThis.fetch,cwd=co
         config.toolComposition&&['agent_tools_execute','bash','write'].every(tool=>allowed.includes(tool))?
         'If needed call agent_tools_execute with tools:[] and a program using await tools.read(ref, pointer), where ref is this observation_ref.':
         'Only use a reader exposed for this task.';
-      if(saved)result.content=[...result.content,{type:'text',text:JSON.stringify({observation_ref:callId,
-        ...(receipt.reused_from?{reused:true,original_observation_ref:receipt.reused_from,observed_at:receipt.observed_at}:{}),
-        ...decision,
-        base_pointer:'',instruction:'Task-issued observation reference. Reuse this result without another source call. '+reader})}];
+      if(saved){
+        result.content=[...result.content,{type:'text',text:JSON.stringify({observation_ref:callId,
+          ...(receipt.reused_from?{reused:true,original_observation_ref:receipt.reused_from,observed_at:receipt.observed_at}:{}),
+          ...decision,
+          base_pointer:'',instruction:'Task-issued observation reference. Reuse this result without another source call. '+reader})}];
+      }else if(Object.keys(decision).length){
+        result.content=[...result.content,{type:'text',text:JSON.stringify(decision)}];
+      }
       return result;
     }
   }));

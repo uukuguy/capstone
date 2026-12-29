@@ -1842,3 +1842,27 @@ for(const lost of [false,true])test(`a confirmed failed child can be replaced in
     assert.equal(f.calls.length,3);
   }finally{await f.controller.close({reason:'Done'});}
 });
+
+test('finish accepts structured capstone-answer-view/1 JSON via reviewDelivery',async()=>{
+  const canonical=JSON.stringify({schema:'capstone-answer-view/1',verdict:'Verified summary',metrics:[{label:'Count',value:'2'}]});
+  const f=fixture({ports:{reviewDelivery:async(_id,summary)=>({accepted:true,summary})},
+    config:{deferResearch:true,researchRuntime:{graphLimits:limits,delegation:{concurrency:1},isolatedTaskExecution:true,
+      lightweightTaskNodes:true,goalDrivenExecution:true,nodeReviewMode:'advisory',adaptiveAgentLoop:true}}});
+  try{
+    const requirements=[{id:'A',description:'Measure A',kind:'finding'}];
+    const planned=await f.controller.execute('plan','p1',{...plan([node('A',{checks:[]})]),requirements});
+    assert.equal(planned.details.ok,true,JSON.stringify(planned.details.error));
+    const action=f.calls[0].action;
+    await f.settle('A','completed','Actual finding',[],{schema:'capstone-node-proposal/1',
+      binding:{action_id:action.id,definition_ref:action.definition_ref,execution_revision:action.execution_revision,
+        consumed_results:[],source_versions:[]},outputs:[{slot:'value',artifact_refs:[],observation_refs:['obs-A'],
+        summary:'Measured A',scope:'Synthetic observations'}],checks:[],limitations:[]});
+    const state=await f.controller.readState({compact:true});
+    const resRef=state.graph.current_results[0].result_ref;
+    const delivered=await f.controller.finish('f1',{outcome:'success',delivery_result_refs:[resRef],
+      delivery_product_refs:[],limitations:[],summary:canonical,
+      goal_review:{decision:'complete',summary:'Done',requirements:[{id:'A',status:'satisfied',result_refs:[resRef],explanation:'OK'}]}});
+    assert.equal(delivered.details.ok,true,JSON.stringify(delivered.details.error));
+    assert.equal(delivered.details.result.delivery.summary,canonical);
+  }finally{await f.controller.close({reason:'Done'});}
+});

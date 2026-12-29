@@ -2209,16 +2209,20 @@ class NativeWork:
             activate()
             result = {"ready": True}
         elif operation == "review_graph_answer":
-            from .answer_layout import decide_reader
+            from .answer_layout import decide_reader, render_formal_markdown
             require(set(payload) == {"id", "summary"} and isinstance(payload["id"], str)
                     and self.activate_research is None and self.verify_graph_delivery is not None
                     and self.calls.get(payload["id"], {}).get("tool") == "agent_research_finish"
                     and not self.terminal, "No active graph finish to review")
             # No ledger mutation, observation or capability grant. A bad draft
             # must leave the graph open for an answer-only correction.
-            decision = decide_reader(payload["summary"], core=False, sealed=False, correctable=True)
+            decision = decide_reader(payload["summary"], core=True, sealed=False, correctable=True)
             if decision.bundle is None or _is_simulated_tool_transcript(decision.bundle.answer):
                 result = {"accepted": False}
+            elif (decision.bundle.layout is not None
+                  and render_formal_markdown(decision.bundle.layout.view) == decision.bundle.answer):
+                result = {"accepted": True,
+                          "summary": json.dumps(decision.bundle.layout.view, ensure_ascii=False, separators=(",", ":"))}
             else:
                 result = {"accepted": True, "summary": decision.bundle.answer}
         elif operation == "next" and not payload:
@@ -2609,8 +2613,9 @@ class NativeWork:
                 or self.timeout_dispatch or self.terminal):
             raise InvalidPlan("Graph delivery is not admitted")
         self.verify_graph_delivery(delivery)
-        from .reader_admission import reader_text
-        require(reader_text(delivery["summary"]) and not _is_simulated_tool_transcript(delivery["summary"]),
+        from .answer_layout import decide_reader
+        decision = decide_reader(delivery["summary"], core=True, sealed=False, correctable=False)
+        require(decision.bundle is not None and not _is_simulated_tool_transcript(decision.bundle.answer),
                 "Graph summary differs from its approved reader projection")
         state = self.work.journal.load()
         finish = [key for key, row in state["nodes"].items() if row.get("tool") == "agent_research_finish"
@@ -2620,6 +2625,9 @@ class NativeWork:
         answer = self._delivery(state["nodes"], delivery["summary"], False, finish)
         if delivery["outcome"] == "limited":
             answer["outcome"] = "limited"
+        # Enforce Material/Staging coverage notices so an unprocessed file
+        # preview can never be sealed as a finished graph summary.
+        answer = bind_report(state["nodes"], answer, self.input)
         # The checked graph is the application delivery contract. The
         # selected-read shortcut requires a separate scope-covering read.
         self.work.deliver(answer)
