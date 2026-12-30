@@ -230,6 +230,10 @@ export function projectWorkTools(context,isRead,available={},reconsider=false,lo
     return [{...tool,description,parameters:{...tool.parameters,
       properties:{...props,resource_id:{...resource,enum:remaining}}}}];
   });
+  const hasExclusiveWorkHandle=Boolean(
+    state?.pending||state?.recheck||state?.deferred||state?.historyAvailable
+    ||Object.keys(available).length||Object.keys(executions).length
+  );
   if(state?.compact&&state.draft==='advance'&&!state.published&&!state.pending&&!state.recheck&&
       !locations?.size&&!Object.keys(available).length&&!Object.keys(executions).length)
     active=active.filter(t=>t.name!==workToolName);
@@ -364,6 +368,17 @@ export function projectWorkTools(context,isRead,available={},reconsider=false,lo
         delete properties.findings;
       }
       if(!allowWorkChanges(true,Boolean(state.published),Boolean(state.grants),Boolean(state.indexed)))delete properties.changes;
+      if(state.planned===true&&!hasExclusiveWorkHandle){
+        delete properties.questions;
+        delete properties.addresses;
+        delete properties.decision;
+        delete properties.reader;
+      }
+      if(state.deferResearchDisabled===true&&!state.openQuestions&&!hasExclusiveWorkHandle){
+        delete properties.questions;
+        delete properties.addresses;
+        delete properties.reader;
+      }
       if(state)state.allowedWorkKeys=Object.keys(properties);
       if(!state.grants||!state.published){
         const description=noBasis?'Optional: record questions. Call active tools (agent_resource_open, bash, write) directly to process files.':
@@ -381,6 +396,10 @@ export function projectWorkTools(context,isRead,available={},reconsider=false,lo
   if(state?.compact&&!state.hasBasis&&!state.published&&!state.pending&&!state.recheck&&
       !locations?.size&&!Object.keys(available).length&&!Object.keys(executions).length&&
       (state.planned||state.previousScope||state.referenced===1&&state.materialCount===1))
+    active=active.filter(t=>t.name!==workToolName);
+  if(state?.compact&&state.recoveryStage==='replan'&&!hasExclusiveWorkHandle)
+    active=active.filter(t=>t.name!==workToolName);
+  if(state?.compact&&state.deferResearchDisabled===true&&state.indexed>0&&!hasExclusiveWorkHandle)
     active=active.filter(t=>t.name!==workToolName);
   context={...context,tools:active};
   if(reconsider&&active.some(t=>t.name===workToolName&&t.parameters?.properties?.inspect)){

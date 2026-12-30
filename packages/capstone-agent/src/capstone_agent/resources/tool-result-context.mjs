@@ -379,7 +379,7 @@ export function createObservationReadTool(cwd,historical=[],{useLedger,maxReadBy
       pointers:{type:'array',minItems:1,maxItems:16,uniqueItems:true,items:{type:'string',maxLength:512}},
       fields:{type:'array',minItems:1,maxItems:16,uniqueItems:true,
         items:{type:'string',minLength:1,maxLength:128}},
-      pointer:{type:'string',maxLength:512},offset:{type:'integer',minimum:0},limit:{type:'integer',minimum:1,maximum:2000},
+      pointer:{type:'string',maxLength:512},offset:{type:'integer',minimum:0},limit:{type:'integer',minimum:1,maximum:2000,description:'Maximum 2000.'},
     },additionalProperties:false},
     async execute(_callId,{reference,observation_ref,pointer='',offset,limit,fields,historical_call_id,pointers},signal){
       signal?.throwIfAborted();

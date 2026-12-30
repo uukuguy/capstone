@@ -102,3 +102,62 @@ test('automaticContinuation accepts paused job when background_running is true',
   const stopped=automaticContinuation({...source,data:{job_id:'job-p1',state:'paused',background_running:false}},name=>'data_gateway_'+name,{job:true});
   assert.equal(stopped,null);
 });
+
+test('projectWorkTools hides agent_work on replan unless an exclusive handle is active',async()=>{
+  const {projectWorkTools}=await import('../src/capstone_agent/resources/native-work.mjs');
+  const makeCtx=()=>({tools:[
+    {name:'agent_work',parameters:{type:'object',properties:{
+      deliver:{type:'string'},basis:{type:'array'},
+      findings:{type:'array',items:{type:'object',required:['refs'],properties:{text:{type:'string'},refs:{type:'array'}}}},
+      questions:{type:'array'},addresses:{type:'array'},decision:{type:'string'},reader:{type:'object'},
+    }}},
+    {name:'read',parameters:{type:'object',properties:{path:{type:'string'}}}},
+  ]});
+  const hidden=projectWorkTools(makeCtx(),()=>false,{},false,new Map(),{},{compact:true,recoveryStage:'replan',indexed:1,hasBasis:true});
+  assert.equal(hidden.tools.some(t=>t.name==='agent_work'),false);
+  const keptDeferred=projectWorkTools(makeCtx(),()=>false,{},false,new Map(),{},{compact:true,recoveryStage:'replan',deferred:true,indexed:1,hasBasis:true});
+  assert.equal(keptDeferred.tools.some(t=>t.name==='agent_work'),true);
+  const keptAdvance=projectWorkTools(makeCtx(),()=>false,{n1:{tool:'poll'}},false,new Map(),{},{compact:true,recoveryStage:'replan',indexed:1,hasBasis:true});
+  assert.equal(keptAdvance.tools.some(t=>t.name==='agent_work'),true);
+});
+
+test('projectWorkTools hides agent_work for deferResearchDisabled after turn 0 unless exclusive handle exists',async()=>{
+  const {projectWorkTools}=await import('../src/capstone_agent/resources/native-work.mjs');
+  const makeCtx=()=>({tools:[
+    {name:'agent_work',parameters:{type:'object',properties:{
+      deliver:{type:'string'},basis:{type:'array'},
+      findings:{type:'array',items:{type:'object',required:['refs'],properties:{text:{type:'string'},refs:{type:'array'}}}},
+      questions:{type:'array'},addresses:{type:'array'},decision:{type:'string'},reader:{type:'object'},
+    }}},
+    {name:'read',parameters:{type:'object',properties:{path:{type:'string'}}}},
+  ]});
+  // Turn 0 keeps agent_work but prunes questions/addresses/reader.
+  const turn0=projectWorkTools(makeCtx(),()=>false,{},false,new Map(),{},{compact:true,deferResearchDisabled:true,indexed:0,hasBasis:false});
+  const wt0=turn0.tools.find(t=>t.name==='agent_work');
+  assert.ok(wt0);
+  for(const k of ['questions','addresses','reader'])assert.equal(k in wt0.parameters.properties,false);
+  // Turn 1+ hides agent_work when no exclusive handle exists.
+  const turn1=projectWorkTools(makeCtx(),()=>false,{},false,new Map(),{},{compact:true,deferResearchDisabled:true,indexed:1,hasBasis:true});
+  assert.equal(turn1.tools.some(t=>t.name==='agent_work'),false);
+  // Restored when deferred focus or recheck appears.
+  const restoredDeferred=projectWorkTools(makeCtx(),()=>false,{},false,new Map(),{},{compact:true,deferResearchDisabled:true,indexed:1,deferred:true,hasBasis:true});
+  assert.equal(restoredDeferred.tools.some(t=>t.name==='agent_work'),true);
+  const restoredRecheck=projectWorkTools(makeCtx(),()=>false,{},false,new Map(),{},{compact:true,deferResearchDisabled:true,indexed:1,recheck:{},hasBasis:true});
+  assert.equal(restoredRecheck.tools.some(t=>t.name==='agent_work'),true);
+});
+
+test('projectWorkTools strips planning-only keys when already planned without exclusive handle',async()=>{
+  const {projectWorkTools}=await import('../src/capstone_agent/resources/native-work.mjs');
+  const ctx={tools:[
+    {name:'agent_work',parameters:{type:'object',properties:{
+      deliver:{type:'string'},basis:{type:'array'},
+      findings:{type:'array',items:{type:'object',required:['refs'],properties:{text:{type:'string'},refs:{type:'array'}}}},
+      questions:{type:'array'},addresses:{type:'array'},decision:{type:'string'},reader:{type:'object'},
+    }}},
+  ]};
+  const out=projectWorkTools(ctx,()=>false,{},false,new Map(),{},{compact:true,planned:true,indexed:1,hasBasis:true});
+  const wt=out.tools.find(t=>t.name==='agent_work');
+  assert.ok(wt);
+  for(const k of ['questions','addresses','decision','reader'])assert.equal(k in wt.parameters.properties,false);
+  assert.ok('deliver' in wt.parameters.properties);
+});

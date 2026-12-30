@@ -2575,6 +2575,9 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
         );
         config.workMenu={compact:compactWork,history:config.context?.messages?.length,
           planned:packet.decision_need.planned===true,
+          recoveryStage:packet.decision_need.recovery?.stage??null,
+          deferred:Boolean(packet.decision_need.deferred?.length),
+          deferResearchDisabled:config.deferResearchDisabled===true,
           openQuestions:packet.open?.some(key=>Object.hasOwn(packet.decision_need.questions??{},key))===true,
           draft:packet.inputs?.draft,
           materialCount:config.resourceReferences?.length??0,
