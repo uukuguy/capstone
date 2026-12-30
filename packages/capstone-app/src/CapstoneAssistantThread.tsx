@@ -436,7 +436,7 @@ type TaskOutcome = 'complete' | 'reported' | 'limited' | 'needs_input'
 const progressPolicy: Readonly<Record<string, boolean | string>> = generatedProgressPolicy
 const displayOutcomes = {completed:'complete', answered:'reported', resume:'limited', confirm:'needs_input'} as const
 const taskLabels: Record<TaskOutcome, string> = {
-  complete: '已完成', reported: '已答复', limited: '部分完成', needs_input: '待确认',
+  complete: '已完成', reported: '已答复', limited: '已答复', needs_input: '待确认',
 }
 
 function taskDelivery(work: unknown, attemptId?: string): {taskOutcome?: TaskOutcome; taskIssues?: TaskIssue[]} {
