@@ -18,6 +18,16 @@
 - 预先核对专业求解环境的注册入口。`pandapower-application` 与 `pypsa-model-authority` 各自重装锁定依赖及入口元数据。不可把专业包混入通用 Pi，缺少提供方时应在取件前受限返回。
 - [地理导航](../superpowers/specs/2026-12-25-grid-geography.md)与[振荡专题](../superpowers/specs/2026-12-24-grid-oscillation-report.md)共用底图，入口独立。P1 等待确认首个异地省网、模型授权和分发范围。
 
+## 并行任务 (project-handoff)
+
+### review-fixes-deploy · 待接手
+
+- 进展 23a2d7843 已推送 origin/dev，并通过受控发布推广至 dky3-dev（:5176）、dky3-canary（:5175）与 dky3-stable（:5173），三泳道 audit 与健康检查全过，capability-agent-kernel 零改动。
+- 改动：ca8eb1c40（搜索后激活网关上下文、隐藏 agent_tool_load 时改写描述、门控后台量测并发槽位与退避重试、豁免历史产物预览）；cff971d67（对齐 trace_check.py）；23a2d7843（前端 limited 标签改为“已答复”）。
+- 镜像与回滚点：backend/native 共用 23a2d7843；app 按泳道基线重建（stable 从 e812f6d2f 构建，canary 从 e32f4995d 构建）。保留 runtime.env 回滚文件（dev: before-23a2d7843；canary: before-e7079af058f048859bf4ec19075fc4f1；stable: before-977c9b871cf64d278ee41f469e03c0f5）。共享存储 capstone-dky3-store 健康未动。
+- 验证：dev 探测 attempt_f4d6f061ee375043、canary 探测 attempt_ea9897b3c6cdccc7、stable 探测 attempt_a2ab2d08a1e3621f 均通过历史与执行记录校验；此前 23a2d7843 已过 Vitest 177/177、build、reader_check 与 canary_compatibility_guard，ca8eb1c40 已过 8/8 TLC 实测。
+- 下一步：后续可继续收敛非推理模型参数噪声与歧义源选择。
+
 ## 接续原任务
 
 对话性能可先按[计时说明](../../tools/reasoning_chain/README.md)在原环境只读处理获准的调试会话包。原包和统计留在内网。`attempt_ms`、模型运行区间并集、请求耗时之和、网关调用与真实回源分别核对。

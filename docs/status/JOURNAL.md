@@ -3133,3 +3133,29 @@ check passed. No CI, integration or remote deployment performed.
 - 20:51 入口、重试和正文状态机有 Lean、TLA+ 与实际代码反例回放。API、原生 Worker、PostgreSQL 17、前端构建及两种 MCP 交接路径已验证。后续先核对生产实例的授权、版本与计量口径，分开观察重复取数、长输出、受限交付和内网实际耗时。
 - 21:00 [PR #867](https://github.com/uukuguy/capstone/pull/867) 的 `make check-harness-formal` 全部通过。Lean 共 272 条性质，拒绝 295 个指定错误变体。14 个 TLC 模型共 2,639 个不同状态，检出 105 个指定错误。另用同一读取器核对 360 组完整封装与 2,520 组破损和冲突输入。网关 [`146c76e`](https://github.com/uukuguy/data-gateway/commit/146c76e5e296ba22321b883437dd66e8b73b33e8) 补记联调与云端提供方，代码同实测的 `067c9d6`。
 - 21:10 已核对 [#867](https://github.com/uukuguy/capstone/pull/867) 合入 `dev 1ea864bfa`，与 Flash 实测实现 `981b5828d` 的非文档差异为空。[网关交接 `098def8`](https://github.com/uukuguy/data-gateway/commit/098def83bcd3d432ed7e7a5b67212c3e6f799ac7) 记录同一组基线。内网待先验网关再验应用，重点观察研究耗时、重复读取和恢复后的正文。总览沿用原快照中的本地历史候选 `ec563fe3`，未重新验证该对象或各环境部署。
+
+## 2026-12-28
+
+- 20:07 [review-fixes-deploy] 评审修复 #865–#868 并本地提交 `cf54d59b5`、`0bdb53711`（`dev`，未推送）。`local-dev`、`dky3-dev` 与 `dky3-canary` 已更新至 `cf54d59b5` 并通过探针验收，`dky3-stable` 维持 `e812f6d2f`。
+- 20:29 [review-fixes-deploy] 修复 `Qwen4-35B-A3B` 首轮轻量入口幻觉截断并本地提交 `e32f4995d`（`dev`，未推送）。`dky3-dev` 与 `dky3-canary` 已增量更新至 `e32f4995d` 并通过探针验收；`local-dev` 仍为 `cf54d59b5`，`dky3-stable` 维持 `e812f6d2f`。
+- 21:27 [review-fixes-deploy] 落地长后台量测托管等待、轮询回执瘦身与同任务旧进度折叠、`work_view` 去噪、静默发现首搜工具列表、历史续跑状态摘要及 `general_pi_executor.py` `import sys`/macOS `killpg` 退出竞态修复，本地提交 `364ba07a7`（`dev`，未推送）。Node 103/103、`package-boundaries` 及目标 Python 套件（646 passed，修复后复跑 `test_committed_graph_owns_child_dispatch_and_delivery` 4/4 与定向用例 8/8）全绿；因内网未连通，暂未部署 `dky3-dev`。
+
+## 2026-12-29
+
+- 14:01 [review-fixes-deploy] 已将 P0+P1 优化 `364ba07a7`（`dev`，未推送）增量构建并部署至 `dky3-dev`（`:5176`），健康检查、新代码校验与实网探针全过。`dky3-canary` 维持 `e32f4995d`，`dky3-stable` 维持 `e812f6d2f`，`local-dev` 为 `cf54d59b5`。
+- 16:07 [review-fixes-deploy] 已将 `24a947eaf`（`dev`，未推送）部署至 `dky3-dev`（`:5176`），并完成离线形式化与实网全验证集回归。`dky3-canary` 维持 `e32f4995d`，`dky3-stable` 维持 `e812f6d2f`，`local-dev` 为 `cf54d59b5`。
+- 18:06 [review-fixes-deploy] 完成 5 项回归问题修复并本地提交 `aa455f318`、`4079db0f8`（`dev`，未推送），已增量部署至 `dky3-dev`（`:5176`）并完成全套受影响验证集复测。`dky3-canary` 维持 `e32f4995d`，`dky3-stable` 维持 `e812f6d2f`，`local-dev` 为 `cf54d59b5`。
+- 21:36 [review-fixes-deploy] 完成 5 支柱整体加固并本地提交 `6b6a3c9b1`（`dev`，未推送，`capability-agent-kernel` 零改动），已部署 `dky3-dev`（`:5176`）并通过探针与两轮长时序复测；S01 Track B 因内网 SSH 超时暂停。`dky3-canary` 维持 `e32f4995d`，`dky3-stable` 维持 `e812f6d2f`。
+
+## 2026-12-30
+
+- 13:12 [review-fixes-deploy] 完成 3 轮根因修复并本地提交 `6b6a3c9b1`、`741717190`、`d21f200d1`（`dev`，未推送，`capability-agent-kernel` 零改动），已部署 `dky3-dev`（`:5176`）并完成实网复测与 TLC 回放。`dky3-canary` 维持 `e32f4995d`，`dky3-stable` 维持 `e812f6d2f`。
+- 15:32 [future-state] 未来态完成年度包完整性、曲线口径及网关活动缓存与旧台账的离线差异核对。私有备料在仓外，未调用总线。源端覆盖、模型版本、工程容量和规划依据未验收，不自动刷新或批量补采。
+- 15:38 [review-fixes-deploy] 修复 3 项实机根因并本地提交 `ca8eb1c40` 与校验对齐 `cff971d67`（`dev`，未推送，`capability-agent-kernel` 零改动），`ca8eb1c40` 已部署 `dky3-dev`（`:5176`，保留 `runtime.env.before-ca8eb1c40`）。`dky3-canary` 维持 `e32f4995d`，`dky3-stable` 维持 `e812f6d2f`。
+- 15:49 [future-state] 已用离线算例交叉核对线路参数并隔离跨版本差异，异源风电不混填。网关保护限单进程，未核实桥接逐次尝试实时监控，保持在线补采关闭；重试、失败与超时均应计入尝试预算。
+- 15:52 [review-fixes-deploy] 23a2d7843 将前端 limited 展示文案改为中性“已答复”（保留 progressPolicy/Reader.lean 不升格），Vitest 177/177、build、reader_check.py 全过并部署 dky3-dev（:5176），canary/stable 未动。
+- 16:10 [future-state] 经网关按批完成未来态定向补采，已回读业务尝试和任务终态，无后台续跑。分站负荷业务失败未重试，保留缺口。仓外候选包已验证，前期目录调用未完整统计，不据业务计数推断桥接总次数。后续关注连续失败。
+- 16:31 [future-state] 更正存放位置：未来态本地备料已移至项目 data/future-state/20261230/，建模候选见 ready/。迁移前后文件哈希一致，全部受 Git 忽略，旧目录已移除。
+- 16:52 [future-state] 未来态已在项目忽略目录 data/future-state 分离历史年、模型批次、演示规划和 input/，入口 run_inputs.py。原件哈希未变，四场景通过原运输模型加载及数值核对。演示容量、规划参数和分配权重未经核定，未完成全周优化验收。
+- 17:16 [future-state] 新版独立目录 data/future-state-2025/ 已通过本地重建、派生文件哈希及四场景加载验证，入口 run_inputs.py。旧目录及原件保留，新版不依赖旧路径，仍为演示假设。
+- 18:09 [review-fixes-deploy] 23a2d7843 已通过受控发布推广至 dky3-dev（:5176）、dky3-canary（:5175）与 dky3-stable（:5173），三泳道 audit 与健康检查全过，dev 未推送、capability-agent-kernel 零改动。
