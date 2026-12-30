@@ -429,6 +429,127 @@ class DataGatewayAccess:
         self._contract_sections = OrderedDict()
         self._contract_section_bytes = 0
         self._conflicting_contract_tools = set()
+        self._bg_measurement_jobs: dict[str, float] = {}
+        self._bg_measurement_workers: int = 2
+
+    @staticmethod
+    def _is_bg_worker_limit_error(name: str, published_name: str, arguments: dict, result: dict) -> bool:
+        if not (name.endswith('fetch_national_measurements') or published_name == 'fetch_national_measurements'):
+            return False
+        if arguments.get('background') is not True:
+            return False
+        body = result.get('structuredContent')
+        if not isinstance(body, dict) or body.get('status') != 'error':
+            return False
+        gaps = body.get('gaps')
+        if not isinstance(gaps, list) or not any(isinstance(g, dict) and g.get('reason') == 'invalid_query' for g in gaps):
+            return False
+        provenance = body.get('provenance')
+        if not isinstance(provenance, dict):
+            return False
+        return provenance.get('source_access_attempted') is False and provenance.get('source_requests') == 0
+
+    def _update_bg_measurement_state(
+        self, name: str, published_name: str, arguments: dict, result: dict, failed: bool
+    ) -> None:
+        if failed:
+            return
+        content = result.get('structuredContent')
+        data = content.get('data') if isinstance(content, dict) else None
+        if not isinstance(data, dict):
+            return
+        now = time.monotonic()
+        with self._lock:
+            if name.endswith('discover_national_measurements') or published_name == 'discover_national_measurements':
+                workers = data.get('background_workers')
+                if type(workers) is int and 1 <= workers <= 16:
+                    self._bg_measurement_workers = workers
+            jid = data.get('job_id') or arguments.get('job_id')
+            if not isinstance(jid, str) or not jid:
+                return
+            is_fetch = name.endswith('fetch_national_measurements') or published_name == 'fetch_national_measurements'
+            is_status = (
+                is_fetch
+                or name.endswith('get_national_measurement_query')
+                or published_name == 'get_national_measurement_query'
+                or name.endswith('cancel_national_measurement_query')
+                or published_name == 'cancel_national_measurement_query'
+            )
+            if is_fetch and (
+                data.get('background_running') is True
+                or (arguments.get('background') is True and data.get('state') in {'running', 'queued'})
+            ):
+                self._bg_measurement_jobs[jid] = now
+            elif is_status and data.get('background_running') is False and data.get('state') not in {'running', 'queued'}:
+                self._bg_measurement_jobs.pop(jid, None)
+
+    async def _wait_for_bg_measurement_slot(
+        self,
+        catalog: dict,
+        job_id: str,
+        context: dict | None,
+        *,
+        wait_seconds: float,
+        progress_observer=None,
+    ) -> None:
+        if wait_seconds <= 0:
+            return
+        tools = catalog.get('tools') or {}
+        get_tool = next(
+            (t for t in tools if t == 'get_national_measurement_query' or t.endswith('get_national_measurement_query')),
+            None,
+        )
+        start = time.monotonic()
+        poll_count = 0
+        while (time.monotonic() - start) < wait_seconds:
+            now = time.monotonic()
+            with self._lock:
+                expired = [j for j, ts in self._bg_measurement_jobs.items() if (now - ts) > 1800.0]
+                for j in expired:
+                    self._bg_measurement_jobs.pop(j, None)
+                other = [j for j in self._bg_measurement_jobs if j != job_id]
+                limit = self._bg_measurement_workers
+            if len(other) < limit:
+                return
+            if get_tool is not None:
+                for oj in other:
+                    try:
+                        status_result = await self.client.call(
+                            get_tool, {'job_id': oj}, catalog,
+                            **({'diagnostics': context} if context is not None else {}),
+                        )
+                    except (GatewayError, Exception):
+                        continue
+                    poll_count += 1
+                    sc = status_result.get('structuredContent') if isinstance(status_result, dict) else None
+                    data = sc.get('data') if isinstance(sc, dict) else None
+                    is_err = (
+                        status_result.get('isError') is True
+                        or (isinstance(sc, dict) and sc.get('status') in {'error', 'failed', 'denied'})
+                    )
+                    if is_err or (
+                        isinstance(data, dict)
+                        and data.get('background_running') is not True
+                        and data.get('state') not in {'running', 'queued'}
+                    ):
+                        with self._lock:
+                            self._bg_measurement_jobs.pop(oj, None)
+                    elif isinstance(data, dict) and callable(progress_observer):
+                        try:
+                            progress_observer(_managed_job_progress_event(
+                                get_tool, data, poll_count=poll_count, elapsed_seconds=time.monotonic() - start,
+                            ))
+                        except Exception:
+                            pass
+            with self._lock:
+                other_remaining = [j for j in self._bg_measurement_jobs if j != job_id]
+                limit = self._bg_measurement_workers
+            if len(other_remaining) < limit:
+                return
+            remaining = wait_seconds - (time.monotonic() - start)
+            if remaining <= 0:
+                return
+            await asyncio.sleep(min(2.0, remaining))
 
     async def reload_contract(self):
         """Refresh future grants; existing task receipts keep their catalog."""
@@ -1145,11 +1266,17 @@ class DataGatewayAccess:
         started = time.monotonic()
         dispatch_receipt = None
         hints = exact.get('annotations') or {}
+        published_name = str(exact.get('name') or name)
+        is_bg_fetch = (
+            (name.endswith('fetch_national_measurements') or published_name == 'fetch_national_measurements')
+            and arguments.get('background') is True
+            and isinstance(arguments.get('job_id'), str)
+            and bool(arguments['job_id'].strip())
+        )
         try:
             if reused is not None:
                 result = json.loads(reused['result_json'])
             else:
-                published_name = str(exact.get('name') or name)
                 is_measurement_fetch = (
                     name.endswith('prepare_national_measurement_query')
                     or published_name == 'prepare_national_measurement_query'
@@ -1188,23 +1315,50 @@ class DataGatewayAccess:
                 async with AsyncExitStack() as stack:
                     if task_fetch_lock is not None:
                         await stack.enter_async_context(task_fetch_lock)
-                    await stack.enter_async_context(
-                        _DISPATCH_QUEUE.acquire_async(dispatch_receipt, resource='gateway-transport', read_only=read_only)
-                    )
-                    _DISPATCH_QUEUE.record(dispatch_receipt, 'dispatch_started')
-                    try:
-                        with frozen_guard(catalog, name) if protected else nullcontext():
-                            register = record.get('registered_dispatch')
-                            result = None
-                            if (register is not None and read_only and hints.get('destructiveHint') is False
-                                    and hints.get('openWorldHint') is False and exact.get('progressive', {}).get('provider_id')):
-                                result = await register(self.client, catalog, name, deepcopy(arguments), context,
-                                                        operation=f'{task_id}:{call_id}')
-                            if result is None:
-                                result = await self.client.call(name, deepcopy(arguments), catalog,
-                                    **({'diagnostics': context} if context is not None else {}))
-                    finally:
-                        _DISPATCH_QUEUE.record(dispatch_receipt, 'dispatch_ended')
+                    if is_bg_fetch and self._managed_job_wait_seconds > 0:
+                        await self._wait_for_bg_measurement_slot(
+                            catalog, arguments['job_id'], context,
+                            wait_seconds=self._managed_job_wait_seconds,
+                            progress_observer=record.get('progress_observer'),
+                        )
+                    bg_retry_delays = (5.0, 10.0, 15.0)
+                    bg_retry_deadline = time.monotonic() + self._managed_job_wait_seconds
+                    bg_attempt = 0
+                    while True:
+                        async with _DISPATCH_QUEUE.acquire_async(dispatch_receipt, resource='gateway-transport', read_only=read_only):
+                            _DISPATCH_QUEUE.record(dispatch_receipt, 'dispatch_started')
+                            try:
+                                with frozen_guard(catalog, name) if protected else nullcontext():
+                                    register = record.get('registered_dispatch')
+                                    result = None
+                                    if (bg_attempt == 0 and register is not None and read_only
+                                            and hints.get('destructiveHint') is False
+                                            and hints.get('openWorldHint') is False
+                                            and exact.get('progressive', {}).get('provider_id')):
+                                        result = await register(self.client, catalog, name, deepcopy(arguments), context,
+                                                                operation=f'{task_id}:{call_id}')
+                                    if result is None:
+                                        result = await self.client.call(name, deepcopy(arguments), catalog,
+                                            **({'diagnostics': context} if context is not None else {}))
+                            finally:
+                                _DISPATCH_QUEUE.record(dispatch_receipt, 'dispatch_ended')
+                        if (not is_bg_fetch or bg_attempt >= len(bg_retry_delays)
+                                or self._managed_job_wait_seconds <= 0
+                                or not self._is_bg_worker_limit_error(name, published_name, arguments, result)):
+                            break
+                        remaining = bg_retry_deadline - time.monotonic()
+                        if remaining <= 0:
+                            break
+                        await self._wait_for_bg_measurement_slot(
+                            catalog, arguments['job_id'], context,
+                            wait_seconds=remaining,
+                            progress_observer=record.get('progress_observer'),
+                        )
+                        remaining = bg_retry_deadline - time.monotonic()
+                        if remaining <= 0:
+                            break
+                        await asyncio.sleep(min(bg_retry_delays[bg_attempt], remaining))
+                        bg_attempt += 1
             with self._lock:
                 span.update(response_diagnostics(result))
                 body = result.get('structuredContent', {})
@@ -1212,6 +1366,7 @@ class DataGatewayAccess:
                 span['status'] = 'reused' if reused else 'business_error' if failed else 'received'
                 if reused:
                     span['reused_from'] = reused['observation'].get('reused_from', reused['observation']['tool_call_id'])
+            self._update_bg_measurement_state(name, published_name, arguments, result, failed)
         except asyncio.CancelledError:
             with self._lock:
                 span['status'] = 'cancelled'
@@ -1488,10 +1643,11 @@ class DataGatewayAccess:
             # Keep only IDs here. The verified trace already lives in issued.
             record.setdefault('pending_trace_ids', {})[call_id] = None
             self._remember_contract_context(contract_entry)
+            bg_worker_limited = is_bg_fetch and self._is_bg_worker_limit_error(name, published_name, arguments, result)
             if isinstance(content, dict):
                 if navigation_state(content) is not None:
                     record.setdefault('navigation_seen', set()).add(operation_key)
-                if retry_prohibited(content):
+                if retry_prohibited(content) and not bg_worker_limited:
                     from .instance_access import cooldown_seconds
                     if self._is_protected_tool(record, name) and cooldown_seconds(result):
                         record['source_stopped'] = True
@@ -1507,6 +1663,8 @@ class DataGatewayAccess:
             if isinstance(gaps, list):
                 candidates.extend({**content, 'gaps': [gap]} for gap in gaps if isinstance(gap, dict))
             for candidate in candidates:
+                if bg_worker_limited:
+                    break
                 diagnostic = tool_execution_diagnostics(candidate)
                 if diagnostic is not None and (diagnostic.get('automatic_retry') is False or
                         diagnostic.get('result_state') == 'unknown' and (

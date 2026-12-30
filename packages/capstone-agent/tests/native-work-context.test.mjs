@@ -161,3 +161,81 @@ test('projectWorkTools strips planning-only keys when already planned without ex
   for(const k of ['questions','addresses','decision','reader'])assert.equal(k in wt.parameters.properties,false);
   assert.ok('deliver' in wt.parameters.properties);
 });
+
+test('projectWorkTools rewrites agent_tool_search and agent_runtime_tools guidance when agent_tool_load is hidden',async()=>{
+  const {projectWorkTools}=await import('../src/capstone_agent/resources/native-work.mjs');
+  const ctx={tools:[
+    {name:'agent_work',parameters:{type:'object',properties:{deliver:{type:'string'}}}},
+    {name:'agent_tool_load',parameters:{type:'object',properties:{names:{type:'array',items:{type:'string'}}}}},
+    {name:'agent_tool_search',parameters:{type:'object',properties:{
+      query:{type:'string'},
+      exact_contract:{type:'boolean',description:'Inspect an exact contract without activating the tool. For a tool you intend to execute, agent_tool_load already obtains its exact schema.'},
+    }}},
+    {name:'agent_runtime_tools',description:'Read selected indexed history or list authorized native tools. Use agent_tool_load to activate a listed tool.',parameters:{type:'object',properties:{guide:{type:'boolean'}}}},
+  ]};
+  const out=projectWorkTools(ctx,()=>false,{},false,new Map(),{},{compact:true,published:false,catalogSearched:false,loadable:[]});
+  assert.equal(out.tools.some(t=>t.name==='agent_tool_load'),false);
+  const search=out.tools.find(t=>t.name==='agent_tool_search');
+  assert.match(search.parameters.properties.exact_contract.description,/unlocks on the next turn after search/);
+  assert.doesNotMatch(search.parameters.properties.exact_contract.description,/already obtains its exact schema/);
+  const rt=out.tools.find(t=>t.name==='agent_runtime_tools');
+  assert.match(rt.description,/Search business tools with agent_tool_search first/);
+  assert.doesNotMatch(rt.description,/Use agent_tool_load to activate a listed tool/);
+});
+
+test('capability and agent_tool_load repair briefs omit answerViewHint and transformContext activates gateway context after search',async()=>{
+  // 1. capability brief after agent_tool_search (not loaded yet) injects gatewayOnDemand & gatewayPrior and omits answerViewHint
+  const agentSearch={};
+  installWorkLoop({agent:agentSearch},{
+    request:async()=>({action:'model',view:{
+      instruction:'Fetch metric series',reason:'capability',eligible_refs:['t1_0'],
+      index:{t1_0:{tool:'agent_tool_search',status:'ok'}},
+      observations:{t1_0:{tool:'agent_tool_search',status:'ok',ref:'c1'}},
+      grants:[],
+      decision_need:{pending:[],new:['t1_0'],capabilities:['t1_0']},
+    }}),
+    steering:{workPending:()=>false},activeTools:()=>[],
+    gatewayTools:{data_gateway_read:{}},gatewayPriorVisible:false,
+    gatewayKnowledge:{prior:'advisory-marker',catalog_revision:'r1'},
+    gatewayOnDemandContext:[{path:'gateway-contract-context',content:'contract-marker'}],
+  });
+  const searchTexts=(await agentSearch.transformContext([])).flatMap(m=>m.content.map(i=>i.text));
+  assert.match(searchTexts.join(' '),/advisory-marker/);
+  assert.match(searchTexts.join(' '),/contract-marker/);
+  assert.match(searchTexts.at(-2),/NOT active yet/);
+  assert.match(searchTexts.at(-2),/agent_tool_load/);
+  assert.doesNotMatch(searchTexts.at(-2),/capstone-answer-view\/1/);
+
+  // 2. capability brief after agent_tool_load also omits answerViewHint
+  const agentLoad={};
+  installWorkLoop({agent:agentLoad},{
+    request:async()=>({action:'model',view:{
+      instruction:'Fetch metric series',reason:'capability',eligible_refs:['t2_0'],
+      index:{t2_0:{tool:'agent_tool_load',status:'ok'}},
+      observations:{t2_0:{tool:'agent_tool_load',status:'ok',ref:'c2'}},
+      grants:[],
+      decision_need:{pending:[],new:['t2_0'],capabilities:['t2_0']},
+    }}),
+    steering:{workPending:()=>false},activeTools:()=>['data_gateway_read'],
+    gatewayTools:{data_gateway_read:{}},gatewayPriorVisible:false,
+  });
+  const loadTexts=(await agentLoad.transformContext([])).flatMap(m=>m.content.map(i=>i.text));
+  assert.match(loadTexts.at(-2),/Activated tool contracts are now available/);
+  assert.doesNotMatch(loadTexts.at(-2),/capstone-answer-view\/1/);
+
+  // 3. repair brief for hidden agent_tool_load diagnostic directs agent_tool_search without exact_contract
+  const agentRepair={};
+  installWorkLoop({agent:agentRepair},{
+    request:async()=>({action:'model',view:{
+      instruction:'Fetch metric series',reason:'repair',
+      diagnostic:'Validation failed for tool "agent_tool_load": names required',
+      eligible_refs:[],index:{},observations:{},
+      decision_need:{pending:[],new:[]},
+    }}),
+    steering:{workPending:()=>false},activeTools:()=>[],
+    gatewayTools:{data_gateway_read:{}},gatewayPriorVisible:false,
+  });
+  const repairTexts=(await agentRepair.transformContext([])).flatMap(m=>m.content.map(i=>i.text));
+  assert.match(repairTexts.at(-2),/agent_tool_search\(\{query:"\.\.\."\}\)/);
+  assert.match(repairTexts.at(-2),/omit exact_contract/);
+});

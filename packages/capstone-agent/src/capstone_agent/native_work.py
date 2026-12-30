@@ -2412,6 +2412,8 @@ class NativeWork:
             key = (event.get("toolCallId"), event.get("toolName"))
             if key[1] in self.gateway_names or key[1] == "agent_tools_execute":
                 self._activate_gateway()
+            elif key[1] == "agent_tool_search" and self.gateway_names:
+                self._activate_gateway()
             elif key[1] == "agent_tool_load" and isinstance(event.get("args"), dict):
                 loaded_names = event["args"].get("names")
                 if isinstance(loaded_names, list) and any(n in self.gateway_names for n in loaded_names):

@@ -536,11 +536,17 @@ export function createDataGatewayTools(config,{fetchImpl=globalThis.fetch,cwd=co
       const recoverable=recoverableFailedJob(source);
       const wideTableHint=value.is_error===true||source?.status==='error'
         ?wideTableRouteHint(name,source,value.result_json):null;
+      const bgWorkerLimitHint=(name.endsWith('fetch_national_measurements')&&source?.status==='error'
+        &&Array.isArray(source?.gaps)&&source.gaps.some(g=>g?.reason==='invalid_query')
+        &&source?.provenance?.source_access_attempted===false
+        &&source?.provenance?.source_requests===0)
+        ?'fetch_national_measurements returned invalid_query with 0 source calls, typically because Data Gateway background_workers (max 2 concurrent background jobs) are currently busy. Wait for active background jobs to finish, then call fetch_national_measurements(job_id=..., background=true) again with the same job_id.'
+        :null;
       const decision=saved&&value.is_error!==true
-        ? {...decisionContext(config,name,args,source,callId),...(recoverable?{recoverable_job:recoverable}:{}),...(wideTableHint?{wide_table_route_hint:wideTableHint}:{})}
+        ? {...decisionContext(config,name,args,source,callId),...(recoverable?{recoverable_job:recoverable}:{}),...(wideTableHint?{wide_table_route_hint:wideTableHint}:{}),...(bgWorkerLimitHint?{background_worker_limit_hint:bgWorkerLimitHint}:{})}
         : (()=>{
           const f=recordNationalFeatureFailure(gateway,name,args,{source,ref:callId});
-          return {...(f?{national_features_projection:{failure:f}}:{}),...(recoverable?{recoverable_job:recoverable}:{}),...(wideTableHint?{wide_table_route_hint:wideTableHint}:{})};
+          return {...(f?{national_features_projection:{failure:f}}:{}),...(recoverable?{recoverable_job:recoverable}:{}),...(wideTableHint?{wide_table_route_hint:wideTableHint}:{}),...(bgWorkerLimitHint?{background_worker_limit_hint:bgWorkerLimitHint}:{})};
         })();
       const observation=saved&&{...saved,receipt,...(Object.keys(decision).length?{decision}:{}),
         observedAt:receipt.observed_at?Date.parse(receipt.observed_at):Date.now(),

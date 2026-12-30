@@ -302,6 +302,13 @@ export function projectWorkTools(context,isRead,available={},reconsider=false,lo
         parameters:{...tool.parameters,properties:{...properties,
           names:{...names,minItems:1,items:{...names.items,enum:loadable}}}}};
     }
+    if(hidden.has('agent_tool_load')&&tool.name==='agent_tool_search'&&tool.parameters?.properties?.exact_contract){
+      const props={...tool.parameters.properties,exact_contract:{
+        ...tool.parameters.properties.exact_contract,
+        description:'Inspect one exact tool contract without activating it. Prefer searching by task keywords first without exact_contract; agent_tool_load unlocks on the next turn after search.',
+      }};
+      tool={...tool,parameters:{...tool.parameters,properties:props}};
+    }
     if(state?.catalogFailure&&tool.name==='agent_tool_search'){
       const {exact_contract,contract_pointers,...properties}=tool.parameters.properties;
       return {...tool,description:'Search the admitted business tool catalog by purpose and return matching names.',
@@ -310,6 +317,9 @@ export function projectWorkTools(context,isRead,available={},reconsider=false,lo
     if(state?.compact&&tool.name==='agent_runtime_tools'){
       // Current resources are outside the history index. Keep paging and
       // exact reads. Expose phrase search on navigation or an independent turn.
+      const description=hidden.has('agent_tool_load')&&typeof tool.description==='string'
+        ?tool.description.replace('Use agent_tool_load to activate a listed tool.','Search business tools with agent_tool_search first; tool activation unlocks on the next turn.')
+        :tool.description;
       const byIndex=state.previousScope&&!state.indexed;
       const properties=Object.fromEntries(Object.entries(tool.parameters.properties).filter(([k])=>
         !k.startsWith('history_')||state.history&&!(byIndex&&k==='history_query')));
@@ -317,9 +327,9 @@ export function projectWorkTools(context,isRead,available={},reconsider=false,lo
         // Keep history and guide access while the directory revision is unchanged.
         if(properties.guide)properties.guide={...properties.guide,enum:[true]};
         const anyOf=Object.keys(properties).filter(k=>k!=='include_tools').map(k=>({required:[k]}));
-        return {...tool,parameters:{...tool.parameters,properties,anyOf}};
+        return {...tool,description,parameters:{...tool.parameters,properties,anyOf}};
       }
-      return {...tool,parameters:{...tool.parameters,properties}};
+      return {...tool,description,parameters:{...tool.parameters,properties}};
     }
     if(tool.name!==workToolName)return tool;
     const properties={...tool.parameters.properties};
@@ -664,6 +674,9 @@ function decisionBrief(view,hasSessionWork=false){
       return 'Correct the rejected choice using existing results. Do NOT repeat completed reads, re-run finished computations, or overwrite saved output files. '+
         'If your work is already complete, write ONLY the clean final reader-facing answer directly in <capstone-answer>...</capstone-answer> without <capstone-work> tags inside the answer body. Do not call agent_work deliver.'+answerViewHint;
     }
+    if(route==='toolOnly'&&typeof view.diagnostic==='string'&&view.diagnostic.includes('agent_tool_load')){
+      return 'Correct the rejected choice. Call agent_tool_search({query:"..."}) with task keywords first (omit exact_contract) to discover authorized business tools; agent_tool_load({names:[...]}) will activate them on the next turn. Do not call agent_work deliver yet.';
+    }
     return 'Correct the rejected choice. Call active tools (such as agent_resource_open or bash) directly to open and process the required inputs. Do not call agent_work deliver yet.';
   }
   if(view.reason==='correction')return followupGuidance+plannedNote;
@@ -690,10 +703,11 @@ function decisionBrief(view,hasSessionWork=false){
     const loaded=need.capabilities?.some(key=>view.index[key]?.tool==='agent_tool_load');
     return (loaded
       ?'Activated tool contracts are now available in this turn. Loading does not run a tool. '+
-        'Call the relevant active tool directly with its published arguments to obtain required evidence. '+
-        'Deliver in <capstone-answer>...</capstone-answer> before gathering data only if the instruction asks solely about capabilities or contracts.'
-      :'Capability discovery completed without business data. Load needed inactive contracts together with agent_tool_load or call an already active tool. '+
-        'Deliver in <capstone-answer>...</capstone-answer> only if the catalog result already answers the request or confirms no authorized source exists.')+answerViewHint+plannedNote;
+        'Call the relevant active tool directly with its published arguments now to obtain required evidence. '+
+        'Only answer directly if the user asked solely about tool schemas or capabilities.'
+      :'Tool search returned contract metadata only — discovered tools are NOT active yet and no business data has been fetched. '+
+        'Call agent_tool_load({names:[...]}) now to activate the needed tools (together with companion/measurement tools) before answering. '+
+        'Only answer directly if the user asked solely about available tools or contracts.')+plannedNote;
   }
   const review=need.review?'Assess the affected questions in decision_need.review. ': 'Assess the latest results against the request. ';
   if(need.deferred?.length)return review+'The results in decision_need.deferred have an index entry only. '+
@@ -1080,7 +1094,8 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,en
       same_session_verified_work:sessionWork,notice:'Historical observations only. Recheck current scope before use.'
     })}]}]:[];
     const instancePriorText=String(gatewayKnowledge?.prior||'').trim();
-    const gatewayActive=activeLoaded.some(name=>Object.hasOwn(gatewayTools??{},name));
+    const catalogSearched=Boolean(packet.eligible_refs?.some(k=>packet.index?.[k]?.tool==='agent_tool_search'));
+    const gatewayActive=activeLoaded.some(name=>Object.hasOwn(gatewayTools??{},name))||catalogSearched;
     const gatewayOnDemand=gatewayActive&&Array.isArray(gatewayOnDemandContext)&&gatewayOnDemandContext.length
       ?[{role:'user',timestamp:0,content:[{type:'text',text:gatewayOnDemandContext
           .filter(item=>item&&typeof item.path==='string'&&typeof item.content==='string')

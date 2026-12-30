@@ -309,13 +309,18 @@ export function createToolDiscovery({tools,publications,contractHashes={},admitt
         const name=identities.resolve(args.query.trim());
         await resolveSelected([name],signal);
         const [contract]=checkedContracts([name]);
-        const result=pointers?{name,contract_sha256:contract.contract_sha256,fields:Object.fromEntries(pointers.map(pointer=>{
+        const isActive=active.has(name);
+        const activationFields={
+          active:isActive,
+          ...(!isActive?{activation_hint:`Contract metadata only — tool is not active yet. Call agent_tool_load({names:["${name}"]}) (with companion tools if needed) to activate it before calling, or use agent_tool_search({query:...}) without exact_contract to discover other data/measurement tools.`}:{}),
+        };
+        const result=pointers?{name,contract_sha256:contract.contract_sha256,...activationFields,fields:Object.fromEntries(pointers.map(pointer=>{
           try{return [pointer,{value:observationPointer(contract.publication,pointer)}];}
           catch(error){
             if(!(error instanceof ObservationPointerError))throw error;
             return [pointer,{present:false}];
           }
-        }))}:{tools:[contract]};
+        }))}:{tools:[contract],...activationFields};
         return boundToolResult(reply(result),{cwd,toolName:'agent_tool_search',callId:_id,reader:'agent_observation_read'});
       }
       const query=args.query.trim().toLowerCase(),terms=[...new Set(query.split(/\s+/).filter(Boolean))],offset=args.offset??0;

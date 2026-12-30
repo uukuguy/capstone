@@ -59,3 +59,8 @@
 - **顶层可执行错误摘要**：建议在 `gaps[0].message` 顶层直接给出简明可执行原因（如缺失参数 `method`、`windows` 子项字段错误、`metric_not_declared_for_object_type`），避免被笼统的“国调查询失败”模板遮盖而仅留在 `gaps[].scope.detail`。
 - **准确的工具 `annotations.readOnlyHint`**：建议对纯只读/幂等的发现与采样工具（如 `discover_national_measurements`、`sample_national_measurement_windows` 及状态读取工具）准确声明 `readOnlyHint: true`，便于调用方区分只读观测与任务变更操作。
 - **统一的先验作用域元数据**：建议 `gateway://instance-profile/v1` 与工具回执 `provenance` 一致返回 `source_instance`、`catalog_revision`、`schema_fingerprint`，并确保 `gateway://instance-profile/v1` 在大批量量测任务期间仍可在 1s 内响应。
+
+### 3.6 后台量测任务并发上限错误掩码问题（`background_workers`）
+
+- **现象**：当上游 `fetch_national_measurements(..., background=true)` 已有 2 个活跃后台任务时，`epri_national_dispatch_bus/measurements.py` 抛出 `ValueError('Two background jobs already active')`，但 MCP 回执将其统一掩码为 `status: "error"`、`gaps[0].reason: "invalid_query"`（同时 `provenance.source_access_attempted: false`、`source_requests: 0`）。调用方难以区分“参数非法”与“后台槽位已满可退避重试”。
+- **建议**：将该条件返回为可区分、可重试的错误码（例如 `reason: "background_worker_limit"`），并在 `gaps[0].scope` 中附带 `max_background_workers` 与当前活跃后台任务数，避免被归类为不可重试的 `invalid_query`。

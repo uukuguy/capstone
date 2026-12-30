@@ -160,6 +160,8 @@ class NativeMaterials:
                     and preview.get("truncated") is (count < size), "Invalid material preview")
             complete = size == count and isinstance(preview.get("text"), str)
             material.update(coverage="text" if complete else "preview", bytes=count)
+            if key in self.historical:
+                material["historical"] = True
             if clock := preview_clock(preview):
                 material["clock"] = clock
             if self.bash:
@@ -701,6 +703,7 @@ def uncovered_previews(nodes):
             continue
         outline = row.get("receipt", {}).get("outline", {})
         if (row.get("tool") == OPEN and (item := outline.get("material")) and item["coverage"] == "preview"
+                and not item.get("historical")
                 and not (row["kind"] == "read" and row.get("author") == "host" and row.get("host_required")
                          and any(r.get("host_requirement", {}).get("read") == key
                                  and r["status"] == "resolved" for r in nodes.values()))):

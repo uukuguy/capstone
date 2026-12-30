@@ -389,4 +389,60 @@ def test_resource_read_and_bash_integer_coercion_fingerprint_alignment():
     assert "if(c.name==='bash')selection=coerceInt(selection,['timeout']);" in work_src
 
 
+def test_historical_previous_product_preview_excluded_from_uncovered_previews_and_bind_report(tmp_path):
+    from capstone_agent.native_materials import NativeMaterials, OPEN, uncovered_previews
+    from capstone_agent.native_series_report import bind_report
+
+    hist_id = "resource_" + "a" * 32
+    hist_rec = {
+        "resource_id": hist_id,
+        "file_name": "summary-report.md",
+        "media_type": "text/markdown",
+        "version": 1,
+        "size_bytes": 7106,
+        "sha256": "b" * 64,
+    }
+    root = tmp_path / "inputs" / "pi-hist"
+    expected_path = root / "resources" / hist_id / hist_rec["file_name"]
+    cfg = {
+        "resourceReferences": [hist_rec],
+        "resourceOrigins": [{"resource_id": hist_id}],
+        "resourceInputRoot": str(root),
+        "applicationPolicy": {"allowed_tools": ["bash", OPEN]},
+    }
+    mat = NativeMaterials(cfg, {OPEN}, {"attached": []})
+    from capability_agent.runtime.work_graph import digest
+    call = {"arguments": {"resource_id": hist_id}, "fingerprint": digest({"resource_id": hist_id})}
+    result = {
+        "details": {
+            "capability": OPEN,
+            "ok": True,
+            "result": {
+                "ok": True,
+                "resource": hist_rec,
+                "path": str(expected_path),
+                "preview": {"bytes_read": 4096, "truncated": True, "text": "# Summary\n" + "x" * 100},
+            },
+        }
+    }
+    _, outline = mat.receipt(OPEN, call, result)
+    assert outline["material"]["coverage"] == "preview"
+    assert outline["material"]["historical"] is True
+
+    nodes = {
+        "t1_0": {
+            "kind": "external",
+            "tool": OPEN,
+            "status": "ok",
+            "observed_at": 5,
+            "receipt": {"ref": "c1", "outline": outline},
+        }
+    }
+    assert uncovered_previews(nodes) == []
+    real_answer = "这是完整的业务核查结论。"
+    delivered = bind_report(nodes, {"text": real_answer, "outcome": "complete", "refs": ["t1_0"], "limits": []}, "解释历史报告")
+    assert delivered["text"] == real_answer
+    assert delivered["outcome"] == "complete"
+
+
 

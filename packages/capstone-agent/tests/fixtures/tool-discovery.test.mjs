@@ -1263,3 +1263,49 @@ test('failed measurement job with explicit_retry_required emits recoverable_job 
     await rm(dir,{recursive:true,force:true});
   }
 });
+
+test('exact_contract returns active flag and activation_hint when tool is not yet active',async t=>{
+  const cwd=await mkdtemp(join(tmpdir(),'capstone-exact-active-'));t.after(()=>rm(cwd,{recursive:true,force:true}));
+  const publications={data_gateway_read:{name:'data_gateway_read',description:'read data',inputSchema:{type:'object'}}};
+  const c=createToolDiscovery({cwd,publications,tools:[{name:'data_gateway_read',execute:async()=>({content:[]})}],admittedNames:['data_gateway_read']});
+  const res=JSON.parse((await c.tools[0].execute('ec-1',{query:'data_gateway_read',exact_contract:true,contract_pointers:['/inputSchema']})).content[0].text);
+  assert.equal(res.active,false);
+  assert.match(res.activation_hint,/agent_tool_load/);
+  assert.equal(res.name,'data_gateway_read');
+  assert.ok(res.contract_sha256);
+  assert.deepEqual(res.fields['/inputSchema'].value,{type:'object'});
+  const fullRes=JSON.parse((await c.tools[0].execute('ec-2',{query:'data_gateway_read',exact_contract:true})).content[0].text);
+  assert.equal(fullRes.active,false);
+  assert.ok(Array.isArray(fullRes.tools)&&fullRes.tools.length===1);
+  c.close();
+});
+
+test('fetch_national_measurements invalid_query with 0 source calls emits background_worker_limit_hint',async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'capstone-gw-bg-limit-'));
+  try{
+    const {createDataGatewayTools}=await import('../../src/capstone_agent/resources/general-data-gateway.mjs');
+    const toolName='data_gateway_fetch_national_measurements';
+    const cfg={
+      toolResultCwd:dir,deadlineAt:Date.now()+60000,
+      applicationPolicy:{allowed_tools:[toolName,'agent_observation_read']},
+      dataGateway:{
+        url:'http://gateway.test/call',grant:'g-1',taskId:'t-1',
+        catalog:{revision:'rev-1',tool_hashes:{[toolName]:'h-1'},tools:{[toolName]:{name:toolName,inputSchema:{type:'object'},annotations:{readOnlyHint:false}}}},
+      },
+    };
+    const [fetchTool]=createDataGatewayTools(cfg,{cwd:dir,fetchImpl:async()=>({ok:true,json:async()=>({
+      result_json:JSON.stringify({structuredContent:{
+        status:'error',data:null,
+        gaps:[{reason:'invalid_query',message:'国调查询失败'}],
+        provenance:{source_access_attempted:false,source_requests:0},
+      }}),
+      is_error:true,
+      observation:{kind:'external_gateway_observation',task_id:'t-1',tool_call_id:'c-bg',tool:toolName,catalog_revision:'rev-1',tool_schema_sha256:'h-1'},
+    })})});
+    const res=await fetchTool.execute('c-bg',{job_id:'job-3',background:true});
+    const hints=JSON.parse(res.content[1].text);
+    assert.match(hints.background_worker_limit_hint,/background_workers.*max 2/);
+  }finally{
+    await rm(dir,{recursive:true,force:true});
+  }
+});

@@ -6550,3 +6550,19 @@ def test_failed_gateway_preview_truncated_surfaces_job_progress(tmp_path):
     assert "full_result" not in outline["result_excerpt"]
     assert "completed_shards" in outline["result_excerpt"] or "job_progress" in outline["result_excerpt"]
     assert "measurement_coverage_unverified" in outline["gaps_excerpt"]
+
+
+def test_agent_tool_search_start_activates_gateway_knowledge(tmp_path):
+    cfg = config()
+
+    async def upstream(name, arguments, catalog):
+        return {"structuredContent": {"status": "ok"}}
+
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    cfg["dataGateway"]["silentDiscovery"] = True
+    port = configure_work(tmp_path, REQUEST, cfg, gateway, lambda: False)
+    assert port is not None
+    port.gateway_names.add("data_gateway_search")
+    port._gateway_activated = False
+    port.event({"type": "tool_execution_start", "toolCallId": "s1", "toolName": "agent_tool_search", "args": {"query": "metrics"}})
+    assert port._gateway_activated is True

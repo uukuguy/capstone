@@ -1591,3 +1591,128 @@ def test_explicit_fetch_retry_failed_bypasses_blocked_requests():
     second = asyncio.run(resource.call('task-1', dict(request(), name=fetch_tool, call_id='f-2', arguments=args)))
     assert json.loads(second['result_json'])['structuredContent']['data']['state'] == 'succeeded'
     assert calls == 2
+
+
+def test_four_background_measurement_fetches_gated_to_two_workers(monkeypatch):
+    fetch_tool = 'data_gateway_fetch_national_measurements'
+    poll_tool = 'data_gateway_get_national_measurement_query'
+    resource = access(schemas={
+        fetch_tool: {'name': 'fetch_national_measurements',
+                     'annotations': {'readOnlyHint': False, 'idempotentHint': False, 'destructiveHint': False}},
+        poll_tool: {'name': 'get_national_measurement_query',
+                    'annotations': {'readOnlyHint': True, 'idempotentHint': True, 'destructiveHint': False}},
+    }, managed_job_wait_seconds=30.0)
+    resource._tasks['task-1']['catalog']['tool_hashes'][fetch_tool] = '3' * 64
+    resource._tasks['task-1']['catalog']['tool_hashes'][poll_tool] = '4' * 64
+    resource._tasks['task-1']['allowed_tools'] = {fetch_tool, poll_tool}
+
+    active = set()
+    max_active = 0
+    poll_counts = {}
+    started = []
+
+    async def fast_sleep(_delay):
+        return None
+
+    monkeypatch.setattr(asyncio, 'sleep', fast_sleep)
+
+    async def upstream(tool_name, arguments, catalog):
+        nonlocal max_active
+        jid = arguments['job_id']
+        if tool_name == fetch_tool:
+            if len(active) >= 2:
+                return {'isError': True, 'structuredContent': {
+                    'status': 'error', 'data': None,
+                    'gaps': [{'reason': 'invalid_query', 'message': 'busy'}],
+                    'provenance': {'source_access_attempted': False, 'source_requests': 0},
+                }}
+            active.add(jid)
+            max_active = max(max_active, len(active))
+            started.append(jid)
+            return {'isError': False, 'structuredContent': {'status': 'partial', 'data': {
+                'job_id': jid, 'state': 'running', 'background_running': True,
+                'completed_shards': 1, 'total_shards': 120}}}
+        # poll_tool finishes a job on the 2nd check
+        poll_counts[jid] = poll_counts.get(jid, 0) + 1
+        if poll_counts[jid] >= 2:
+            active.discard(jid)
+            return {'isError': False, 'structuredContent': {'status': 'ok', 'data': {
+                'job_id': jid, 'state': 'succeeded', 'background_running': False,
+                'completed_shards': 120, 'total_shards': 120}}}
+        return {'isError': False, 'structuredContent': {'status': 'partial', 'data': {
+            'job_id': jid, 'state': 'running', 'background_running': True,
+            'completed_shards': 60, 'total_shards': 120}}}
+
+    resource.client.call = upstream
+
+    async def run_four():
+        return await asyncio.gather(*[
+            resource.call('task-1', dict(request(), name=fetch_tool, call_id=f'bg-{i}',
+                                         arguments={'job_id': f'job-{i}', 'background': True}))
+            for i in range(4)
+        ])
+
+    results = asyncio.run(run_four())
+    assert max_active == 2
+    assert len(started) == 4
+    for r in results:
+        assert r['is_error'] is False
+        assert json.loads(r['result_json'])['structuredContent']['data']['state'] == 'running'
+
+
+def test_bg_worker_limit_error_retries_and_does_not_block_requests(monkeypatch):
+    fetch_tool = 'data_gateway_fetch_national_measurements'
+    resource = access(schemas={
+        fetch_tool: {'name': 'fetch_national_measurements',
+                     'annotations': {'readOnlyHint': False, 'idempotentHint': False, 'destructiveHint': False}},
+    }, managed_job_wait_seconds=30.0)
+    resource._tasks['task-1']['catalog']['tool_hashes'][fetch_tool] = '5' * 64
+    calls = 0
+
+    async def fast_sleep(_delay):
+        return None
+
+    monkeypatch.setattr(asyncio, 'sleep', fast_sleep)
+
+    async def upstream(tool_name, arguments, catalog):
+        nonlocal calls
+        calls += 1
+        if calls <= 2:
+            return {'isError': True, 'structuredContent': {
+                'status': 'error', 'data': None,
+                'gaps': [{'reason': 'invalid_query', 'message': 'Two background jobs active'}],
+                'provenance': {'request_id': f'req-{calls}', 'source_access_attempted': False, 'source_requests': 0,
+                               'source_access_policy': {'schema': 'gateway-source-access/1', 'automatic_retry': False,
+                                                        'result_state': 'unknown', 'request_sent': False,
+                                                        'remote_execution_possible': False}},
+            }}
+        return {'isError': False, 'structuredContent': {'status': 'partial', 'data': {
+            'job_id': 'job-ext', 'state': 'running', 'background_running': True,
+            'completed_shards': 0, 'total_shards': 120}}}
+
+    resource.client.call = upstream
+    res = asyncio.run(resource.call('task-1', dict(request(), name=fetch_tool, call_id='ext-1',
+                                                   arguments={'job_id': 'job-ext', 'background': True})))
+    assert calls == 3
+    assert res['is_error'] is False
+    assert not resource._tasks['task-1'].get('blocked_requests')
+
+    # Also verify exhausted retries never poison blocked_requests.
+    calls = 0
+
+    async def always_busy(tool_name, arguments, catalog):
+        nonlocal calls
+        calls += 1
+        return {'isError': True, 'structuredContent': {
+            'status': 'error', 'data': None,
+            'gaps': [{'reason': 'invalid_query', 'message': 'Two background jobs active'}],
+            'provenance': {'request_id': f'busy-{calls}', 'source_access_attempted': False, 'source_requests': 0,
+                           'retry_policy': 'explicit_only'},
+        }}
+
+    resource.client.call = always_busy
+    exhausted = asyncio.run(resource.call('task-1', dict(request(), name=fetch_tool, call_id='ext-2',
+                                                         arguments={'job_id': 'job-ext-2', 'background': True})))
+    assert calls == 4  # 1 initial + 3 retries
+    assert exhausted['is_error'] is True
+    assert not resource._tasks['task-1'].get('blocked_requests')
