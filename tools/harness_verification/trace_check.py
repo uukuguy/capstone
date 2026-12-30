@@ -466,7 +466,7 @@ def draft_projection(state, row, current):
                 opened = True
                 requested = (key in guarded and node.get("host_required") and node.get("author") == "host"
                              and node["kind"] == "read")
-                if item["coverage"] == "preview" and not requested:
+                if item["coverage"] == "preview" and not requested and not item.get("historical"):
                     preview |= bool(item.get("clock") and item.get("variable"))
                 else:
                     processed = True
@@ -564,7 +564,7 @@ def material_projection(state, result, alias, current):
         item = outline.get("material")
         selected = (key in requested and row.get("host_required") and row.get("author") == "host"
                     and row["kind"] == "read")
-        if tool == "agent_resource_open" and item and item["coverage"] == "preview" and not selected:
+        if tool == "agent_resource_open" and item and item["coverage"] == "preview" and not selected and not item.get("historical"):
             if type(item["bytes"]) is not int or not 0 <= item["bytes"] <= 4096:
                 raise ValueError("Invalid preview")
             previews.add((alias(key), source(item), alias.fingerprint(item["bytes"])))
