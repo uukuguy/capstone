@@ -470,7 +470,7 @@ export function createThinToolView(admitted, residents, loadRuntimeGuide=()=>{},
     loader(external,ownsExternal){
       return {
         name:'agent_tool_load',label:'Load admitted tools',
-        description:'Load the exact input schemas for tools you intend to call. This activates them for the next request and includes available usage and output details. Use an active tool directly. Set replace:true to replace the on-demand selection while retaining resident tools.',
+        description:'Load ONLY inactive/unlisted tools not yet in your active tool list. Never call agent_tool_load for already-active tools (such as bash, write, read, agent_resource_open, or agent_work)—call them directly. Set replace:true to replace the on-demand selection while retaining resident tools.',
         parameters:{type:'object',properties:{names:{type:'array',uniqueItems:true,maxItems:maxActiveTools,items:{type:'string'}},
           replace:{type:'boolean'}},
           required:['names'],additionalProperties:false},
@@ -496,7 +496,7 @@ export function createThinToolView(admitted, residents, loadRuntimeGuide=()=>{},
           for(const name of next)loaded.add(name);
           return {...result,content:[...(result?.content??[]),
             ...(local.length||alreadyStable.length||!result?[text({loaded:local,newly_loaded:newlyLoaded,already_active:alreadyActive,
-              ...(alreadyStable.length&&!additional.length&&!local.length?{activation:'already_active',guidance:'Requested tools are already active. Call them directly now.'}:{})})]:[])]};
+              ...(alreadyActive.length&&!newlyLoaded.length&&!additional.length?{activation:'already_active',guidance:'All requested tools are already active in your tool list. Call them directly now; do not call agent_tool_load for them again.'}:{})})]:[])]};
         },
       };
     },

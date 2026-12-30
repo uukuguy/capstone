@@ -6476,3 +6476,77 @@ def test_capstone_work_record_with_deliver_and_async_gateway_together(tmp_path):
     assert state["result"]["outcome"] == "complete"
     assert state["result"]["text"] == "Ready."
     assert "repair" not in [work_view(r)["reason"] for r in requests]
+
+
+def test_nested_findings_ajv_diagnostic_explains_schema_without_root_noise(tmp_path):
+    bad = {"findings": ["not-an-object-private-Z99"]}
+    requests, _, _ = run_sdk(tmp_path, config(), [
+        select("read", {"path": "input.txt"}, "source"),
+        select("agent_work", bad, "bad_findings"),
+        DONE,
+    ])
+    repair = work_view(requests[2])
+    assert repair["reason"] == "repair"
+    diag = repair["diagnostic"]
+    assert "findings[]" in diag
+    assert "not-an-object-private-Z99" not in diag
+    assert "Disallowed key(s)" not in diag
+    assert "Allowed keys right now" not in diag
+
+
+def test_failed_gateway_preview_truncated_surfaces_job_progress(tmp_path):
+    poll_tool = "data_gateway_get_national_measurement_query"
+    cfg = config()
+
+    async def upstream(name, arguments, catalog):
+        return {"structuredContent": {"status": "error"}}
+
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    port = configure_work(tmp_path, REQUEST, cfg, gateway, lambda: False)
+    port.gateway_names.add(poll_tool)
+    truncated_line = json.dumps({
+        "preview_truncated": True,
+        "full_result": {"path": "/tmp/secret-path.json", "sha256": "0" * 64},
+        "instruction": "Read full_result",
+        "status": "error",
+    })
+    progress_line = json.dumps({
+        "observation_ref": "poll1",
+        "job_progress": {"job_id": "job-54", "state": "paused", "completed_shards": 54, "total_shards": 120},
+    })
+    source_body = {
+        "status": "error",
+        "data": {"job_id": "job-54", "state": "paused", "completed_shards": 54, "total_shards": 120},
+        "gaps": [{"reason": "measurement_coverage_unverified", "scope": {"detail": "partial shards"}}],
+    }
+    captured = {}
+
+    class FakeWork:
+        def observe(self, call_id, **kwargs):
+            captured["call_id"] = call_id
+            captured.update(kwargs)
+            return True
+
+        def snapshot(self):
+            return {"seq": 1}
+
+    port.work = FakeWork()
+    port.calls = {"poll1": {"id": "t1_0", "tool": poll_tool}}
+    port.event({
+        "type": "tool_execution_end",
+        "toolName": poll_tool,
+        "toolCallId": "poll1",
+        "isError": True,
+        "result": {
+            "isError": True,
+            "content": [{"type": "text", "text": truncated_line}, {"type": "text", "text": progress_line}],
+            "structuredContent": source_body,
+        },
+    }, preview=[truncated_line, progress_line])
+    assert captured["call_id"] == "poll1"
+    outline = captured["outline"]
+    assert outline["job_progress"]["completed_shards"] == 54
+    assert outline["job_progress"]["state"] == "paused"
+    assert "full_result" not in outline["result_excerpt"]
+    assert "completed_shards" in outline["result_excerpt"] or "job_progress" in outline["result_excerpt"]
+    assert "measurement_coverage_unverified" in outline["gaps_excerpt"]

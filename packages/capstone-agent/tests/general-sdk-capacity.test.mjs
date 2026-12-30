@@ -128,7 +128,7 @@ test('thin runtime exposes only resident and explicitly loaded admitted contract
   const resident=await loader.execute('resident',{names:['agent_tool_search']});
   assert.deepEqual(JSON.parse(resident.content[0].text),{
     loaded:[],newly_loaded:[],already_active:['agent_tool_search'],
-    activation:'already_active',guidance:'Requested tools are already active. Call them directly now.',
+    activation:'already_active',guidance:'All requested tools are already active in your tool list. Call them directly now; do not call agent_tool_load for them again.',
   });
   assert.deepEqual(seen,[]);
   const denied=await loader.execute('denied',{names:['write','run']});
@@ -139,6 +139,7 @@ test('thin runtime exposes only resident and explicitly loaded admitted contract
   const repeated=await loader.execute('local',{names:['write']});
   assert.deepEqual(JSON.parse(repeated.content[0].text),{
     loaded:['write'],newly_loaded:[],already_active:['write'],
+    activation:'already_active',guidance:'All requested tools are already active in your tool list. Call them directly now; do not call agent_tool_load for them again.',
   });
   assert.deepEqual(view.project({tools:[search,a,b]}).tools,[search,a]);
   assert.deepEqual(view.project({tools:[a,search,runtimeTools]}).tools,[runtimeTools,search,a]);

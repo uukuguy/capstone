@@ -223,8 +223,12 @@ export function projectWorkTools(context,isRead,available={},reconsider=false,lo
     const props=tool.parameters?.properties,resource=props?.resource_id;
     if(!Array.isArray(resource?.enum))return [];
     const remaining=resource.enum.filter(id=>!closed.has(id));
-    return remaining.length?[{...tool,parameters:{...tool.parameters,
-      properties:{...props,resource_id:{...resource,enum:remaining}}}}]:[];
+    if(!remaining.length)return [];
+    const note=' Only open resource_id values in enum; already-opened files are omitted and will be rejected if repeated.';
+    const description=typeof tool.description==='string'&&!tool.description.includes('already-opened files are omitted')
+      ?tool.description+note:tool.description;
+    return [{...tool,description,parameters:{...tool.parameters,
+      properties:{...props,resource_id:{...resource,enum:remaining}}}}];
   });
   if(state?.compact&&state.draft==='advance'&&!state.published&&!state.pending&&!state.recheck&&
       !locations?.size&&!Object.keys(available).length&&!Object.keys(executions).length)
@@ -460,7 +464,7 @@ export function workTool(reader){
       'Final answers go directly in <capstone-answer>...</capstone-answer>, optionally preceded by <capstone-work>{"findings":[...]}</capstone-work>.',
     parameters:{type:'object',additionalProperties:false,minProperties:1,properties:{
       deliver:{type:'string',minLength:1,maxLength:262144,
-        description:'Finish now with the final reader-facing answer. Prefer a valid capstone-answer-view/1 JSON string (rendered into summary cards, metrics, Markdown tables, and separated limits), or well-structured Markdown with headings, tables/bullet lists, and a separate limits section. Do not dump metrics, timestamps, and limits into one dense paragraph. Never put internal JSON metadata like {"basis":...} or <capstone-answer> tags inside deliver. This ends the turn.'},
+        description:'Finish now with the final reader-facing answer. Include basis:[...] or findings:[...] (no changes/op/reason), or skip agent_work and reply directly inside <capstone-answer>...</capstone-answer>. Prefer a valid capstone-answer-view/1 JSON string (rendered into summary cards, metrics, Markdown tables, and separated limits), or well-structured Markdown with headings, tables/bullet lists, and a separate limits section. Do not dump metrics, timestamps, and limits into one dense paragraph. Never put internal JSON metadata like {"basis":...} or <capstone-answer> tags inside deliver. This ends the turn.'},
       reader:{type:'object',additionalProperties:false,required:['action','terms'],
         description:'Optional reader focus note. Include ONLY when dispatching actions in this same call AND quoting exact verbatim phrase(s) from the current user instruction (two for compare). Omit reader otherwise.',
         properties:{action:{type:'string',enum:['check','definition','coverage','scope','unit','compare']},
@@ -472,11 +476,11 @@ export function workTool(reader){
           properties:{node:{type:'string'},tool:{type:'string'}}}},
       advance:{...list,minItems:1,maxItems:16,
         description:'Continue a selected incomplete series from decision_need.can_advance. Use the issued cursor or live job to completion, up to 16 more steps. Omit for a preview or a single page.'},
-      questions:{type:'array',maxItems:8,description:'New questions that affect delivery. Use stable, short letter-leading ids.',
+      questions:{type:'array',maxItems:8,description:'New questions that affect delivery. Use stable, short letter-leading ids. Objects with ONLY {id, text} (optional: quote); do not add status or kind.',
         items:{type:'object',additionalProperties:false,required:['id','text'],properties:{id:{type:'string'},text:{type:'string'},
           quote:{type:'string',maxLength:1024,description:'Optional exact phrase from this instruction.'}}}},
       addresses:{...list,maxItems:8,description:'Question ids investigated by this decision.'},
-      findings:{type:'array',maxItems:16,description:'Keep conclusions or limitations from the previous work with their exact basis. One compact statement per question.',
+      findings:{type:'array',maxItems:16,description:'Keep conclusions or limitations from the previous work with their exact basis. One compact statement per question. Objects only (NOT strings) with ONLY {text, refs:[non-empty node ids]} plus optional {id, answers, resolves, status, field}. Never reuse an existing finding id for edited text—omit id or pick a new id.',
         items:{type:'object',required:['refs'],additionalProperties:false,oneOf:[{required:['field']},{required:['text']}],
           properties:{id:{type:'string',pattern:'^[a-zA-Z][a-zA-Z0-9_-]{0,63}$',description:'Optional new finding id.'},
             field:{type:'string',minLength:1,maxLength:64,
@@ -1197,13 +1201,24 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,en
       const sentKeys=workCall?.arguments&&typeof workCall.arguments==='object'&&!Array.isArray(workCall.arguments)
         ?Object.keys(workCall.arguments):[];
       const allowedKeys=Array.isArray(workKeys?.())?workKeys():[];
-      const disallowedKeys=allowedKeys.length?sentKeys.filter(k=>!allowedKeys.includes(k)):[];
+      const safeKeyRe=/^[a-zA-Z_][a-zA-Z0-9_-]{0,48}$/;
+      const disallowedKeys=allowedKeys.length
+        ?sentKeys.filter(k=>!allowedKeys.includes(k)&&safeKeyRe.test(k)):[];
+      const isRootError=/\broot\b/.test(rawToolError);
       const keyHint=disallowedKeys.length
         ?` Disallowed key(s): ${disallowedKeys.join(', ')}. Allowed keys right now: ${allowedKeys.join(', ')}.`
-        :(allowedKeys.length?` Allowed keys right now: ${allowedKeys.join(', ')}.`:'');
+        :(isRootError&&allowedKeys.length?` Allowed keys right now: ${allowedKeys.join(', ')}.`:'');
+      const nestedHints=[];
+      if(/\bfindings\b/.test(rawToolError))
+        nestedHints.push('Each findings[] item must be an object {text, refs:[non-empty node ids]} with optional {id, answers, resolves, status, field} (no other keys; never strings). Omit findings[] if not needed.');
+      if(/\bquestions\b/.test(rawToolError))
+        nestedHints.push('Each questions[] item must be an object with ONLY {id, text} (optional: quote).');
+      if(/\bchanges\b/.test(rawToolError))
+        nestedHints.push('Each changes[] item requires {id} and optional {version, kind, text, status, refs, depends, tool, arguments, purpose, op, reason}.');
+      const nestedHint=nestedHints.length?' '+nestedHints.join(' '):'';
       const diagnostic=workCall
         ?(rawToolError
-          ?`Invalid agent_work arguments: ${rawToolError.slice(0,240)}.${keyHint} Call active tools directly or write <capstone-answer>...</capstone-answer> when ready.`
+          ?`Invalid agent_work arguments: ${rawToolError.slice(0,240)}.${keyHint}${nestedHint} Call active tools directly or write <capstone-answer>...</capstone-answer> when ready.`
           :'Invalid work decision. Check the schema. Use one deliver with basis or findings. Each finding needs current refs and either text or an offered field.')
         :(rawToolError||'No selected action passed validation').slice(0,512);
       await request('invalid',{request:claim.request,diagnostic});

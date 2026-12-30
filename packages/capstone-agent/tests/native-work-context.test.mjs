@@ -81,11 +81,12 @@ test('projectWorkTools removes opened resource_id even when compact is false',as
   const {projectWorkTools}=await import('../src/capstone_agent/resources/native-work.mjs');
   const ctx={tools:[
     {name:'agent_work',parameters:{type:'object',properties:{decision:{type:'string'}}}},
-    {name:'agent_resource_open',parameters:{type:'object',properties:{resource_id:{type:'string',enum:['r1','r2']}}}},
+    {name:'agent_resource_open',description:'Open one file.',parameters:{type:'object',properties:{resource_id:{type:'string',enum:['r1','r2']}}}},
   ]};
   const out=projectWorkTools(ctx,()=>false,{},false,new Map(),{},{compact:false,opened:new Set(['r1']),materialCount:2});
   const openTool=out.tools.find(t=>t.name==='agent_resource_open');
   assert.deepEqual(openTool.parameters.properties.resource_id.enum,['r2']);
+  assert.match(openTool.description,/already-opened files are omitted/);
 });
 
 test('automaticContinuation accepts paused job when background_running is true',async()=>{

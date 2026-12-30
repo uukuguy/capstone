@@ -1900,7 +1900,7 @@ class NativeWork:
             item = measurement_assessment(item, self.index, self.input, self.fields)
             item.pop("kind")
             if key in self.basis:
-                require(self.basis[key] == item, f"Use a new finding id for a changed assessment ({key})")
+                require(self.basis[key] == item, f"Use a new finding id (or omit id) for a changed assessment instead of reusing '{key}'.")
             elif "id" in finding or item not in self.basis.values():
                 edits.append(dict(id=key, kind="finding", version=0, **item))
         execute = proposal.pop("execute", [])
@@ -2523,34 +2523,78 @@ class NativeWork:
                     outline = {**(outline or {}), **domain_outline}
             summary = _summary(result, call_id, preview)
             if name in self.gateway_names and failed:
-                denoised_lines = []
+                compact_hints = {}
+                if preview:
+                    for part in preview[1:]:
+                        if not isinstance(part, str) or not part.startswith("{"):
+                            continue
+                        try:
+                            extra = json.loads(part)
+                        except ValueError:
+                            continue
+                        if isinstance(extra, dict) and extra.get("observation_ref") == call_id:
+                            for hk in ("job_progress", "recoverable_job", "wide_table_route_hint", "empty_directory_hint"):
+                                if extra.get(hk) is not None:
+                                    compact_hints[hk] = extra[hk]
+                            break
+                src_root = source if isinstance(source, dict) else (
+                    result.get("structuredContent") if isinstance(result.get("structuredContent"), dict) else {}
+                )
+                src_data = src_root.get("data") if isinstance(src_root.get("data"), dict) else {}
+                progress_keys = (
+                    "job_id", "state", "completed_shards", "total_shards", "point_count",
+                    "background_running", "poll_after_seconds", "failed_shards", "pending_shards",
+                )
+                derived_progress = {k: src_data[k] for k in progress_keys if k in src_data and src_data[k] is not None}
+                if derived_progress and "job_progress" not in compact_hints:
+                    compact_hints["job_progress"] = derived_progress
                 extracted_gaps = []
+                def _collect_gaps(raw_gaps):
+                    if not isinstance(raw_gaps, list):
+                        return
+                    for g in raw_gaps[:3]:
+                        if not isinstance(g, dict):
+                            continue
+                        g_scope = g.get("scope") if isinstance(g.get("scope"), dict) else {}
+                        g_reason = g.get("reason") or g.get("code")
+                        g_detail = g_scope.get("detail") or g.get("message")
+                        item = {}
+                        if isinstance(g_reason, str) and g_reason:
+                            item["reason"] = g_reason[:80]
+                        if isinstance(g_detail, str) and g_detail:
+                            item["detail"] = g_detail[:240]
+                        if item and item not in extracted_gaps:
+                            extracted_gaps.append(item)
+                _collect_gaps(src_root.get("gaps"))
+                denoised_lines = []
                 for line in summary.splitlines():
                     try:
                         parsed_err = json.loads(line)
                     except ValueError:
                         parsed_err = None
                     if isinstance(parsed_err, dict):
-                        denoised_lines.append(_compact(_denoise_gateway_value(parsed_err)))
-                        raw_gaps = parsed_err.get("gaps")
-                        if isinstance(raw_gaps, list):
-                            for g in raw_gaps[:3]:
-                                if not isinstance(g, dict):
-                                    continue
-                                g_scope = g.get("scope") if isinstance(g.get("scope"), dict) else {}
-                                g_reason = g.get("reason") or g.get("code")
-                                g_detail = g_scope.get("detail") or g.get("message")
-                                item = {}
-                                if isinstance(g_reason, str) and g_reason:
-                                    item["reason"] = g_reason[:80]
-                                if isinstance(g_detail, str) and g_detail:
-                                    item["detail"] = g_detail[:240]
-                                if item:
-                                    extracted_gaps.append(item)
+                        _collect_gaps(parsed_err.get("gaps"))
+                        cleaned = _denoise_gateway_value(parsed_err)
+                        if parsed_err.get("preview_truncated") is True and "full_result" in parsed_err:
+                            front = {}
+                            if compact_hints.get("job_progress") is not None:
+                                front["job_progress"] = compact_hints["job_progress"]
+                            if compact_hints.get("recoverable_job") is not None:
+                                front["recoverable_job"] = compact_hints["recoverable_job"]
+                            if extracted_gaps:
+                                front["gaps"] = extracted_gaps[:3]
+                            for k, v in cleaned.items():
+                                if k not in {"full_result", "instruction"} and k not in front:
+                                    front[k] = v
+                            denoised_lines.append(_compact(front))
+                        else:
+                            denoised_lines.append(_compact(cleaned))
                     else:
                         denoised_lines.append(line)
                 summary = "\n".join(denoised_lines)
                 err_outline = {**(outline or {}), "observation_ref": call_id}
+                if compact_hints.get("job_progress") is not None:
+                    err_outline["job_progress"] = compact_hints["job_progress"]
                 if extracted_gaps:
                     err_outline["gaps_excerpt"] = _sample(extracted_gaps, 360)
                 outline = err_outline
