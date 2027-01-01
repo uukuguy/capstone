@@ -3159,3 +3159,7 @@ check passed. No CI, integration or remote deployment performed.
 - 16:52 [future-state] 未来态已在项目忽略目录 data/future-state 分离历史年、模型批次、演示规划和 input/，入口 run_inputs.py。原件哈希未变，四场景通过原运输模型加载及数值核对。演示容量、规划参数和分配权重未经核定，未完成全周优化验收。
 - 17:16 [future-state] 新版独立目录 data/future-state-2025/ 已通过本地重建、派生文件哈希及四场景加载验证，入口 run_inputs.py。旧目录及原件保留，新版不依赖旧路径，仍为演示假设。
 - 18:09 [review-fixes-deploy] 23a2d7843 已通过受控发布推广至 dky3-dev（:5176）、dky3-canary（:5175）与 dky3-stable（:5173），三泳道 audit 与健康检查全过，dev 未推送、capability-agent-kernel 零改动。
+
+## 2027-01-02
+
+- 01:40 [grid-oscillation] 振荡专题已完成受限离线样本的本地归档、恢复校验和八省区市缓存盘点。未请求服务总线，未上传业务数据。P1 仍待异地模型接入验收。

@@ -20,6 +20,13 @@
 
 ## 并行任务 (project-handoff)
 
+### grid-oscillation · 待接手
+
+- 进展 振荡专题已完成受限离线样本的本地归档、恢复校验和八省区市缓存盘点。未请求服务总线，未上传业务数据。P1 仍待异地模型接入验收。
+- 已验证 独立 grid-twin 工程可用合成网架和分包恢复的地理资源生成离线页面。Capstone 的计算与地理工具仍在 tools/grid_oscillation/ 和 tools/grid_geography/。离线演示不代表产品已接入。
+- 下一步 用浙江做回归，优先核对安徽模型的求解与分发授权，按缺项补坐标和线路参数。分别验证指定源、推荐源、不可达分量、网页与压缩包回读。跨省联合推演另验边界、运行断面和动态参数。
+- 复验 在仓库根目录执行 uv run --offline --no-project --with pytest python -B -m pytest -q -p no:cacheprovider tools/tests/test_grid_oscillation_p0.py tools/tests/test_grid_geography.py。原始资料和核查清单只在本地受限环境查阅。
+
 ### review-fixes-deploy · 待接手
 
 - 进展 23a2d7843 已推送 origin/dev，并通过受控发布推广至 dky3-dev（:5176）、dky3-canary（:5175）与 dky3-stable（:5173），三泳道 audit 与健康检查全过，capability-agent-kernel 零改动。
